@@ -1,0 +1,871 @@
+use crate::models::{
+    validate_doh_url, validate_ip, AppSettings, BenchmarkResult, DnsPreset, DnsProtocol,
+    DnsSnapshot,
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+const MAX_SNAPSHOTS: usize = 30;
+
+fn p(
+    id: &str,
+    group: &str,
+    name: &str,
+    primary: &str,
+    secondary: Option<&str>,
+    ipv6_primary: Option<&str>,
+    ipv6_secondary: Option<&str>,
+    doh_url: Option<&str>,
+    protocol: DnsProtocol,
+    note: &str,
+    tags: &[&str],
+) -> DnsPreset {
+    DnsPreset {
+        id: id.to_string(),
+        group: group.to_string(),
+        name: name.to_string(),
+        primary: primary.to_string(),
+        secondary: secondary.map(str::to_string),
+        ipv6_primary: ipv6_primary.map(str::to_string),
+        ipv6_secondary: ipv6_secondary.map(str::to_string),
+        doh_url: doh_url.map(str::to_string),
+        protocol,
+        note: note.to_string(),
+        is_builtin: true,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+    }
+}
+
+pub fn builtin_presets() -> Vec<DnsPreset> {
+    vec![
+        // ── 国内公共 DNS ──
+        p(
+            "builtin-ali",
+            "国内公共 DNS",
+            "阿里 AliDNS",
+            "223.5.5.5",
+            Some("223.6.6.6"),
+            Some("2400:3200::1"),
+            Some("2400:3200:baba::1"),
+            Some("https://dns.alidns.com/dns-query"),
+            DnsProtocol::Udp,
+            "阿里云 BGP 公共解析，全网稳定低延迟，支持 IPv6 与 DoH",
+            &["BGP", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-dnspod",
+            "国内公共 DNS",
+            "腾讯 DNSPod",
+            "119.29.29.29",
+            Some("119.28.28.28"),
+            Some("2402:4e00::"),
+            Some("2402:4e00:1::"),
+            Some("https://doh.pub/dns-query"),
+            DnsProtocol::Udp,
+            "腾讯云 BGP 公共 DNS，国内 CDN 调度精准",
+            &["BGP", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-bytedance",
+            "国内公共 DNS",
+            "字节跳动 TrafficRoute",
+            "180.184.1.1",
+            Some("180.184.2.2"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "火山引擎公共 DNS，响应迅速且无广告劫持",
+            &["低延迟", "纯净"],
+        ),
+        p(
+            "builtin-huawei",
+            "国内公共 DNS",
+            "华为云 DNS",
+            "122.9.0.10",
+            Some("122.9.0.11"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "华为云国内 BGP 公共解析节点",
+            &["BGP"],
+        ),
+        p(
+            "builtin-114",
+            "国内公共 DNS",
+            "114 DNS",
+            "114.114.114.114",
+            Some("114.114.115.115"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "南京信风经典三网通用公共 DNS",
+            &["三网"],
+        ),
+        p(
+            "builtin-114-sec",
+            "国内公共 DNS",
+            "114 安全防护版",
+            "114.114.114.119",
+            Some("114.114.115.119"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "拦截钓鱼、木马与恶意域名",
+            &["安全"],
+        ),
+        p(
+            "builtin-baidu",
+            "国内公共 DNS",
+            "百度 BaiduDNS",
+            "180.76.76.76",
+            Some("223.5.5.5"),
+            Some("2400:da00::6666"),
+            None,
+            None,
+            DnsProtocol::Udp,
+            "百度公共 DNS，支持 IPv6 双栈",
+            &["BGP", "IPv6"],
+        ),
+        p(
+            "builtin-360",
+            "国内公共 DNS",
+            "360 安全 DNS",
+            "101.226.4.6",
+            Some("218.30.118.6"),
+            None,
+            None,
+            Some("https://doh.360.cn/dns-query"),
+            DnsProtocol::Udp,
+            "360 公共 DNS，带恶意站点拦截",
+            &["安全", "DoH"],
+        ),
+        p(
+            "builtin-cnnic",
+            "国内公共 DNS",
+            "CNNIC SDNS",
+            "1.2.4.8",
+            Some("210.2.4.8"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "中科院 CNNIC 公益公共 DNS",
+            &["公益"],
+        ),
+        // ── 海外与全球 DNS ──
+        p(
+            "builtin-cloudflare",
+            "海外与全球 DNS",
+            "Cloudflare",
+            "1.1.1.1",
+            Some("1.0.0.1"),
+            Some("2606:4700:4700::1111"),
+            Some("2606:4700:4700::1001"),
+            Some("https://cloudflare-dns.com/dns-query"),
+            DnsProtocol::Udp,
+            "全球 Anycast 网络，零日志隐私承诺",
+            &["Anycast", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-cloudflare-sec",
+            "海外与全球 DNS",
+            "Cloudflare 安全版",
+            "1.1.1.2",
+            Some("1.0.0.2"),
+            Some("2606:4700:4700::1112"),
+            Some("2606:4700:4700::1002"),
+            Some("https://security.cloudflare-dns.com/dns-query"),
+            DnsProtocol::Udp,
+            "Cloudflare 恶意软件与钓鱼拦截版本",
+            &["安全", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-google",
+            "海外与全球 DNS",
+            "Google Public DNS",
+            "8.8.8.8",
+            Some("8.8.4.4"),
+            Some("2001:4860:4860::8888"),
+            Some("2001:4860:4860::8844"),
+            Some("https://dns.google/dns-query"),
+            DnsProtocol::Udp,
+            "Google 全球公共 DNS，支持 EDNS Client Subnet",
+            &["ECS", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-quad9",
+            "海外与全球 DNS",
+            "Quad9 安全 DNS",
+            "9.9.9.9",
+            Some("149.112.112.112"),
+            Some("2620:fe::fe"),
+            Some("2620:fe::9"),
+            Some("https://dns.quad9.net/dns-query"),
+            DnsProtocol::Udp,
+            "瑞士非营利安全威胁拦截 DNS，支持 DNSSEC",
+            &["安全", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-opendns",
+            "海外与全球 DNS",
+            "Cisco OpenDNS",
+            "208.67.222.222",
+            Some("208.67.220.220"),
+            Some("2620:119:35::35"),
+            Some("2620:119:53::53"),
+            Some("https://doh.opendns.com/dns-query"),
+            DnsProtocol::Udp,
+            "Cisco OpenDNS 全球高可用节点",
+            &["企业级", "DoH"],
+        ),
+        p(
+            "builtin-adguard",
+            "海外与全球 DNS",
+            "AdGuard DNS",
+            "94.140.14.14",
+            Some("94.140.15.15"),
+            Some("2a10:50c0::ad1:ff"),
+            Some("2a10:50c0::ad2:ff"),
+            Some("https://dns.adguard-dns.com/dns-query"),
+            DnsProtocol::Udp,
+            "内置广告、追踪器与弹窗域名过滤",
+            &["去广告", "IPv6", "DoH"],
+        ),
+        p(
+            "builtin-controld",
+            "海外与全球 DNS",
+            "Control D 无过滤",
+            "76.76.2.0",
+            Some("76.76.10.0"),
+            Some("2606:1a40::"),
+            Some("2606:1a40:1::"),
+            Some("https://freedns.controld.com/p0"),
+            DnsProtocol::Udp,
+            "高速全球 Anycast 无过滤解析",
+            &["Anycast", "DoH"],
+        ),
+        // ── 运营商骨干 DNS（覆盖全国主要电信/联通/移动，保留广东/东莞电信） ──
+        p(
+            "builtin-ct-gd-a",
+            "运营商骨干 DNS",
+            "广东/东莞电信主备",
+            "202.96.128.86",
+            Some("202.96.128.166"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "广东/东莞/广州电信本地骨干默认节点",
+            &["电信", "广东"],
+        ),
+        p(
+            "builtin-ct-gd-b",
+            "运营商骨干 DNS",
+            "广东/深圳电信备用",
+            "202.96.134.133",
+            Some("202.96.128.68"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "珠三角/深圳电信常用低延迟节点",
+            &["电信", "广东"],
+        ),
+        p(
+            "builtin-ct-bj",
+            "运营商骨干 DNS",
+            "北京电信",
+            "219.141.136.10",
+            Some("219.141.140.10"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "北京电信骨干 DNS",
+            &["电信", "华北"],
+        ),
+        p(
+            "builtin-ct-sh",
+            "运营商骨干 DNS",
+            "上海电信",
+            "202.96.209.5",
+            Some("202.96.209.133"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "上海电信骨干 DNS",
+            &["电信", "华东"],
+        ),
+        p(
+            "builtin-ct-js",
+            "运营商骨干 DNS",
+            "江苏电信",
+            "218.2.2.2",
+            Some("218.4.4.4"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "江苏电信骨干 DNS",
+            &["电信", "华东"],
+        ),
+        p(
+            "builtin-ct-zj",
+            "运营商骨干 DNS",
+            "浙江电信",
+            "202.101.172.35",
+            Some("61.153.177.196"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "浙江电信骨干 DNS",
+            &["电信", "华东"],
+        ),
+        p(
+            "builtin-ct-sc",
+            "运营商骨干 DNS",
+            "四川电信",
+            "61.139.2.69",
+            Some("218.6.200.139"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "四川电信骨干 DNS",
+            &["电信", "西南"],
+        ),
+        p(
+            "builtin-ct-hb",
+            "运营商骨干 DNS",
+            "湖北电信",
+            "202.103.24.68",
+            Some("202.103.0.117"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "湖北电信骨干 DNS",
+            &["电信", "华中"],
+        ),
+        p(
+            "builtin-cu-gd",
+            "运营商骨干 DNS",
+            "广东联通",
+            "210.21.196.6",
+            Some("221.5.88.88"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "广东联通骨干 DNS",
+            &["联通", "广东"],
+        ),
+        p(
+            "builtin-cu-bj",
+            "运营商骨干 DNS",
+            "北京联通",
+            "123.123.123.123",
+            Some("123.123.123.124"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "北京联通骨干 DNS",
+            &["联通", "华北"],
+        ),
+        p(
+            "builtin-cm-gd",
+            "运营商骨干 DNS",
+            "广东移动",
+            "211.136.192.6",
+            Some("211.139.163.6"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "广东移动骨干 DNS",
+            &["移动", "广东"],
+        ),
+        p(
+            "builtin-cm-bj",
+            "运营商骨干 DNS",
+            "北京移动",
+            "221.130.33.52",
+            Some("221.130.33.60"),
+            None,
+            None,
+            None,
+            DnsProtocol::Udp,
+            "北京移动骨干 DNS",
+            &["移动", "华北"],
+        ),
+        // ── IPv6 公共 DNS ──
+        p(
+            "builtin-v6-ali",
+            "IPv6 公共 DNS",
+            "阿里 AliDNS IPv6",
+            "2400:3200::1",
+            Some("2400:3200:baba::1"),
+            Some("2400:3200::1"),
+            Some("2400:3200:baba::1"),
+            Some("https://dns.alidns.com/dns-query"),
+            DnsProtocol::Udp,
+            "纯 IPv6 链路直连阿里云公共解析",
+            &["IPv6", "国内"],
+        ),
+        p(
+            "builtin-v6-dnspod",
+            "IPv6 公共 DNS",
+            "腾讯 DNSPod IPv6",
+            "2402:4e00::",
+            Some("2402:4e00:1::"),
+            Some("2402:4e00::"),
+            Some("2402:4e00:1::"),
+            Some("https://doh.pub/dns-query"),
+            DnsProtocol::Udp,
+            "纯 IPv6 链路直连腾讯云公共解析",
+            &["IPv6", "国内"],
+        ),
+        p(
+            "builtin-v6-baidu",
+            "IPv6 公共 DNS",
+            "百度 DNS IPv6",
+            "2400:da00::6666",
+            None,
+            Some("2400:da00::6666"),
+            None,
+            None,
+            DnsProtocol::Udp,
+            "百度 IPv6 公共解析节点",
+            &["IPv6", "国内"],
+        ),
+        p(
+            "builtin-v6-cf",
+            "IPv6 公共 DNS",
+            "Cloudflare IPv6",
+            "2606:4700:4700::1111",
+            Some("2606:4700:4700::1001"),
+            Some("2606:4700:4700::1111"),
+            Some("2606:4700:4700::1001"),
+            Some("https://cloudflare-dns.com/dns-query"),
+            DnsProtocol::Udp,
+            "Cloudflare 全球 IPv6 公共解析",
+            &["IPv6", "海外"],
+        ),
+        p(
+            "builtin-v6-google",
+            "IPv6 公共 DNS",
+            "Google IPv6",
+            "2001:4860:4860::8888",
+            Some("2001:4860:4860::8844"),
+            Some("2001:4860:4860::8888"),
+            Some("2001:4860:4860::8844"),
+            Some("https://dns.google/dns-query"),
+            DnsProtocol::Udp,
+            "Google 全球 IPv6 公共解析",
+            &["IPv6", "海外"],
+        ),
+        p(
+            "builtin-v6-quad9",
+            "IPv6 公共 DNS",
+            "Quad9 IPv6",
+            "2620:fe::fe",
+            Some("2620:fe::9"),
+            Some("2620:fe::fe"),
+            Some("2620:fe::9"),
+            Some("https://dns.quad9.net/dns-query"),
+            DnsProtocol::Udp,
+            "Quad9 IPv6 安全解析节点",
+            &["IPv6", "安全"],
+        ),
+        // ── 加密 DNS (DoH) ──
+        p(
+            "builtin-doh-ali",
+            "加密 DNS (DoH)",
+            "阿里 AliDNS DoH",
+            "223.5.5.5",
+            Some("223.6.6.6"),
+            Some("2400:3200::1"),
+            Some("2400:3200:baba::1"),
+            Some("https://dns.alidns.com/dns-query"),
+            DnsProtocol::Doh,
+            "RFC 8484 HTTPS 加密解析，防止本地 ISP 劫持",
+            &["DoH", "国内", "防劫持"],
+        ),
+        p(
+            "builtin-doh-dnspod",
+            "加密 DNS (DoH)",
+            "腾讯 DNSPod DoH",
+            "119.29.29.29",
+            Some("119.28.28.28"),
+            Some("2402:4e00::"),
+            Some("2402:4e00:1::"),
+            Some("https://doh.pub/dns-query"),
+            DnsProtocol::Doh,
+            "DNSPod HTTPS 加密解析",
+            &["DoH", "国内", "防劫持"],
+        ),
+        p(
+            "builtin-doh-360",
+            "加密 DNS (DoH)",
+            "360 安全 DoH",
+            "101.226.4.6",
+            Some("218.30.118.6"),
+            None,
+            None,
+            Some("https://doh.360.cn/dns-query"),
+            DnsProtocol::Doh,
+            "360 加密解析，内置安全防护",
+            &["DoH", "安全"],
+        ),
+        p(
+            "builtin-doh-cf",
+            "加密 DNS (DoH)",
+            "Cloudflare DoH",
+            "1.1.1.1",
+            Some("1.0.0.1"),
+            Some("2606:4700:4700::1111"),
+            Some("2606:4700:4700::1001"),
+            Some("https://cloudflare-dns.com/dns-query"),
+            DnsProtocol::Doh,
+            "Cloudflare 全球 HTTPS 加密 DNS",
+            &["DoH", "海外"],
+        ),
+        p(
+            "builtin-doh-google",
+            "加密 DNS (DoH)",
+            "Google DoH",
+            "8.8.8.8",
+            Some("8.8.4.4"),
+            Some("2001:4860:4860::8888"),
+            Some("2001:4860:4860::8844"),
+            Some("https://dns.google/dns-query"),
+            DnsProtocol::Doh,
+            "Google 全球 HTTPS 加密 DNS",
+            &["DoH", "海外"],
+        ),
+        p(
+            "builtin-doh-adguard",
+            "加密 DNS (DoH)",
+            "AdGuard DoH",
+            "94.140.14.14",
+            Some("94.140.15.15"),
+            Some("2a10:50c0::ad1:ff"),
+            Some("2a10:50c0::ad2:ff"),
+            Some("https://dns.adguard-dns.com/dns-query"),
+            DnsProtocol::Doh,
+            "AdGuard 加密广告拦截 DNS",
+            &["DoH", "去广告"],
+        ),
+    ]
+}
+
+#[derive(Debug, Clone)]
+pub struct AppStore {
+    pub base_dir: PathBuf,
+}
+
+impl AppStore {
+    pub fn new(base_dir: PathBuf) -> Self {
+        Self { base_dir }
+    }
+
+    pub fn default_app_dir() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("RustDNS")
+    }
+
+    fn ensure_dir(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.base_dir).map_err(|e| format!("无法创建配置目录: {}", e))
+    }
+
+    fn custom_presets_path(&self) -> PathBuf {
+        self.base_dir.join("custom_presets.json")
+    }
+
+    fn cache_path(&self) -> PathBuf {
+        self.base_dir.join("benchmark_cache.json")
+    }
+
+    fn snapshots_path(&self) -> PathBuf {
+        self.base_dir.join("snapshots.json")
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.base_dir.join("settings.json")
+    }
+
+    pub fn list_all_presets(&self) -> Vec<DnsPreset> {
+        let mut all = builtin_presets();
+        all.extend(self.load_custom_presets());
+        all
+    }
+
+    pub fn load_custom_presets(&self) -> Vec<DnsPreset> {
+        let path = self.custom_presets_path();
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<DnsPreset>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_custom_presets(&self, presets: &[DnsPreset]) -> Result<(), String> {
+        self.ensure_dir()?;
+        let data = serde_json::to_string_pretty(presets)
+            .map_err(|e| format!("序列化自定义预设失败: {}", e))?;
+        fs::write(self.custom_presets_path(), data)
+            .map_err(|e| format!("保存自定义预设失败: {}", e))
+    }
+
+    fn validate_preset(preset: &DnsPreset) -> Result<(), String> {
+        if preset.name.trim().is_empty() {
+            return Err("预设名称不能为空".to_string());
+        }
+        match preset.protocol {
+            DnsProtocol::Doh => {
+                let url = preset
+                    .doh_url
+                    .as_deref()
+                    .ok_or_else(|| "DoH 预设必须填写 DoH URL".to_string())?;
+                validate_doh_url(url)?;
+                if !preset.primary.trim().is_empty() {
+                    validate_ip(&preset.primary)?;
+                }
+            }
+            _ => {
+                validate_ip(&preset.primary)?;
+            }
+        }
+        if let Some(sec) = preset.secondary.as_deref().filter(|s| !s.trim().is_empty()) {
+            validate_ip(sec)?;
+        }
+        if let Some(v6) = preset.ipv6_primary.as_deref().filter(|s| !s.trim().is_empty()) {
+            validate_ip(v6)?;
+        }
+        if let Some(v6s) = preset
+            .ipv6_secondary
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            validate_ip(v6s)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_custom_preset(&self, mut preset: DnsPreset) -> Result<Vec<DnsPreset>, String> {
+        Self::validate_preset(&preset)?;
+        preset.is_builtin = false;
+        if preset.id.trim().is_empty() {
+            preset.id = format!("custom-{:08x}", rand::random::<u32>());
+        }
+        if preset.group.trim().is_empty() {
+            preset.group = "自定义".to_string();
+        }
+        let mut custom = self.load_custom_presets();
+        if let Some(existing) = custom.iter_mut().find(|p| p.id == preset.id) {
+            *existing = preset;
+        } else {
+            custom.push(preset);
+        }
+        self.write_custom_presets(&custom)?;
+        Ok(self.list_all_presets())
+    }
+
+    pub fn delete_custom_preset(&self, preset_id: &str) -> Result<Vec<DnsPreset>, String> {
+        let mut custom = self.load_custom_presets();
+        custom.retain(|p| p.id != preset_id);
+        self.write_custom_presets(&custom)?;
+        Ok(self.list_all_presets())
+    }
+
+    pub fn import_presets_json(&self, json_text: &str) -> Result<Vec<DnsPreset>, String> {
+        let incoming: Vec<DnsPreset> = serde_json::from_str(json_text)
+            .map_err(|e| format!("JSON 解析失败: {}", e))?;
+        let mut custom = self.load_custom_presets();
+        for mut item in incoming {
+            Self::validate_preset(&item)?;
+            item.is_builtin = false;
+            if item.id.trim().is_empty() || item.id.starts_with("builtin-") {
+                item.id = format!("custom-{:08x}", rand::random::<u32>());
+            }
+            if item.group.trim().is_empty() {
+                item.group = "自定义".to_string();
+            }
+            if let Some(existing) = custom.iter_mut().find(|p| p.id == item.id) {
+                *existing = item;
+            } else {
+                custom.push(item);
+            }
+        }
+        self.write_custom_presets(&custom)?;
+        Ok(self.list_all_presets())
+    }
+
+    pub fn export_custom_presets_json(&self) -> Result<String, String> {
+        let custom = self.load_custom_presets();
+        serde_json::to_string_pretty(&custom).map_err(|e| format!("导出 JSON 失败: {}", e))
+    }
+
+    pub fn load_cache(&self) -> HashMap<String, BenchmarkResult> {
+        fs::read_to_string(self.cache_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<HashMap<String, BenchmarkResult>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_cache(&self, cache: &HashMap<String, BenchmarkResult>) -> Result<(), String> {
+        self.ensure_dir()?;
+        let data = serde_json::to_string_pretty(cache)
+            .map_err(|e| format!("序列化测速缓存失败: {}", e))?;
+        fs::write(self.cache_path(), data).map_err(|e| format!("写入测速缓存失败: {}", e))
+    }
+
+    pub fn clear_cache(&self) -> Result<(), String> {
+        let path = self.cache_path();
+        if path.exists() {
+            fs::remove_file(path).map_err(|e| format!("清空缓存失败: {}", e))?;
+        }
+        Ok(())
+    }
+
+    pub fn load_snapshots(&self) -> Vec<DnsSnapshot> {
+        fs::read_to_string(self.snapshots_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<DnsSnapshot>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_snapshots(&self, snaps: &[DnsSnapshot]) -> Result<(), String> {
+        self.ensure_dir()?;
+        let data = serde_json::to_string_pretty(snaps)
+            .map_err(|e| format!("序列化快照失败: {}", e))?;
+        fs::write(self.snapshots_path(), data).map_err(|e| format!("保存快照失败: {}", e))
+    }
+
+    pub fn add_snapshot(&self, snapshot: DnsSnapshot) -> Result<Vec<DnsSnapshot>, String> {
+        let mut snaps = self.load_snapshots();
+        snaps.insert(0, snapshot);
+        if snaps.len() > MAX_SNAPSHOTS {
+            snaps.truncate(MAX_SNAPSHOTS);
+        }
+        self.write_snapshots(&snaps)?;
+        Ok(snaps)
+    }
+
+    pub fn delete_snapshot(&self, snapshot_id: &str) -> Result<Vec<DnsSnapshot>, String> {
+        let mut snaps = self.load_snapshots();
+        snaps.retain(|s| s.id != snapshot_id);
+        self.write_snapshots(&snaps)?;
+        Ok(snaps)
+    }
+
+    pub fn load_settings(&self) -> AppSettings {
+        fs::read_to_string(self.settings_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_settings(&self, settings: &AppSettings) -> Result<AppSettings, String> {
+        self.ensure_dir()?;
+        let data = serde_json::to_string_pretty(settings)
+            .map_err(|e| format!("序列化设置失败: {}", e))?;
+        fs::write(self.settings_path(), data).map_err(|e| format!("保存设置失败: {}", e))?;
+        Ok(settings.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{DnsMode, DnsProtocol};
+
+    fn temp_store(name: &str) -> AppStore {
+        let dir = std::env::temp_dir().join(format!(
+            "rust_dns_test_{}_{}",
+            name,
+            rand::random::<u32>()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        AppStore::new(dir)
+    }
+
+    #[test]
+    fn builtin_catalog_contains_ipv4_ipv6_doh_and_isp_groups() {
+        let presets = builtin_presets();
+        assert!(presets.len() >= 30, "should have comprehensive presets");
+        assert!(presets.iter().any(|p| p.protocol == DnsProtocol::Doh));
+        assert!(presets.iter().any(|p| p.group.contains("IPv6")));
+        assert!(presets.iter().any(|p| p.group.contains("国内公共")));
+        assert!(presets.iter().any(|p| p.group.contains("海外")));
+        assert!(presets.iter().any(|p| p.group.contains("运营商")));
+    }
+
+    #[test]
+    fn custom_presets_crud_and_json_roundtrip() {
+        let store = temp_store("presets_crud");
+        let custom = DnsPreset {
+            id: "custom-office".to_string(),
+            group: "自定义".to_string(),
+            name: "公司内网 DNS".to_string(),
+            primary: "10.0.0.53".to_string(),
+            secondary: Some("223.5.5.5".to_string()),
+            ipv6_primary: None,
+            ipv6_secondary: None,
+            doh_url: None,
+            protocol: DnsProtocol::Udp,
+            note: "内网域名解析".to_string(),
+            is_builtin: false,
+            tags: vec!["内网".to_string()],
+        };
+
+        let all = store.save_custom_preset(custom.clone()).unwrap();
+        assert!(all.iter().any(|p| p.id == "custom-office"));
+
+        let exported = store.export_custom_presets_json().unwrap();
+        assert!(exported.contains("10.0.0.53"));
+
+        let after_del = store.delete_custom_preset("custom-office").unwrap();
+        assert!(!after_del.iter().any(|p| p.id == "custom-office"));
+
+        let after_import = store.import_presets_json(&exported).unwrap();
+        assert!(after_import.iter().any(|p| p.primary == "10.0.0.53"));
+
+        let _ = std::fs::remove_dir_all(&store.base_dir);
+    }
+
+    #[test]
+    fn snapshots_keep_most_recent_and_support_delete() {
+        let store = temp_store("snapshots");
+        for i in 0..35 {
+            store
+                .add_snapshot(DnsSnapshot {
+                    id: format!("snap-{}", i),
+                    created_at: format!("2026-12-26T00:{:02}:00Z", i % 60),
+                    adapter_name: "以太网".to_string(),
+                    reason: format!("backup {}", i),
+                    ipv4_mode: DnsMode::Dhcp,
+                    ipv4_dns: vec!["192.168.1.1".to_string()],
+                    ipv6_mode: DnsMode::Dhcp,
+                    ipv6_dns: vec![],
+                })
+                .unwrap();
+        }
+        let snaps = store.load_snapshots();
+        assert_eq!(snaps.len(), 30);
+        assert_eq!(snaps[0].id, "snap-34");
+
+        let remaining = store.delete_snapshot("snap-34").unwrap();
+        assert_eq!(remaining.len(), 29);
+
+        let _ = std::fs::remove_dir_all(&store.base_dir);
+    }
+}

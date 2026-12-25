@@ -1,0 +1,99 @@
+/* Framed Sheet design system tokens (dealt seed 487840190)
+ * Face: Tinted blue-grey observability frame (#f3f6f8) + white inset sheet (#ffffff)
+ * Accent & main data hue: #1b6c80 (oceanic teal)
+ * Fonts: IBM Plex Sans (UI) + IBM Plex Mono (IPs, domains, tabular metrics)
+ */
+
+:root {
+  --ground: #f3f6f8;
+  --surface: #ffffff;
+  --raised: #f7f9fa;
+  --active: #e7ecef;
+  --border: #e4e8ec;
+  --rule: #eef1f3;
+  --control: #cbd1d6;
+  --text: #131416;
+  --muted: #555a60;
+  --faint: #63686e;
+
+  --primary: #181a1c;
+  --primary-ink: #ffffff;
+  --accent: #1b6c80;
+  --accent-soft: #e6f1f4;
+
+  --positive: #1c7349;
+  --negative: #bd2328;
+  --warning: #8f4109;
+
+  --chart-1: #1b6c80;
+  --chart-2: #2f70bb;
+  --chart-3: #9e650a;
+  --grid: #e5e8eb;
+
+  --pill-positive-bg: #dcf8e6;
+  --pill-positive-ink: #0a3c22;
+  --pill-negative-bg: #ffedea;
+  --pill-negative-ink: #831c1e;
+  --pill-warning-bg: #fef7e0;
+  --pill-warning-ink: #82400a;
+  --pill-neutral-bg: #ebeff2;
+  --pill-neutral-ink: #353a3e;
+
+  --radius-sheet: 16px;
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --radius-chip: 4px;
+
+  --sheet-inset: 8px;
+  --sidebar-width: 224px;
+  --topbar-height: 48px;
+  --gap: 20px;
+  --pad: 24px;
+  --control-height: 32px;
+  --row-height: 48px;
+
+  --font-sans: "IBM Plex Sans", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+
+  --fs-title: 22px;
+  --fs-section: 16px;
+  --fs-kpi: 26px;
+  --fs-body: 14px;
+  --fs-small: 12px;
+}
+
+:root[data-theme="dark"] {
+  --ground: #0c0d0e;
+  --surface: #141517;
+  --raised: #1b1c1f;
+  --active: #232529;
+  --border: #26282d;
+  --rule: #1e2024;
+  --control: #3c4047;
+  --text: #f3f4f6;
+  --muted: #b4b8be;
+  --faint: #92979f;
+
+  --primary: #f3f4f6;
+  --primary-ink: #111214;
+  --accent: #4fb3c8;
+  --accent-soft: #142b31;
+
+  --positive: #3fc07a;
+  --negative: #e86178;
+  --warning: #e0a040;
+
+  --chart-1: #4fb3c8;
+  --chart-2: #5b9be6;
+  --chart-3: #d89b38;
+  --grid: #27292e;
+
+  --pill-positive-bg: #152b1f;
+  --pill-positive-ink: #4cd48c;
+  --pill-negative-bg: #2e191e;
+  --pill-negative-ink: #f0798d;
+  --pill-warning-bg: #2c2313;
+  --pill-warning-ink: #e8b058;
+  --pill-neutral-bg: #222428;
+  --pill-neutral-ink: #c6cacf;
+}
