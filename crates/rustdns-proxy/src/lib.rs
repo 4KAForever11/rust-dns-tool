@@ -1,28 +1,55 @@
+pub mod alerting;
+pub mod health;
+pub mod singleflight;
+pub mod speed_pick;
+pub mod telemetry_db;
+
 pub use rustdns_core::proxy_cache as cache;
 pub use rustdns_core::proxy_packet as packet;
 pub use rustdns_core::proxy_router as router;
+pub use rustdns_core::rule_engine;
+pub use rustdns_core::threat_engine;
+pub use rustdns_win::anti_leak;
+pub use rustdns_win::etw_dns;
 pub use rustdns_win::port_guard;
+pub use rustdns_win::process_info;
 
+use alerting::{AlertDispatcher, NativeNotifyCallback};
 use cache::{CacheLookup, OptimisticDnsCache};
 use chrono::Utc;
+use dashmap::DashMap;
+use etw_dns::{AttributedProcess, DnsProcessCorrelator};
+use health::UpstreamHealthTracker;
 use packet::{
-    build_blocked_response, build_servfail_response, build_static_answer_response,
-    extract_response_summary, parse_incoming_query, rewrite_response_txid_and_ttl,
+    build_blocked_response, build_nodata_response, build_refused_response, build_servfail_response,
+    build_static_answer_response, extract_answer_ips, extract_response_summary,
+    parse_incoming_query, rewrite_answer_ips_order, rewrite_https_svcb_params,
+    rewrite_response_txid_and_ttl,
 };
 use router::{
     decide_upstream_route, forward_to_upstream, forward_with_hedged_race, is_blocked_domain,
     ResolvedUpstream, RouteDecision,
 };
+use rule_engine::{CompiledRuleEngine, LiveRuleEngine};
 use rustdns_core::benchmark::build_doh_http_client;
 use rustdns_core::dns_protocol::query_udp;
+use rustdns_core::mirror;
 use rustdns_core::models::{
-    ApplyDnsRequest, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, LocalProxyConfig,
-    LocalProxyStatus, OperationOutcome, PortCheckResult, ProxyActiveLock, ProxyQueryLogEntry,
-    ProxyStats, RecordType,
+    AlertDispatchRecord, AntiLeakStatus, AppDomainStat, AppProcessPolicy, AppProcessSummary,
+    ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, EtwTelemetry,
+    HistoryQueryFilter, HourlyMetricPoint, LocalProxyConfig, LocalProxyStatus, OperationOutcome,
+    PortCheckResult, ProcessProfile, ProxyActiveLock, ProxyQueryLogEntry, ProxyStats, RecordType,
+    RuleEngineStats, SecurityEvent, SpeedPickMode, TelemetryDbStats, UpstreamHealthSummary,
 };
 use rustdns_core::presets::AppStore;
 use rustdns_win::{hosts_manager, windows_net};
-use std::collections::VecDeque;
+use singleflight::SingleflightGroup;
+use speed_pick::SpeedPickEngine;
+use telemetry_db::TelemetryDb;
+use threat_engine::{
+    detect_dns_rebinding, detect_dns_tunnel, suspicious_dga_entropy, ThreatHeuristicState,
+};
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -38,15 +65,78 @@ use tokio::sync::watch;
 pub struct ProxyLogBatch {
     pub entries: Vec<ProxyQueryLogEntry>,
     pub stats: ProxyStats,
+    pub etw: EtwTelemetry,
+    pub upstream_health: Vec<UpstreamHealthSummary>,
 }
+
+type UpstreamFlightResult = (Vec<u8>, String, String, Vec<String>);
 
 pub type ProxyLogCallback = Arc<dyn Fn(ProxyLogBatch) + Send + Sync>;
 
 const MAX_LOG_ENTRIES: usize = 2000;
+const MAX_SECURITY_EVENTS: usize = 500;
 const LOG_FLUSH_INTERVAL_MS: u64 = 180;
+
+fn rule_sub_cache_path(store: &AppStore, sub_id: &str) -> PathBuf {
+    let safe: String = sub_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    store.base_dir.join("rules_cache").join(format!("{}.txt", safe))
+}
+
+/// Compiles local block rules + all enabled downloaded rule subscriptions into a single
+/// Reversed-Label Trie (`CompiledRuleEngine`) off the hot path.
+pub fn compile_combined_rule_engine(store: &AppStore, cfg: &LocalProxyConfig) -> CompiledRuleEngine {
+    let mut all_lines: Vec<String> = cfg.block_rules.clone();
+    for sub in &cfg.rule_subscriptions {
+        if !sub.enabled {
+            continue;
+        }
+        let path = rule_sub_cache_path(store, &sub.id);
+        if let Ok(text) = fs::read_to_string(&path) {
+            for line in text.lines() {
+                all_lines.push(line.to_string());
+            }
+        }
+    }
+    CompiledRuleEngine::compile(&all_lines)
+}
 
 fn proxy_config_path(store: &AppStore) -> PathBuf {
     store.base_dir.join("proxy_config.json")
+}
+
+fn telemetry_db_path(store: &AppStore) -> PathBuf {
+    store.base_dir.join("telemetry.db")
+}
+
+fn app_policies_path(store: &AppStore) -> PathBuf {
+    store.base_dir.join("app_policies.json")
+}
+
+pub fn load_app_policies(store: &AppStore) -> HashMap<String, AppProcessPolicy> {
+    fs::read_to_string(app_policies_path(store))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<AppProcessPolicy>>(&s).ok())
+        .map(|list| {
+            list.into_iter()
+                .map(|p| (p.process_key.to_ascii_lowercase(), p))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_app_policies(
+    store: &AppStore,
+    policies: &HashMap<String, AppProcessPolicy>,
+) -> Result<(), String> {
+    fs::create_dir_all(&store.base_dir).map_err(|e| format!("无法创建配置目录: {}", e))?;
+    let list: Vec<&AppProcessPolicy> = policies.values().collect();
+    let json = serde_json::to_string_pretty(&list)
+        .map_err(|e| format!("序列化应用策略失败: {}", e))?;
+    fs::write(app_policies_path(store), json)
+        .map_err(|e| format!("保存应用策略失败: {}", e))
 }
 
 pub fn load_proxy_config(store: &AppStore) -> LocalProxyConfig {
@@ -68,6 +158,20 @@ pub fn save_proxy_config(
     Ok(config.clone())
 }
 
+struct AppTrafficBucket {
+    profile: ProcessProfile,
+    recent_pids: Vec<u32>,
+    total_queries: u64,
+    blocked_queries: u64,
+    cache_hits: u64,
+    error_queries: u64,
+    etw_attributed: u64,
+    socket_attributed: u64,
+    latency_sum_x10: u64,
+    last_seen_at: String,
+    domains: HashMap<String, AppDomainStat>,
+}
+
 struct LiveRuntime {
     store: AppStore,
     config: Mutex<LocalProxyConfig>,
@@ -78,6 +182,19 @@ struct LiveRuntime {
     cache: Mutex<OptimisticDnsCache>,
     logs: Mutex<VecDeque<ProxyQueryLogEntry>>,
     pending_batch: Mutex<Vec<ProxyQueryLogEntry>>,
+    correlator: Arc<DnsProcessCorrelator>,
+    app_buckets: DashMap<String, Mutex<AppTrafficBucket>>,
+    app_policies: Mutex<HashMap<String, AppProcessPolicy>>,
+    speed_pick: Arc<SpeedPickEngine>,
+    health: Arc<UpstreamHealthTracker>,
+    singleflight: Arc<SingleflightGroup<UpstreamFlightResult>>,
+    rule_engine: Arc<LiveRuleEngine>,
+    threats: Arc<ThreatHeuristicState>,
+    security_events: Mutex<VecDeque<SecurityEvent>>,
+    alerts: Arc<AlertDispatcher>,
+    native_notify: Option<NativeNotifyCallback>,
+    db_tx: Option<tokio::sync::mpsc::Sender<ProxyQueryLogEntry>>,
+    sec_seq: AtomicU64,
     log_seq: AtomicU64,
     total_queries: AtomicU64,
     cache_hits: AtomicU64,
@@ -86,14 +203,38 @@ struct LiveRuntime {
     hosts_overrides: AtomicU64,
     upstream_errors: AtomicU64,
     hedged_wins: AtomicU64,
+    aaaa_suppressed: AtomicU64,
+    https_rewritten: AtomicU64,
+    threats_blocked: AtomicU64,
+    qps_throttled: AtomicU64,
     latency_sum_x10: AtomicU64,
 }
 
 impl LiveRuntime {
-    fn new(store: AppStore, config: LocalProxyConfig, dhcp_ip: Option<String>) -> Self {
+    fn new(
+        store: AppStore,
+        config: LocalProxyConfig,
+        dhcp_ip: Option<String>,
+        correlator: Arc<DnsProcessCorrelator>,
+        alerts: Arc<AlertDispatcher>,
+        native_notify: Option<NativeNotifyCallback>,
+        enable_db_writer: bool,
+    ) -> Self {
         let presets = store.list_all_presets();
+        let policies = load_app_policies(&store);
         let dhcp_up = dhcp_ip.as_deref().and_then(ResolvedUpstream::from_dhcp_ip);
         let hosts_raw = fs::read_to_string(hosts_manager::system_hosts_path()).unwrap_or_default();
+        let compiled_rules = compile_combined_rule_engine(&store, &config);
+        let speed_pick = Arc::new(SpeedPickEngine::new());
+        let db_tx = if enable_db_writer {
+            let sp_ref = Arc::clone(&speed_pick);
+            Some(TelemetryDb::spawn_batch_writer(
+                telemetry_db_path(&store),
+                Arc::new(move || sp_ref.stats().1),
+            ))
+        } else {
+            None
+        };
 
         Self {
             store,
@@ -105,6 +246,19 @@ impl LiveRuntime {
             cache: Mutex::new(OptimisticDnsCache::new()),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             pending_batch: Mutex::new(Vec::with_capacity(64)),
+            correlator,
+            app_buckets: DashMap::new(),
+            app_policies: Mutex::new(policies),
+            speed_pick,
+            health: Arc::new(UpstreamHealthTracker::new()),
+            singleflight: Arc::new(SingleflightGroup::new()),
+            rule_engine: Arc::new(LiveRuleEngine::new(compiled_rules)),
+            threats: Arc::new(ThreatHeuristicState::new()),
+            security_events: Mutex::new(VecDeque::with_capacity(MAX_SECURITY_EVENTS)),
+            alerts,
+            native_notify,
+            db_tx,
+            sec_seq: AtomicU64::new(1),
             log_seq: AtomicU64::new(1),
             total_queries: AtomicU64::new(0),
             cache_hits: AtomicU64::new(0),
@@ -113,7 +267,255 @@ impl LiveRuntime {
             hosts_overrides: AtomicU64::new(0),
             upstream_errors: AtomicU64::new(0),
             hedged_wins: AtomicU64::new(0),
+            aaaa_suppressed: AtomicU64::new(0),
+            https_rewritten: AtomicU64::new(0),
+            threats_blocked: AtomicU64::new(0),
+            qps_throttled: AtomicU64::new(0),
             latency_sum_x10: AtomicU64::new(0),
+        }
+    }
+
+    fn record_security_event(
+        &self,
+        kind: &str,
+        severity: &str,
+        domain: &str,
+        attr: Option<&AttributedProcess>,
+        detail: String,
+        action_taken: &str,
+    ) {
+        let evt = SecurityEvent {
+            id: self.sec_seq.fetch_add(1, Ordering::Relaxed),
+            timestamp: Utc::now().to_rfc3339(),
+            kind: kind.to_string(),
+            severity: severity.to_string(),
+            domain: domain.to_string(),
+            process_name: attr.map(|a| a.profile.name.clone()),
+            process_key: attr.map(|a| a.profile.process_key.clone()),
+            detail,
+            action_taken: action_taken.to_string(),
+        };
+        if let Ok(mut ring) = self.security_events.lock() {
+            if ring.len() >= MAX_SECURITY_EVENTS {
+                ring.pop_front();
+            }
+            ring.push_back(evt.clone());
+        }
+
+        // Dispatch proactive alert with cooldown deduplication for high-severity events
+        if let Ok(cfg) = self.config.lock() {
+            let should_alert = match kind {
+                "dga" | "tunnel" => cfg.alerts.alert_on_dga_tunnel,
+                "rebinding" => cfg.alerts.alert_on_rebinding,
+                "upstream_outage" => cfg.alerts.alert_on_upstream_outage,
+                _ => false,
+            };
+            if should_alert {
+                let proc_tag = evt.process_name.as_deref().unwrap_or("未知进程");
+                let dedup = format!("{}:{}", proc_tag, domain);
+                let title = match kind {
+                    "dga" => format!("检测到疑似 DGA 恶意爆发 ({})", proc_tag),
+                    "tunnel" => format!("检测到疑似 DNS 隧道 ({})", proc_tag),
+                    "rebinding" => format!("已拦截 DNS Rebinding 攻击 ({})", domain),
+                    _ => format!("安全预警 ({})", proc_tag),
+                };
+                self.alerts.trigger_async(
+                    &cfg.alerts,
+                    kind,
+                    &dedup,
+                    title,
+                    format!("域名: {} | 详情: {}", domain, evt.detail),
+                    self.native_notify.clone(),
+                );
+            }
+        }
+    }
+
+    fn rule_engine_stats(&self) -> RuleEngineStats {
+        let snap = self.rule_engine.snapshot();
+        RuleEngineStats {
+            total_rules: snap.total_rules,
+            block_rules: snap.block_rules,
+            allow_rules: snap.allow_rules,
+            regex_rules: snap.regex_count,
+            trie_nodes: snap.trie_nodes,
+        }
+    }
+
+    fn policy_for_process(&self, process_key: &str) -> Option<AppProcessPolicy> {
+        self.app_policies
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&process_key.to_ascii_lowercase()).cloned())
+    }
+
+    fn record_app_hit(
+        &self,
+        attr: &AttributedProcess,
+        domain: &str,
+        action: &str,
+        latency_ms: f64,
+        timestamp: &str,
+    ) {
+        let key = attr.profile.process_key.clone();
+        let lat_x10 = (latency_ms * 10.0).round().max(0.0) as u64;
+        let dom_norm = domain.to_ascii_lowercase();
+
+        let bucket_ref = self.app_buckets.entry(key).or_insert_with(|| {
+            Mutex::new(AppTrafficBucket {
+                profile: attr.profile.clone(),
+                recent_pids: vec![attr.profile.pid],
+                total_queries: 0,
+                blocked_queries: 0,
+                cache_hits: 0,
+                error_queries: 0,
+                etw_attributed: 0,
+                socket_attributed: 0,
+                latency_sum_x10: 0,
+                last_seen_at: timestamp.to_string(),
+                domains: HashMap::new(),
+            })
+        });
+
+        if let Ok(mut b) = bucket_ref.lock() {
+            b.total_queries += 1;
+            b.latency_sum_x10 += lat_x10;
+            b.last_seen_at = timestamp.to_string();
+            if !b.recent_pids.contains(&attr.profile.pid) {
+                if b.recent_pids.len() >= 8 {
+                    b.recent_pids.remove(0);
+                }
+                b.recent_pids.push(attr.profile.pid);
+            }
+            if attr.source == "etw" {
+                b.etw_attributed += 1;
+            } else {
+                b.socket_attributed += 1;
+            }
+            match action {
+                "block" => b.blocked_queries += 1,
+                "cache" | "stale_cache" => b.cache_hits += 1,
+                "error" => b.error_queries += 1,
+                _ => {}
+            }
+            // Keep domain stats bounded at 256 per process
+            if b.domains.len() >= 256 && !b.domains.contains_key(&dom_norm) {
+                if let Some(evict_key) = b
+                    .domains
+                    .iter()
+                    .min_by_key(|(_, st)| st.queries)
+                    .map(|(k, _)| k.clone())
+                {
+                    b.domains.remove(&evict_key);
+                }
+            }
+            let dstat = b.domains.entry(dom_norm.clone()).or_insert_with(|| AppDomainStat {
+                domain: dom_norm,
+                queries: 0,
+                blocked: 0,
+                last_action: action.to_string(),
+                last_seen_at: timestamp.to_string(),
+            });
+            dstat.queries += 1;
+            if action == "block" {
+                dstat.blocked += 1;
+            }
+            dstat.last_action = action.to_string();
+            dstat.last_seen_at = timestamp.to_string();
+        };
+    }
+
+    fn snapshot_app_profiles(&self) -> Vec<AppProcessSummary> {
+        let policies = self
+            .app_policies
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+
+        let mut list = Vec::new();
+        for entry in self.app_buckets.iter() {
+            if let Ok(b) = entry.value().lock() {
+                let mut top_domains: Vec<AppDomainStat> = b.domains.values().cloned().collect();
+                top_domains.sort_by(|a, c| c.queries.cmp(&a.queries).then_with(|| a.domain.cmp(&c.domain)));
+                top_domains.truncate(15);
+
+                let avg_ms = if b.total_queries > 0 {
+                    ((b.latency_sum_x10 as f64 / 10.0) / (b.total_queries as f64) * 10.0).round()
+                        / 10.0
+                } else {
+                    0.0
+                };
+                let key_low = b.profile.process_key.to_ascii_lowercase();
+                let policy = policies
+                    .get(&key_low)
+                    .cloned()
+                    .unwrap_or_else(|| AppProcessPolicy::default_for(&key_low, &b.profile.name));
+
+                list.push(AppProcessSummary {
+                    process_key: key_low,
+                    name: b.profile.name.clone(),
+                    product_name: b.profile.product_name.clone(),
+                    company: b.profile.company.clone(),
+                    exe_path: b.profile.exe_path.clone(),
+                    signed: b.profile.signed,
+                    signer: b.profile.signer.clone(),
+                    icon_data_url: b.profile.icon_data_url.clone(),
+                    recent_pids: b.recent_pids.clone(),
+                    total_queries: b.total_queries,
+                    blocked_queries: b.blocked_queries,
+                    cache_hits: b.cache_hits,
+                    error_queries: b.error_queries,
+                    etw_attributed: b.etw_attributed,
+                    socket_attributed: b.socket_attributed,
+                    avg_latency_ms: avg_ms,
+                    last_seen_at: b.last_seen_at.clone(),
+                    top_domains,
+                    policy,
+                });
+            }
+        }
+        list.sort_by(|a, b| {
+            b.total_queries
+                .cmp(&a.total_queries)
+                .then_with(|| b.blocked_queries.cmp(&a.blocked_queries))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        list
+    }
+
+    fn build_log_entry(
+        &self,
+        domain: String,
+        qtype: String,
+        upstream: String,
+        action: &str,
+        rcode: String,
+        latency_ms: f64,
+        answers: Vec<String>,
+        attr: Option<&AttributedProcess>,
+    ) -> ProxyQueryLogEntry {
+        let timestamp = Utc::now().to_rfc3339();
+        if let Some(a) = attr {
+            self.record_app_hit(a, &domain, action, latency_ms, &timestamp);
+        }
+        ProxyQueryLogEntry {
+            id: self.log_seq.fetch_add(1, Ordering::Relaxed),
+            timestamp,
+            domain,
+            qtype,
+            upstream,
+            action: action.to_string(),
+            rcode,
+            latency_ms,
+            answers,
+            process_pid: attr.map(|a| a.profile.pid),
+            process_name: attr.map(|a| a.profile.name.clone()),
+            process_key: attr.map(|a| a.profile.process_key.clone()),
+            process_path: attr.and_then(|a| a.profile.exe_path.clone()),
+            process_company: attr.and_then(|a| a.profile.company.clone()),
+            process_signed: attr.map(|a| a.profile.signed),
+            process_signer: attr.and_then(|a| a.profile.signer.clone()),
+            attribution_source: attr.map(|a| a.source.to_string()),
         }
     }
 
@@ -129,7 +531,10 @@ impl LiveRuntime {
             ring.push_back(entry.clone());
         }
         if let Ok(mut pending) = self.pending_batch.lock() {
-            pending.push(entry);
+            pending.push(entry.clone());
+        }
+        if let Some(ref tx) = self.db_tx {
+            let _ = tx.try_send(entry);
         }
     }
 
@@ -142,6 +547,7 @@ impl LiveRuntime {
             0.0
         };
         let cache_entries = self.cache.lock().map(|c| c.len()).unwrap_or(0);
+        let (speed_pick_hits, speed_pick_avg_saved_ms) = self.speed_pick.stats();
 
         ProxyStats {
             total_queries: total,
@@ -153,6 +559,13 @@ impl LiveRuntime {
             hedged_wins: self.hedged_wins.load(Ordering::Relaxed),
             cache_entries,
             avg_latency_ms,
+            speed_pick_hits,
+            speed_pick_avg_saved_ms,
+            singleflight_merged: self.singleflight.merged_count(),
+            aaaa_suppressed: self.aaaa_suppressed.load(Ordering::Relaxed),
+            https_rewritten: self.https_rewritten.load(Ordering::Relaxed),
+            threats_blocked: self.threats_blocked.load(Ordering::Relaxed),
+            qps_throttled: self.qps_throttled.load(Ordering::Relaxed),
         }
     }
 
@@ -211,11 +624,24 @@ impl LiveRuntime {
         Some((ip, matched.group_name))
     }
 
-    async fn process_dns_query(self: &Arc<Self>, raw_query: &[u8]) -> Vec<u8> {
+    async fn process_dns_query(
+        self: &Arc<Self>,
+        raw_query: &[u8],
+        peer: SocketAddr,
+        is_tcp: bool,
+    ) -> Vec<u8> {
         let started = Instant::now();
         let Ok(query) = parse_incoming_query(raw_query) else {
             return Vec::new();
         };
+
+        // ── v3.0 Dual-Path Process Attribution (ETW 3006/3008 + Direct Socket Table) ──
+        let attr = self
+            .correlator
+            .attribute_query(&query.qname, query.qtype, peer, is_tcp);
+        let app_policy = attr
+            .as_ref()
+            .and_then(|a| self.policy_for_process(&a.profile.process_key));
 
         let cfg = self
             .config
@@ -229,21 +655,80 @@ impl LiveRuntime {
             .unwrap_or_default();
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
 
-        // ── Stage 1: Static Blocklist & Hosts Override (< 0.1ms) ──
-        if is_blocked_domain(&query.qname, &cfg.block_rules) {
+        let allow_block = app_policy.as_ref().map(|p| p.block_trackers).unwrap_or(true);
+        let custom_upstream_override = app_policy
+            .as_ref()
+            .and_then(|p| p.custom_upstream_preset_id.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|id| presets.iter().find(|p| p.id == id))
+            .and_then(ResolvedUpstream::from_preset);
+
+        // ── Stage 0: Per-Process QPS Protection & DNS Tunneling Pre-Check (< 0.02ms) ──
+        let actor_key = attr
+            .as_ref()
+            .map(|a| a.profile.process_key.clone())
+            .unwrap_or_else(|| peer.ip().to_string());
+        if let Some(cur_qps) = self
+            .threats
+            .check_qps_limit(&actor_key, cfg.security.qps_limit_per_process)
+        {
+            self.qps_throttled.fetch_add(1, Ordering::Relaxed);
+            if cur_qps == cfg.security.qps_limit_per_process + 1 {
+                self.record_security_event(
+                    "qps_flood",
+                    "medium",
+                    &query.qname,
+                    attr.as_ref(),
+                    format!(
+                        "单进程 1 秒内查询频率达到 {} QPS（超过阈值 {}），已触发限流防自爆",
+                        cur_qps, cfg.security.qps_limit_per_process
+                    ),
+                    "REFUSED 限流",
+                );
+            }
+            let entry = self.build_log_entry(
+                query.qname.clone(),
+                query.qtype_name.clone(),
+                format!("QPS 限流保护 ({}/s)", cur_qps),
+                "block",
+                "REFUSED".to_string(),
+                round2(started.elapsed().as_secs_f64() * 1000.0),
+                Vec::new(),
+                attr.as_ref(),
+            );
+            self.record_log(entry);
+            return build_refused_response(&query);
+        }
+
+        if cfg.security.tunnel_detection {
+            if let Some(tunnel_reason) = detect_dns_tunnel(&query.qname, query.qtype) {
+                self.threats_blocked.fetch_add(1, Ordering::Relaxed);
+                self.record_security_event(
+                    "tunnel",
+                    "high",
+                    &query.qname,
+                    attr.as_ref(),
+                    tunnel_reason,
+                    "告警并记录",
+                );
+            }
+        }
+
+        // ── Stage 1: 100k+ Reversed-Label Trie Rule Engine (ArcSwap) & Hosts Override (< 0.05ms) ──
+        if allow_block && self.rule_engine.is_blocked(&query.qname) {
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
-            self.record_log(ProxyQueryLogEntry {
-                id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                timestamp: Utc::now().to_rfc3339(),
-                domain: query.qname,
-                qtype: query.qtype_name,
-                upstream: "本地拦截规则".to_string(),
-                action: "block".to_string(),
-                rcode: rcode.to_string(),
-                latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
+            let entry = self.build_log_entry(
+                query.qname,
+                query.qtype_name,
+                "规则引擎拦截".to_string(),
+                "block",
+                rcode.to_string(),
+                round2(started.elapsed().as_secs_f64() * 1000.0),
                 answers,
-            });
+                attr.as_ref(),
+            );
+            self.record_log(entry);
             return pkt;
         }
 
@@ -256,23 +741,60 @@ impl LiveRuntime {
                 } else {
                     Vec::new()
                 };
-                self.record_log(ProxyQueryLogEntry {
-                    id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                    timestamp: Utc::now().to_rfc3339(),
-                    domain: query.qname,
-                    qtype: query.qtype_name,
-                    upstream: format!("Hosts [{}]", grp_name),
-                    action: "hosts".to_string(),
-                    rcode: "NOERROR".to_string(),
-                    latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
-                    answers: ans,
-                });
+                let entry = self.build_log_entry(
+                    query.qname,
+                    query.qtype_name,
+                    format!("Hosts [{}]", grp_name),
+                    "hosts",
+                    "NOERROR".to_string(),
+                    round2(started.elapsed().as_secs_f64() * 1000.0),
+                    ans,
+                    attr.as_ref(),
+                );
+                self.record_log(entry);
                 return pkt;
             }
         }
 
+        // ── Stage 1.5: Smart Dual-Stack & Rule-Level `drop_aaaa` Suppression ──
+        let rule_drop_aaaa = is_blocked_domain(&query.qname, &cfg.drop_aaaa_rules);
+        let dynamic_prefer_v4 = cfg.smart_dual_stack_enabled
+            && self
+                .speed_pick
+                .should_prefer_ipv4_over_ipv6(&query.qname, cfg.ipv4_advantage_ms);
+        let suppress_ipv6 = rule_drop_aaaa || dynamic_prefer_v4;
+
+        if query.qtype == 28 && suppress_ipv6 {
+            let pkt = build_nodata_response(&query);
+            self.aaaa_suppressed.fetch_add(1, Ordering::Relaxed);
+            let reason = if rule_drop_aaaa {
+                "规则禁 IPv6 (drop_aaaa)"
+            } else {
+                "智能双栈 · IPv4 更快 (抑制 AAAA)"
+            };
+            let entry = self.build_log_entry(
+                query.qname,
+                query.qtype_name,
+                reason.to_string(),
+                "cache",
+                "NOERROR".to_string(),
+                round2(started.elapsed().as_secs_f64() * 1000.0),
+                vec!["NODATA -> IPv4".to_string()],
+                attr.as_ref(),
+            );
+            self.record_log(entry);
+            return pkt;
+        }
+
+        let prefer_strict_race = cfg.speed_pick.mode == SpeedPickMode::StrictRace
+            || is_blocked_domain(&query.qname, &cfg.speed_pick.strict_domains)
+            || app_policy
+                .as_ref()
+                .map(|p| p.prefer_speed_pick)
+                .unwrap_or(false);
+
         // ── Stage 2: In-Memory Optimistic Cache (Fresh + Stale-While-Revalidate) ──
-        if cfg.cache_enabled {
+        if cfg.cache_enabled && custom_upstream_override.is_none() {
             let lookup = self
                 .cache
                 .lock()
@@ -284,22 +806,58 @@ impl LiveRuntime {
                     raw_wire,
                     elapsed_secs,
                     rcode_name,
-                    answers,
-                    upstream_label,
+                    mut answers,
+                    mut upstream_label,
                 } => {
                     self.cache_hits.fetch_add(1, Ordering::Relaxed);
-                    let resp = rewrite_response_txid_and_ttl(&raw_wire, query.txid, elapsed_secs, None);
-                    self.record_log(ProxyQueryLogEntry {
-                        id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                        timestamp: Utc::now().to_rfc3339(),
-                        domain: query.qname,
-                        qtype: query.qtype_name,
-                        upstream: format!("缓存 ({})", upstream_label),
-                        action: "cache".to_string(),
-                        rcode: rcode_name,
-                        latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
+                    let mut resp =
+                        rewrite_response_txid_and_ttl(&raw_wire, query.txid, elapsed_secs, None);
+                    if cfg.speed_pick.enabled && (query.qtype == 1 || query.qtype == 28) {
+                        if let Some(picked) = self.speed_pick.lookup_cached(
+                            &query.qname,
+                            query.qtype == 28,
+                            cfg.speed_pick.cache_ttl_secs,
+                        ) {
+                            let max_keep = if prefer_strict_race { Some(2) } else { None };
+                            if let Some(reordered) =
+                                rewrite_answer_ips_order(&resp, &query, &picked.ordered_ips, max_keep)
+                            {
+                                resp = reordered;
+                                answers = picked
+                                    .ordered_ips
+                                    .iter()
+                                    .take(max_keep.unwrap_or(3))
+                                    .map(|ip| ip.to_string())
+                                    .collect();
+                                upstream_label = format!(
+                                    "优选缓存 {:.0}ms ({})",
+                                    picked.fastest_rtt_ms, upstream_label
+                                );
+                            }
+                        }
+                    } else if (query.qtype == 65 || query.qtype == 64)
+                        && ((cfg.strip_https_ipv6hint && suppress_ipv6) || cfg.strip_https_ech)
+                    {
+                        if let Some(rewritten) = rewrite_https_svcb_params(
+                            &resp,
+                            cfg.strip_https_ipv6hint && suppress_ipv6,
+                            cfg.strip_https_ech,
+                        ) {
+                            resp = rewritten;
+                            self.https_rewritten.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    let entry = self.build_log_entry(
+                        query.qname,
+                        query.qtype_name,
+                        format!("缓存 ({})", upstream_label),
+                        "cache",
+                        rcode_name,
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
                         answers,
-                    });
+                        attr.as_ref(),
+                    );
+                    self.record_log(entry);
                     return resp;
                 }
                 CacheLookup::StaleGrace {
@@ -320,7 +878,7 @@ impl LiveRuntime {
                         let qt_bg = query.qtype;
                         tokio::spawn(async move {
                             let _ = rt_bg
-                                .resolve_via_upstream(&q_bytes_bg, &dom_bg, qt_bg, true)
+                                .resolve_via_upstream(&q_bytes_bg, &dom_bg, qt_bg, true, None)
                                 .await;
                             if let Ok(mut c) = rt_bg.cache.lock() {
                                 c.finish_bg_refresh(&dom_bg, qt_bg);
@@ -328,57 +886,217 @@ impl LiveRuntime {
                         });
                     }
 
-                    self.record_log(ProxyQueryLogEntry {
-                        id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                        timestamp: Utc::now().to_rfc3339(),
-                        domain: query.qname,
-                        qtype: query.qtype_name,
-                        upstream: format!("乐观缓存 · 后台刷新 ({})", upstream_label),
-                        action: "stale_cache".to_string(),
-                        rcode: rcode_name,
-                        latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
+                    let entry = self.build_log_entry(
+                        query.qname,
+                        query.qtype_name,
+                        format!("乐观缓存 · 后台刷新 ({})", upstream_label),
+                        "stale_cache",
+                        rcode_name,
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
                         answers,
-                    });
+                        attr.as_ref(),
+                    );
+                    self.record_log(entry);
                     return resp;
                 }
                 CacheLookup::Miss => {}
             }
         }
 
-        // ── Stages 3 & 4: Domain Split Routing + Hedged Upstream Racing ──
+        // ── Stages 3 & 4: Singleflight Coalesced Upstream + Circuit Breaker + SpeedPick + HTTPS Rewrite ──
         let _ = (presets, dhcp_up);
-        match self
-            .resolve_via_upstream(raw_query, &query.qname, query.qtype, false)
-            .await
-        {
-            Ok((raw_resp, upstream_label, rcode_name, answers)) => {
-                let final_resp = rewrite_response_txid_and_ttl(&raw_resp, query.txid, 0, None);
-                self.record_log(ProxyQueryLogEntry {
-                    id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                    timestamp: Utc::now().to_rfc3339(),
-                    domain: query.qname,
-                    qtype: query.qtype_name,
-                    upstream: upstream_label,
-                    action: "proxy".to_string(),
-                    rcode: rcode_name,
-                    latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
+        let route_key = custom_upstream_override
+            .as_ref()
+            .map(|u| u.label.as_str())
+            .unwrap_or("default");
+        let sf_key = format!(
+            "{}:{}:{}",
+            query.qname.to_ascii_lowercase(),
+            query.qtype,
+            route_key
+        );
+
+        let rt_sf = Arc::clone(self);
+        let q_bytes_sf = raw_query.to_vec();
+        let dom_sf = query.qname.clone();
+        let qt_sf = query.qtype;
+        let custom_sf = custom_upstream_override;
+
+        let (sf_res, was_merged) = self
+            .singleflight
+            .work(&sf_key, || async move {
+                rt_sf
+                    .resolve_via_upstream(&q_bytes_sf, &dom_sf, qt_sf, false, custom_sf)
+                    .await
+            })
+            .await;
+
+        match sf_res {
+            Ok((raw_resp, mut upstream_label, rcode_name, mut answers)) => {
+                let mut final_resp = rewrite_response_txid_and_ttl(&raw_resp, query.txid, 0, None);
+
+                // ── v3.2 Post-Resolve Threat Heuristics: DNS Rebinding & DGA Burst Detection ──
+                if cfg.security.rebinding_protection && (query.qtype == 1 || query.qtype == 28) {
+                    let resolved_ips = extract_answer_ips(&final_resp);
+                    if let Some(priv_ip) = detect_dns_rebinding(&query.qname, &resolved_ips) {
+                        self.threats_blocked.fetch_add(1, Ordering::Relaxed);
+                        self.record_security_event(
+                            "rebinding",
+                            "high",
+                            &query.qname,
+                            attr.as_ref(),
+                            format!(
+                                "公网域名解析出内网/回环地址 {}，疑似 DNS Rebinding 攻击，已拦截",
+                                priv_ip
+                            ),
+                            "REFUSED 拦截",
+                        );
+                        let entry = self.build_log_entry(
+                            query.qname.clone(),
+                            query.qtype_name.clone(),
+                            format!("防重绑定拦截 ({})", priv_ip),
+                            "block",
+                            "REFUSED".to_string(),
+                            round2(started.elapsed().as_secs_f64() * 1000.0),
+                            Vec::new(),
+                            attr.as_ref(),
+                        );
+                        self.record_log(entry);
+                        return build_refused_response(&query);
+                    }
+                }
+
+                if cfg.security.dga_detection && rcode_name == "NXDOMAIN" {
+                    if let Some(entropy) = suspicious_dga_entropy(&query.qname) {
+                        if let Some(burst_cnt) = self.threats.record_dga_nxdomain(&actor_key) {
+                            self.threats_blocked.fetch_add(1, Ordering::Relaxed);
+                            self.record_security_event(
+                                "dga",
+                                "critical",
+                                &query.qname,
+                                attr.as_ref(),
+                                format!(
+                                    "60 秒内出现 {} 次高熵值 NXDOMAIN（熵值 {:.2} > 3.8），高度疑似恶意软件 DGA 域名生成",
+                                    burst_cnt, entropy
+                                ),
+                                "高危预警",
+                            );
+                        }
+                    }
+                }
+
+                // Strip `ipv6hint` / `ech` from Type 65 HTTPS / Type 64 SVCB records when enabled
+                if (query.qtype == 65 || query.qtype == 64)
+                    && ((cfg.strip_https_ipv6hint && suppress_ipv6) || cfg.strip_https_ech)
+                {
+                    if let Some(rewritten) = rewrite_https_svcb_params(
+                        &final_resp,
+                        cfg.strip_https_ipv6hint && suppress_ipv6,
+                        cfg.strip_https_ech,
+                    ) {
+                        final_resp = rewritten;
+                        self.https_rewritten.fetch_add(1, Ordering::Relaxed);
+                        upstream_label = format!("{} · 清理 ipv6hint", upstream_label);
+                    }
+                }
+
+                // SmartDNS-grade Fastest IP Selection (FastFirst or StrictRace)
+                if cfg.speed_pick.enabled && (query.qtype == 1 || query.qtype == 28) {
+                    let is_v6 = query.qtype == 28;
+                    let ips = extract_answer_ips(&final_resp);
+                    if !ips.is_empty() {
+                        if let Some(picked) = self.speed_pick.lookup_cached(
+                            &query.qname,
+                            is_v6,
+                            cfg.speed_pick.cache_ttl_secs,
+                        ) {
+                            let max_keep = if prefer_strict_race { Some(2) } else { None };
+                            if let Some(reordered) = rewrite_answer_ips_order(
+                                &final_resp,
+                                &query,
+                                &picked.ordered_ips,
+                                max_keep,
+                            ) {
+                                final_resp = reordered;
+                                answers = picked
+                                    .ordered_ips
+                                    .iter()
+                                    .take(max_keep.unwrap_or(3))
+                                    .map(|ip| ip.to_string())
+                                    .collect();
+                                upstream_label = format!(
+                                    "{} · 优选 {:.0}ms",
+                                    upstream_label, picked.fastest_rtt_ms
+                                );
+                            }
+                        } else if prefer_strict_race && ips.len() > 1 {
+                            let budget = Duration::from_millis(cfg.speed_pick.strict_budget_ms.clamp(40, 500));
+                            if let Some(picked) = self
+                                .speed_pick
+                                .probe_and_cache(&query.qname, is_v6, &ips, &cfg.speed_pick, budget)
+                                .await
+                            {
+                                if let Some(reordered) = rewrite_answer_ips_order(
+                                    &final_resp,
+                                    &query,
+                                    &picked.ordered_ips,
+                                    Some(2),
+                                ) {
+                                    final_resp = reordered;
+                                    answers = picked
+                                        .ordered_ips
+                                        .iter()
+                                        .take(2)
+                                        .map(|ip| ip.to_string())
+                                        .collect();
+                                    upstream_label = format!(
+                                        "{} · 竞速 {:.0}ms",
+                                        upstream_label, picked.fastest_rtt_ms
+                                    );
+                                }
+                            }
+                        } else {
+                            // FastFirst: return immediately with zero首包延迟, probe in background
+                            self.speed_pick.spawn_background_probe(
+                                query.qname.clone(),
+                                is_v6,
+                                ips,
+                                cfg.speed_pick.clone(),
+                            );
+                        }
+                    }
+                }
+
+                if was_merged {
+                    upstream_label = format!("{} · 合并", upstream_label);
+                }
+
+                let entry = self.build_log_entry(
+                    query.qname,
+                    query.qtype_name,
+                    upstream_label,
+                    "proxy",
+                    rcode_name,
+                    round2(started.elapsed().as_secs_f64() * 1000.0),
                     answers,
-                });
+                    attr.as_ref(),
+                );
+                self.record_log(entry);
                 final_resp
             }
             Err(err_msg) => {
                 self.upstream_errors.fetch_add(1, Ordering::Relaxed);
-                self.record_log(ProxyQueryLogEntry {
-                    id: self.log_seq.fetch_add(1, Ordering::Relaxed),
-                    timestamp: Utc::now().to_rfc3339(),
-                    domain: query.qname.clone(),
-                    qtype: query.qtype_name.clone(),
-                    upstream: err_msg,
-                    action: "error".to_string(),
-                    rcode: "SERVFAIL".to_string(),
-                    latency_ms: round2(started.elapsed().as_secs_f64() * 1000.0),
-                    answers: Vec::new(),
-                });
+                let entry = self.build_log_entry(
+                    query.qname.clone(),
+                    query.qtype_name.clone(),
+                    err_msg,
+                    "error",
+                    "SERVFAIL".to_string(),
+                    round2(started.elapsed().as_secs_f64() * 1000.0),
+                    Vec::new(),
+                    attr.as_ref(),
+                );
+                self.record_log(entry);
                 build_servfail_response(&query)
             }
         }
@@ -390,7 +1108,8 @@ impl LiveRuntime {
         domain: &str,
         qtype: u16,
         is_bg_refresh: bool,
-    ) -> Result<(Vec<u8>, String, String, Vec<String>), String> {
+        custom_override: Option<ResolvedUpstream>,
+    ) -> Result<UpstreamFlightResult, String> {
         let cfg = self
             .config
             .lock()
@@ -404,34 +1123,95 @@ impl LiveRuntime {
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
         let (primary, secondary, global) = self.resolve_configured_upstreams(&cfg, &presets);
 
-        let route = decide_upstream_route(
-            domain,
-            &cfg,
-            &presets,
-            dhcp_up.as_ref(),
-            &primary,
-            secondary.as_ref(),
-            global.as_ref(),
-        );
+        let is_custom = custom_override.is_some();
+        let route = if let Some(target) = custom_override {
+            RouteDecision::Single(target)
+        } else {
+            decide_upstream_route(
+                domain,
+                &cfg,
+                &presets,
+                dhcp_up.as_ref(),
+                &primary,
+                secondary.as_ref(),
+                global.as_ref(),
+            )
+        };
 
         let timeout = Duration::from_millis(3000);
+        let req_started = Instant::now();
         let (raw_resp, upstream_label, won_hedge) = match route {
             RouteDecision::Single(target) => {
-                let bytes = forward_to_upstream(&self.http_client, &target, raw_query, timeout)
-                    .await?;
-                (bytes, target.label, false)
+                match forward_to_upstream(&self.http_client, &target, raw_query, timeout).await {
+                    Ok(bytes) => {
+                        self.health
+                            .record_success(&target.label, req_started.elapsed().as_secs_f64() * 1000.0);
+                        (bytes, target.label, false)
+                    }
+                    Err(e) => {
+                        self.health.record_failure(&target.label);
+                        return Err(e);
+                    }
+                }
             }
             RouteDecision::PrimaryWithHedge => {
-                forward_with_hedged_race(
-                    &self.http_client,
-                    &primary,
-                    secondary.as_ref(),
-                    cfg.hedged_enabled,
-                    cfg.hedged_delay_ms,
-                    raw_query,
-                    timeout,
-                )
-                .await?
+                let primary_allowed = self.health.allow_request(&primary.label);
+                let secondary_allowed = secondary
+                    .as_ref()
+                    .map(|s| self.health.allow_request(&s.label))
+                    .unwrap_or(false);
+
+                // Adaptive Circuit Breaker failover: if primary circuit is OPEN and secondary is healthy,
+                // immediately shift traffic to secondary without waiting!
+                if !primary_allowed && secondary_allowed {
+                    if let Some(sec) = secondary.as_ref() {
+                        match forward_to_upstream(&self.http_client, sec, raw_query, timeout).await {
+                            Ok(bytes) => {
+                                self.health.record_success(
+                                    &sec.label,
+                                    req_started.elapsed().as_secs_f64() * 1000.0,
+                                );
+                                (bytes, format!("{} · 熔断切换", sec.label), true)
+                            }
+                            Err(e) => {
+                                self.health.record_failure(&sec.label);
+                                return Err(e);
+                            }
+                        }
+                    } else {
+                        return Err("主上游熔断且无备用上游".to_string());
+                    }
+                } else {
+                    let effective_sec = if secondary_allowed {
+                        secondary.as_ref()
+                    } else {
+                        None
+                    };
+                    match forward_with_hedged_race(
+                        &self.http_client,
+                        &primary,
+                        effective_sec,
+                        cfg.hedged_enabled,
+                        cfg.hedged_delay_ms,
+                        raw_query,
+                        timeout,
+                    )
+                    .await
+                    {
+                        Ok((bytes, label, won)) => {
+                            self.health
+                                .record_success(&label, req_started.elapsed().as_secs_f64() * 1000.0);
+                            (bytes, label, won)
+                        }
+                        Err(e) => {
+                            self.health.record_failure(&primary.label);
+                            if let Some(sec) = effective_sec {
+                                self.health.record_failure(&sec.label);
+                            }
+                            return Err(e);
+                        }
+                    }
+                }
             }
         };
 
@@ -441,7 +1221,10 @@ impl LiveRuntime {
 
         let (rcode_name, min_ttl, answers) = extract_response_summary(&raw_resp);
 
-        if cfg.cache_enabled && (rcode_name == "NOERROR" || rcode_name == "NXDOMAIN") {
+        if cfg.cache_enabled
+            && !is_custom
+            && (rcode_name == "NOERROR" || rcode_name == "NXDOMAIN")
+        {
             if let Ok(mut c) = self.cache.lock() {
                 c.insert(
                     domain,
@@ -477,6 +1260,9 @@ pub struct LocalProxyManager {
     store: AppStore,
     session: Mutex<Option<RunningSession>>,
     stopping: AtomicBool,
+    process_cache: Arc<process_info::ProcessCache>,
+    alerts: Arc<AlertDispatcher>,
+    native_notify: Mutex<Option<NativeNotifyCallback>>,
 }
 
 impl LocalProxyManager {
@@ -485,7 +1271,254 @@ impl LocalProxyManager {
             store,
             session: Mutex::new(None),
             stopping: AtomicBool::new(false),
+            process_cache: Arc::new(process_info::ProcessCache::new()),
+            alerts: Arc::new(AlertDispatcher::new()),
+            native_notify: Mutex::new(None),
         }
+    }
+
+    pub fn set_native_notify(&self, cb: NativeNotifyCallback) {
+        if let Ok(mut guard) = self.native_notify.lock() {
+            *guard = Some(cb);
+        }
+    }
+
+    pub fn get_hourly_metrics(&self, hours: u32) -> Result<Vec<HourlyMetricPoint>, String> {
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        db.query_hourly_metrics(hours)
+    }
+
+    pub fn search_query_history(
+        &self,
+        filter: &HistoryQueryFilter,
+    ) -> Result<Vec<ProxyQueryLogEntry>, String> {
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        db.search_history(filter)
+    }
+
+    pub fn get_telemetry_db_stats(&self) -> Result<TelemetryDbStats, String> {
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        db.stats()
+    }
+
+    pub fn get_alert_history(&self) -> Vec<AlertDispatchRecord> {
+        self.alerts.history()
+    }
+
+    pub fn clear_alert_history(&self) {
+        self.alerts.clear_history();
+    }
+
+    pub async fn send_test_alert(&self) -> AlertDispatchRecord {
+        let cfg = load_proxy_config(&self.store);
+        let cb = self.native_notify.lock().ok().and_then(|g| g.clone());
+        self.alerts
+            .dispatch_now(
+                &cfg.alerts,
+                "test",
+                "RustDNS 主动告警通道测试".to_string(),
+                format!(
+                    "这是一条来自 RustDNS v{} 的测试告警，用于验证 Windows 通知 / Webhook / Bark / Server酱 推送链路正常。",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                cb,
+            )
+            .await
+    }
+
+    pub fn inspect_process(&self, pid: u32) -> ProcessProfile {
+        self.process_cache.resolve_pid(pid)
+    }
+
+    pub fn get_app_profiles(&self) -> Vec<AppProcessSummary> {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                return sess.runtime.snapshot_app_profiles();
+            }
+        }
+        // When proxy is stopped, still surface any saved per-app policies so user can manage them
+        let policies = load_app_policies(&self.store);
+        let mut list: Vec<AppProcessSummary> = policies
+            .into_values()
+            .map(|pol| AppProcessSummary {
+                process_key: pol.process_key.clone(),
+                name: if pol.display_name.is_empty() {
+                    pol.process_key.clone()
+                } else {
+                    pol.display_name.clone()
+                },
+                product_name: None,
+                company: None,
+                exe_path: if pol.process_key.contains('\\') || pol.process_key.contains('/') {
+                    Some(pol.process_key.clone())
+                } else {
+                    None
+                },
+                signed: false,
+                signer: None,
+                icon_data_url: None,
+                recent_pids: Vec::new(),
+                total_queries: 0,
+                blocked_queries: 0,
+                cache_hits: 0,
+                error_queries: 0,
+                etw_attributed: 0,
+                socket_attributed: 0,
+                avg_latency_ms: 0.0,
+                last_seen_at: String::new(),
+                top_domains: Vec::new(),
+                policy: pol,
+            })
+            .collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        list
+    }
+
+    pub fn save_app_policy(&self, mut policy: AppProcessPolicy) -> Result<Vec<AppProcessSummary>, String> {
+        let key = policy.process_key.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Err("应用标识不能为空".to_string());
+        }
+        policy.process_key = key.clone();
+        let mut all = load_app_policies(&self.store);
+        all.insert(key.clone(), policy.clone());
+        save_app_policies(&self.store, &all)?;
+
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                if let Ok(mut live_map) = sess.runtime.app_policies.lock() {
+                    live_map.insert(key, policy);
+                }
+            }
+        }
+        Ok(self.get_app_profiles())
+    }
+
+    pub fn reset_app_profiles(&self) {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                sess.runtime.app_buckets.clear();
+            }
+        }
+    }
+
+    pub fn reset_upstream_health(&self) {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                sess.runtime.health.reset_all();
+            }
+        }
+    }
+
+    pub fn get_security_events(&self) -> Vec<SecurityEvent> {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                if let Ok(ring) = sess.runtime.security_events.lock() {
+                    return ring.iter().rev().cloned().collect();
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn clear_security_events(&self) {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                if let Ok(mut ring) = sess.runtime.security_events.lock() {
+                    ring.clear();
+                }
+            }
+        }
+    }
+
+    pub fn scan_dns_bypass(&self) -> Vec<DnsBypassFinding> {
+        anti_leak::scan_dns_bypass_events(&self.process_cache)
+    }
+
+    pub fn get_anti_leak_status(&self) -> AntiLeakStatus {
+        let whitelist = self.whitelisted_bypass_paths();
+        anti_leak::get_anti_leak_status(whitelist)
+    }
+
+    pub fn set_anti_leak_lock(&self, enabled: bool) -> Result<OperationOutcome, String> {
+        if enabled {
+            let whitelist = self.whitelisted_bypass_paths();
+            anti_leak::enable_anti_leak_lock(&whitelist)
+        } else {
+            Ok(anti_leak::cleanup_anti_leak_rules())
+        }
+    }
+
+    fn whitelisted_bypass_paths(&self) -> Vec<String> {
+        load_app_policies(&self.store)
+            .into_values()
+            .filter(|p| p.allow_direct_bypass)
+            .filter(|p| p.process_key.contains('\\') || p.process_key.contains('/'))
+            .map(|p| p.process_key)
+            .collect()
+    }
+
+    /// Downloads a remote AdGuard/Hosts rule subscription (auto-accelerated via `gh-proxy-next`
+    /// for GitHub URLs), caches it on disk, and performs a zero-drop `ArcSwap` hot reload.
+    pub async fn sync_rule_subscription(&self, sub_id: &str) -> Result<LocalProxyStatus, String> {
+        let mut cfg = load_proxy_config(&self.store);
+        let idx = cfg
+            .rule_subscriptions
+            .iter()
+            .position(|s| s.id == sub_id)
+            .ok_or_else(|| format!("未找到规则订阅: {}", sub_id))?;
+
+        let raw_url = cfg.rule_subscriptions[idx].url.trim().to_string();
+        if !raw_url.starts_with("https://") && !raw_url.starts_with("http://") {
+            return Err("规则订阅地址必须以 https:// 或 http:// 开头".to_string());
+        }
+
+        let settings = self.store.load_settings();
+        let fetch_url = if raw_url.contains("github.com") || raw_url.contains("githubusercontent.com")
+        {
+            mirror::format_mirror_download_url(&settings.update_mirror_url, &raw_url)
+        } else {
+            raw_url.clone()
+        };
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(25))
+            .user_agent("RustDNS-RuleEngine/3.2")
+            .build()
+            .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+
+        let resp_text = match client.get(&fetch_url).send().await {
+            Ok(r) if r.status().is_success() => r
+                .text()
+                .await
+                .map_err(|e| format!("读取规则订阅内容失败: {}", e))?,
+            _ if fetch_url != raw_url => client
+                .get(&raw_url)
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| format!("拉取规则订阅失败: {}", e))?
+                .text()
+                .await
+                .map_err(|e| format!("读取规则订阅内容失败: {}", e))?,
+            Ok(r) => return Err(format!("拉取规则订阅返回状态 {}", r.status())),
+            Err(e) => return Err(format!("拉取规则订阅失败: {}", e)),
+        };
+
+        let cache_path = rule_sub_cache_path(&self.store, sub_id);
+        if let Some(parent) = cache_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&cache_path, &resp_text)
+            .map_err(|e| format!("缓存规则文件失败: {}", e))?;
+
+        let single_compiled = CompiledRuleEngine::compile(resp_text.lines());
+        cfg.rule_subscriptions[idx].enabled = true;
+        cfg.rule_subscriptions[idx].rule_count = single_compiled.total_rules;
+        cfg.rule_subscriptions[idx].last_synced_at = Some(Utc::now().to_rfc3339());
+        cfg.rule_subscriptions[idx].last_error = None;
+
+        self.update_config(cfg)
     }
 
     pub fn is_running(&self) -> bool {
@@ -534,6 +1567,10 @@ impl LocalProxyManager {
                     started_at: Some(sess.started_at.clone()),
                     stale_recovery_lock: None,
                     stats: sess.runtime.snapshot_stats(),
+                    etw: sess.runtime.correlator.telemetry(),
+                    upstream_health: sess.runtime.health.summaries(),
+                    rule_engine: sess.runtime.rule_engine_stats(),
+                    anti_leak_locked: anti_leak::get_anti_leak_status(Vec::new()).locked,
                     config,
                 };
             }
@@ -541,6 +1578,7 @@ impl LocalProxyManager {
 
         // If NOT running, check if a stale `proxy_active.lock` was left behind by a crash/power cut!
         let stale_lock = port_guard::read_active_lock(&self.store);
+        let offline_compiled = compile_combined_rule_engine(&self.store, &config);
 
         LocalProxyStatus {
             running: false,
@@ -561,15 +1599,41 @@ impl LocalProxyManager {
                 hedged_wins: 0,
                 cache_entries: 0,
                 avg_latency_ms: 0.0,
+                speed_pick_hits: 0,
+                speed_pick_avg_saved_ms: 0.0,
+                singleflight_merged: 0,
+                aaaa_suppressed: 0,
+                https_rewritten: 0,
+                threats_blocked: 0,
+                qps_throttled: 0,
             },
+            etw: EtwTelemetry {
+                active: false,
+                events_captured: 0,
+                etw_matched: 0,
+                socket_matched: 0,
+                status_message: "启动本地代理后自动启用 ETW 进程级归因".to_string(),
+            },
+            upstream_health: Vec::new(),
+            rule_engine: RuleEngineStats {
+                total_rules: offline_compiled.total_rules,
+                block_rules: offline_compiled.block_rules,
+                allow_rules: offline_compiled.allow_rules,
+                regex_rules: offline_compiled.regex_count,
+                trie_nodes: offline_compiled.trie_nodes,
+            },
+            anti_leak_locked: anti_leak::get_anti_leak_status(Vec::new()).locked,
             config,
         }
     }
 
     pub fn update_config(&self, next: LocalProxyConfig) -> Result<LocalProxyStatus, String> {
         let saved = save_proxy_config(&self.store, &next)?;
+        // Compile new rule trie OFF the hot path, then lock-free ArcSwap into live runtime!
+        let compiled = compile_combined_rule_engine(&self.store, &saved);
         if let Ok(guard) = self.session.lock() {
             if let Some(sess) = guard.as_ref() {
+                sess.runtime.rule_engine.hot_swap(compiled);
                 if let Ok(mut cfg) = sess.runtime.config.lock() {
                     *cfg = saved;
                 }
@@ -615,6 +1679,7 @@ impl LocalProxyManager {
                 if let Ok(mut c) = sess.runtime.cache.lock() {
                     c.clear();
                 }
+                sess.runtime.speed_pick.clear();
             }
         }
     }
@@ -710,10 +1775,17 @@ impl LocalProxyManager {
             .await
             .map_err(|e| format!("绑定 TCP {} 失败: {}", bind_addr, e))?;
 
+        let correlator = Arc::new(DnsProcessCorrelator::new());
+        correlator.start_etw();
+        let notify_cb = self.native_notify.lock().ok().and_then(|g| g.clone());
         let runtime = Arc::new(LiveRuntime::new(
             self.store.clone(),
             config.clone(),
             dhcp_upstream_ip.clone(),
+            Arc::clone(&correlator),
+            Arc::clone(&self.alerts),
+            notify_cb,
+            true,
         ));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -730,6 +1802,7 @@ impl LocalProxyManager {
         let self_test_ok = run_proxy_self_test(port).await;
         if let Err(reason) = self_test_ok {
             let _ = shutdown_tx.send(true);
+            correlator.stop_etw();
             return Ok(OperationOutcome {
                 ok: false,
                 message: format!(
@@ -820,6 +1893,7 @@ impl LocalProxyManager {
 
         if !apply_outcome.ok {
             let _ = shutdown_tx.send(true);
+            correlator.stop_etw();
             return Ok(apply_outcome);
         }
 
@@ -866,11 +1940,13 @@ impl LocalProxyManager {
         };
 
         let _ = sess.shutdown_tx.send(true);
+        sess.runtime.correlator.stop_etw();
         let store_clone = self.store.clone();
         let snap_id = sess.snapshot_id.clone();
         let adapter_name = sess.bound_adapter.clone();
 
         tokio::task::spawn_blocking(move || {
+            let _ = anti_leak::cleanup_anti_leak_rules();
             let res = restore_from_snapshot_or_dhcp(&store_clone, &snap_id, &adapter_name);
             port_guard::remove_active_lock(&store_clone);
             res
@@ -917,8 +1993,12 @@ impl LocalProxyManager {
         let taken = self.session.lock().ok().and_then(|mut g| g.take());
         if let Some(sess) = taken {
             let _ = sess.shutdown_tx.send(true);
+            sess.runtime.correlator.stop_etw();
+            let _ = anti_leak::cleanup_anti_leak_rules();
             let _ = restore_from_snapshot_or_dhcp(&self.store, &sess.snapshot_id, &sess.bound_adapter);
             port_guard::remove_active_lock(&self.store);
+        } else {
+            let _ = anti_leak::cleanup_anti_leak_rules();
         }
     }
 }
@@ -1035,7 +2115,7 @@ fn spawn_proxy_listeners(
                         let sock_c = Arc::clone(&udp_sock);
                         let rt_c = Arc::clone(&rt_udp);
                         tokio::spawn(async move {
-                            let resp = rt_c.process_dns_query(&req_bytes).await;
+                            let resp = rt_c.process_dns_query(&req_bytes, peer, false).await;
                             if !resp.is_empty() {
                                 let _ = sock_c.send_to(&resp, peer).await;
                             }
@@ -1058,7 +2138,7 @@ fn spawn_proxy_listeners(
                     }
                 }
                 accepted = tcp_listener.accept() => {
-                    if let Ok((mut stream, _peer)) = accepted {
+                    if let Ok((mut stream, peer)) = accepted {
                         let rt_c = Arc::clone(&rt_tcp);
                         tokio::spawn(async move {
                             let mut len_buf = [0u8; 2];
@@ -1073,7 +2153,7 @@ fn spawn_proxy_listeners(
                             if stream.read_exact(&mut qbuf).await.is_err() {
                                 return;
                             }
-                            let resp = rt_c.process_dns_query(&qbuf).await;
+                            let resp = rt_c.process_dns_query(&qbuf, peer, true).await;
                             if !resp.is_empty() && resp.len() <= 65535 {
                                 let rlen = (resp.len() as u16).to_be_bytes();
                                 let _ = stream.write_all(&rlen).await;
@@ -1106,9 +2186,13 @@ fn spawn_proxy_listeners(
                             .unwrap_or_default();
                         if !batch.is_empty() {
                             let stats = rt_log.snapshot_stats();
+                            let etw = rt_log.correlator.telemetry();
+                            let upstream_health = rt_log.health.summaries();
                             callback(ProxyLogBatch {
                                 entries: batch,
                                 stats,
+                                etw,
+                                upstream_health,
                             });
                         }
                     }
@@ -1136,7 +2220,16 @@ mod tests {
         let port = udp.local_addr().unwrap().port();
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
 
-        let runtime = Arc::new(LiveRuntime::new(store, cfg, None));
+        let correlator = Arc::new(DnsProcessCorrelator::new());
+        let runtime = Arc::new(LiveRuntime::new(
+            store,
+            cfg,
+            None,
+            correlator,
+            Arc::new(AlertDispatcher::new()),
+            None,
+            false,
+        ));
         let (tx, rx) = watch::channel(false);
         spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, rx, None);
 
@@ -1157,6 +2250,62 @@ mod tests {
         let stats = runtime.snapshot_stats();
         assert_eq!(stats.total_queries, 1);
         assert_eq!(stats.blocked_queries, 1);
+
+        #[cfg(windows)]
+        {
+            let apps = runtime.snapshot_app_profiles();
+            assert!(
+                !apps.is_empty(),
+                "Windows localhost socket attribution should identify our test runner process"
+            );
+            assert_eq!(apps[0].blocked_queries, 1);
+            assert_eq!(apps[0].total_queries, 1);
+        }
+
+        let _ = tx.send(true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn drop_aaaa_rule_suppresses_aaaa_with_clean_nodata() {
+        let dir = std::env::temp_dir().join(format!("rustdns_v31_aaaa_{}", rand::random::<u32>()));
+        let store = AppStore::new(dir.clone());
+        let cfg = LocalProxyConfig {
+            listen_port: 0,
+            drop_aaaa_rules: vec!["*.slowv6.test".to_string()],
+            ..LocalProxyConfig::default()
+        };
+
+        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let port = udp.local_addr().unwrap().port();
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+        let correlator = Arc::new(DnsProcessCorrelator::new());
+        let runtime = Arc::new(LiveRuntime::new(
+            store,
+            cfg,
+            None,
+            correlator,
+            Arc::new(AlertDispatcher::new()),
+            None,
+            false,
+        ));
+        let (tx, rx) = watch::channel(false);
+        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, rx, None);
+
+        let (parsed, _ms) = query_udp(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            "cdn.slowv6.test",
+            RecordType::Aaaa,
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(parsed.rcode, 0);
+        assert!(parsed.records.is_empty());
+        assert_eq!(runtime.snapshot_stats().aaaa_suppressed, 1);
 
         let _ = tx.send(true);
         let _ = fs::remove_dir_all(&dir);

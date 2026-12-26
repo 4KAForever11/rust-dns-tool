@@ -1,5 +1,9 @@
 import type {
   AdapterInfo,
+  AlertDispatchRecord,
+  AntiLeakStatus,
+  AppProcessPolicy,
+  AppProcessSummary,
   ApplyDnsRequest,
   AppSettings,
   AutomationEventLog,
@@ -7,15 +11,18 @@ import type {
   BenchmarkProgressEvent,
   BenchmarkResult,
   ConnectivityCheckResult,
+  DnsBypassFinding,
   DnsPreset,
   DnsProtocol,
   DnsSnapshot,
   DownloadedUpdateInfo,
+  HistoryQueryFilter,
   HostsGroup,
   HostsMatchInfo,
   HostsSyncOutcome,
   HostsSyntaxIssue,
   HostsWorkbenchState,
+  HourlyMetricPoint,
   LocalProxyConfig,
   LocalProxyStatus,
   LookupResult,
@@ -23,10 +30,13 @@ import type {
   NetworkRule,
   OperationOutcome,
   PortCheckResult,
+  ProcessProfile,
   ProxyLogBatchEvent,
   ProxyQueryLogEntry,
   RecordType,
+  SecurityEvent,
   SystemEnvInfo,
+  TelemetryDbStats,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
   UpdateNetworkProfile,
@@ -642,7 +652,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "2.3.0",
+      appVersion: "3.3.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -1328,6 +1338,201 @@ export const api = {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<ProxyLogBatchEvent>("proxy-log-batch", (e) => cb(e.payload));
   },
+
+  // ── v3.0 ETW Process Attribution & App Networking Profiles ──
+
+  async getAppProfiles(): Promise<AppProcessSummary[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_app_profiles");
+    return previewAppProfiles.map((a) => ({
+      ...a,
+      topDomains: a.topDomains.map((d) => ({ ...d })),
+      policy: { ...a.policy },
+    }));
+  },
+
+  async saveAppProcessPolicy(
+    policy: AppProcessPolicy
+  ): Promise<AppProcessSummary[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("save_app_process_policy", { policy });
+    }
+    const key = policy.processKey.toLowerCase();
+    previewAppProfiles = previewAppProfiles.map((a) =>
+      a.processKey.toLowerCase() === key ? { ...a, policy: { ...policy } } : a
+    );
+    return previewAppProfiles.map((a) => ({ ...a }));
+  },
+
+  async resetAppProfiles(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("reset_app_profiles");
+    previewAppProfiles = [];
+  },
+
+  async resetUpstreamHealth(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("reset_upstream_health");
+    previewProxyStatus = { ...previewProxyStatus, upstreamHealth: [] };
+  },
+
+  // ── v3.2 100k Rule Engine, Bypass Audit, Anti-Leak Lock & Heuristics ──
+
+  async getSecurityEvents(): Promise<SecurityEvent[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_security_events");
+    return [...previewSecurityEvents];
+  },
+
+  async clearSecurityEvents(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("clear_security_events");
+    previewSecurityEvents = [];
+  },
+
+  async scanDnsBypass(): Promise<DnsBypassFinding[]> {
+    if (isTauriRuntime()) return tauriInvoke("scan_dns_bypass");
+    return [...previewBypassFindings];
+  },
+
+  async getAntiLeakStatus(): Promise<AntiLeakStatus> {
+    if (isTauriRuntime()) return tauriInvoke("get_anti_leak_status");
+    return { ...previewAntiLeakStatus };
+  },
+
+  async setAntiLeakLock(enabled: boolean): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("set_anti_leak_lock", { enabled });
+    previewAntiLeakStatus = {
+      ...previewAntiLeakStatus,
+      locked: enabled,
+      ruleCount: enabled ? 6 : 0,
+      message: enabled
+        ? "预览模式：防泄漏严格锁已生效（6 条 RustDNS_AntiLeak_* 规则）"
+        : "预览模式：已解除防泄漏严格锁并清理全部规则",
+    };
+    previewProxyStatus = { ...previewProxyStatus, antiLeakLocked: enabled };
+    return { ok: true, message: previewAntiLeakStatus.message, detail: null };
+  },
+
+  async syncRuleSubscription(subId: string): Promise<LocalProxyStatus> {
+    if (isTauriRuntime()) return tauriInvoke("sync_rule_subscription", { subId });
+    previewProxyConfig = {
+      ...previewProxyConfig,
+      ruleSubscriptions: (previewProxyConfig.ruleSubscriptions ?? []).map((s) =>
+        s.id === subId
+          ? {
+              ...s,
+              enabled: true,
+              ruleCount: 58420,
+              lastSyncedAt: new Date().toISOString(),
+              lastError: null,
+            }
+          : s
+      ),
+    };
+    previewProxyStatus = {
+      ...previewProxyStatus,
+      ruleEngine: {
+        totalRules: 108420,
+        blockRules: 106810,
+        allowRules: 1610,
+        regexRules: 14,
+        trieNodes: 142600,
+      },
+      config: previewProxyConfig,
+    };
+    return { ...previewProxyStatus };
+  },
+
+  async inspectProcessInfo(pid: number): Promise<ProcessProfile> {
+    if (isTauriRuntime()) return tauriInvoke("inspect_process_info", { pid });
+    return {
+      pid,
+      creationTime: 133800000000000000,
+      processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+      name: "chrome.exe",
+      exePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      productName: "Google Chrome",
+      company: "Google LLC",
+      signed: true,
+      signer: "Google LLC",
+      iconDataUrl: null,
+    };
+  },
+
+  // ── v3.3 SQLite WAL Telemetry & Proactive Alerting ──
+  async getHourlyMetrics(hours = 24): Promise<HourlyMetricPoint[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_hourly_metrics", { hours });
+    return buildPreviewHourlyMetrics(hours);
+  },
+
+  async searchQueryHistory(
+    filter: HistoryQueryFilter
+  ): Promise<ProxyQueryLogEntry[]> {
+    if (isTauriRuntime()) return tauriInvoke("search_query_history", { filter });
+    const dom = (filter.domain ?? "").trim().toLowerCase();
+    const proc = (filter.processName ?? "").trim().toLowerCase();
+    const act = (filter.action ?? "").trim().toLowerCase();
+    const minMs = filter.minLatencyMs ?? 0;
+    const limit = filter.limit ?? 100;
+    return previewProxyLogs
+      .filter((e) => {
+        if (dom && !e.domain.toLowerCase().includes(dom)) return false;
+        if (proc && !(e.processName ?? "").toLowerCase().includes(proc)) return false;
+        if (act && e.action.toLowerCase() !== act) return false;
+        if (minMs > 0 && e.latencyMs < minMs) return false;
+        return true;
+      })
+      .slice(0, limit);
+  },
+
+  async getTelemetryDbStats(): Promise<TelemetryDbStats> {
+    if (isTauriRuntime()) return tauriInvoke("get_telemetry_db_stats");
+    return {
+      dbPath: "C:\\Users\\User\\AppData\\Roaming\\RustDNS\\telemetry.db",
+      dbSizeBytes: 1843200,
+      totalEvents: 18426,
+      totalHours: 168,
+      eventRetentionDays: 7,
+      hourlyRetentionDays: 90,
+    };
+  },
+
+  async getAlertHistory(): Promise<AlertDispatchRecord[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_alert_history");
+    return [...previewAlertHistory];
+  },
+
+  async clearAlertHistory(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("clear_alert_history");
+    previewAlertHistory = [];
+  },
+
+  async sendTestAlert(): Promise<AlertDispatchRecord> {
+    if (isTauriRuntime()) return tauriInvoke("send_test_alert");
+    const rec: AlertDispatchRecord = {
+      id: Date.now(),
+      timestamp: new Date().toISOString(),
+      kind: "test",
+      title: "RustDNS 测试告警",
+      body: "主动告警通道联通性测试成功（来自本地 RustDNS 引擎）。",
+      channels: [
+        ...(previewProxyConfig.alerts?.windowsToast ? ["Windows 通知"] : []),
+        ...(previewProxyConfig.alerts?.webhookUrl ? ["Webhook"] : []),
+        ...(previewProxyConfig.alerts?.barkUrl ? ["Bark"] : []),
+        ...(previewProxyConfig.alerts?.serverchanKey ? ["Server酱"] : []),
+      ],
+      delivered: true,
+      error: null,
+    };
+    previewAlertHistory = [rec, ...previewAlertHistory].slice(0, 50);
+    return rec;
+  },
+
+  async onSecurityAlert(
+    cb: (payload: { title: string; body: string }) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<{ title: string; body: string }>("security-alert", (event) =>
+      cb(event.payload)
+    );
+  },
 };
 
 // ── Preview dataset for v2.2 Local DNS Proxy ──
@@ -1358,7 +1563,154 @@ let previewProxyConfig: LocalProxyConfig = {
       note: "内网域名回落原网卡 DHCP 上游",
     },
   ],
+  speedPick: {
+    enabled: true,
+    mode: "fastFirst",
+    probePorts: [443, 80],
+    icmpFallback: true,
+    maxCandidates: 6,
+    cacheTtlSecs: 300,
+    strictBudgetMs: 150,
+    strictDomains: [
+      "*.steampowered.com",
+      "*.steamcontent.com",
+      "*.github.com",
+      "*.githubusercontent.com",
+    ],
+  },
+  smartDualStackEnabled: true,
+  ipv4AdvantageMs: 30,
+  stripHttpsIpv6hint: true,
+  stripHttpsEch: false,
+  dropAaaaRules: [],
+  security: {
+    rebindingProtection: true,
+    dgaDetection: true,
+    tunnelDetection: true,
+    qpsLimitPerProcess: 80,
+  },
+  ruleSubscriptions: [
+    {
+      id: "sub-adguard-dns",
+      name: "AdGuard DNS Filter (官方广告与追踪)",
+      url: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+      enabled: true,
+      ruleCount: 58420,
+      lastSyncedAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+      lastError: null,
+    },
+    {
+      id: "sub-anti-ad",
+      name: "anti-AD 中文广告过滤规则",
+      url: "https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-adguard.txt",
+      enabled: true,
+      ruleCount: 49997,
+      lastSyncedAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+      lastError: null,
+    },
+  ],
+  alerts: {
+    enabled: true,
+    cooldownSecs: 180,
+    windowsToast: true,
+    webhookUrl: "",
+    barkUrl: "",
+    serverchanKey: "",
+    alertOnDgaTunnel: true,
+    alertOnRebinding: true,
+    alertOnUpstreamOutage: true,
+  },
 };
+
+let previewAlertHistory: AlertDispatchRecord[] = [
+  {
+    id: 1,
+    timestamp: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    kind: "rebinding",
+    title: "RustDNS 拦截 DNS Rebinding 攻击",
+    body: "进程 helper_updater.exe 解析 rebind-probe.untrusted.example 返回内网地址 192.168.1.1，已 REFUSED 拦截",
+    channels: ["Windows 通知"],
+    delivered: true,
+    error: null,
+  },
+];
+
+function buildPreviewHourlyMetrics(hours: number): HourlyMetricPoint[] {
+  const count = Math.min(Math.max(hours, 6), 168);
+  const now = Date.now();
+  const points: HourlyMetricPoint[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const dt = new Date(now - i * 3600 * 1000);
+    const bucket = `${dt.toISOString().slice(0, 13)}:00`;
+    const wave = Math.sin((count - i) * 0.45);
+    const total = Math.round(520 + wave * 180 + (i % 5) * 42);
+    const cacheHits = Math.round(total * (0.68 + (i % 4) * 0.03));
+    const blocked = Math.round(total * 0.08 + (i % 3) * 6);
+    const p50 = Number((4.8 + Math.abs(wave) * 3.4 + (i % 3) * 0.6).toFixed(1));
+    const p95 = Number((p50 * 3.4 + 6.2 + (i % 4) * 2.1).toFixed(1));
+    const p99 = Number((p95 * 1.55 + 8.5 + (i % 5) * 3.4).toFixed(1));
+    points.push({
+      hourBucket: bucket,
+      totalQueries: total,
+      cacheHits,
+      blockedQueries: blocked,
+      threatEvents: i === 2 ? 1 : 0,
+      speedPickSavedMs: Number((28.5 + Math.abs(wave) * 14.2).toFixed(1)),
+      p50Ms: p50,
+      p95Ms: p95,
+      p99Ms: p99,
+    });
+  }
+  return points;
+}
+
+let previewAntiLeakStatus: AntiLeakStatus = {
+  locked: false,
+  ruleCount: 0,
+  whitelistedApps: [],
+  message: "防泄漏严格锁未开启（当前处于只读审计模式）",
+};
+
+let previewBypassFindings: DnsBypassFinding[] = [
+  {
+    pid: 16540,
+    processName: "helper_updater.exe",
+    processKey: "c:\\programdata\\thirdparty\\helper_updater.exe",
+    exePath: "C:\\ProgramData\\ThirdParty\\helper_updater.exe",
+    company: null,
+    signed: false,
+    protocol: "TCP:53",
+    remoteAddr: "8.8.8.8",
+    remotePort: 53,
+    providerHint: "明文外部 DNS 绕过",
+  },
+  {
+    pid: 14820,
+    processName: "chrome.exe",
+    processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+    exePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    company: "Google LLC",
+    signed: true,
+    protocol: "DoH:443",
+    remoteAddr: "1.1.1.1",
+    remotePort: 443,
+    providerHint: "疑似内置私有 DoH (Cloudflare DoH)",
+  },
+];
+
+let previewSecurityEvents: SecurityEvent[] = [
+  {
+    id: 1,
+    timestamp: new Date(Date.now() - 90 * 1000).toISOString(),
+    kind: "rebinding",
+    severity: "high",
+    domain: "rebind-probe.untrusted.example",
+    processName: "helper_updater.exe",
+    processKey: "c:\\programdata\\thirdparty\\helper_updater.exe",
+    detail: "公网域名解析出内网/回环地址 192.168.1.1，疑似 DNS Rebinding 攻击，已拦截",
+    actionTaken: "REFUSED 拦截",
+  },
+];
 
 let previewProxyStatus: LocalProxyStatus = {
   running: true,
@@ -1379,9 +1731,186 @@ let previewProxyStatus: LocalProxyStatus = {
     hedgedWins: 9,
     cacheEntries: 162,
     avgLatencyMs: 6.4,
+    speedPickHits: 87,
+    speedPickAvgSavedMs: 38.4,
+    singleflightMerged: 26,
+    aaaaSuppressed: 14,
+    httpsRewritten: 9,
+    threatsBlocked: 1,
+    qpsThrottled: 0,
   },
+  etw: {
+    active: true,
+    eventsCaptured: 1284,
+    etwMatched: 342,
+    socketMatched: 86,
+    statusMessage: "ETW Microsoft-Windows-DNS-Client 实时归因运行中",
+  },
+  ruleEngine: {
+    totalRules: 108420,
+    blockRules: 106810,
+    allowRules: 1610,
+    regexRules: 14,
+    trieNodes: 142600,
+  },
+  antiLeakLocked: false,
+  upstreamHealth: [
+    {
+      label: "阿里 AliDNS DoQ (DoQ)",
+      ewmaMs: 16.4,
+      successCount: 148,
+      failureCount: 0,
+      consecutiveFailures: 0,
+      successRate: 100.0,
+      healthScore: 98.9,
+      circuitState: "closed",
+      backoffRemainingSecs: 0,
+    },
+    {
+      label: "阿里 AliDNS DoT (DoT)",
+      ewmaMs: 21.8,
+      successCount: 34,
+      failureCount: 1,
+      consecutiveFailures: 0,
+      successRate: 97.1,
+      healthScore: 95.6,
+      circuitState: "closed",
+      backoffRemainingSecs: 0,
+    },
+  ],
   config: previewProxyConfig,
 };
+
+let previewAppProfiles: AppProcessSummary[] = [
+  {
+    processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+    name: "chrome.exe",
+    productName: "Google Chrome",
+    company: "Google LLC",
+    exePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    signed: true,
+    signer: "Google LLC",
+    iconDataUrl: null,
+    recentPids: [14820, 19304],
+    totalQueries: 214,
+    blockedQueries: 29,
+    cacheHits: 146,
+    errorQueries: 0,
+    etwAttributed: 142,
+    socketAttributed: 72,
+    avgLatencyMs: 5.2,
+    lastSeenAt: new Date(Date.now() - 1800).toISOString(),
+    topDomains: [
+      { domain: "www.bilibili.com", queries: 42, blocked: 0, lastAction: "cache", lastSeenAt: new Date(Date.now() - 4100).toISOString() },
+      { domain: "ad.doubleclick.net", queries: 19, blocked: 19, lastAction: "block", lastSeenAt: new Date(Date.now() - 2500).toISOString() },
+      { domain: "pagead2.googlesyndication.com", queries: 10, blocked: 10, lastAction: "block", lastSeenAt: new Date(Date.now() - 9200).toISOString() },
+      { domain: "static.npmjs.com", queries: 14, blocked: 0, lastAction: "stale_cache", lastSeenAt: new Date(Date.now() - 15000).toISOString() },
+    ],
+    policy: {
+      processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+      displayName: "chrome.exe",
+      blockTrackers: true,
+      preferSpeedPick: true,
+      allowDirectBypass: false,
+      customUpstreamPresetId: null,
+    },
+  },
+  {
+    processKey: "c:\\users\\dev\\appdata\\local\\programs\\microsoft vs code\\code.exe",
+    name: "Code.exe",
+    productName: "Visual Studio Code",
+    company: "Microsoft Corporation",
+    exePath: "C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    signed: true,
+    signer: "Microsoft Corporation",
+    iconDataUrl: null,
+    recentPids: [8412],
+    totalQueries: 118,
+    blockedQueries: 4,
+    cacheHits: 84,
+    errorQueries: 0,
+    etwAttributed: 104,
+    socketAttributed: 14,
+    avgLatencyMs: 9.8,
+    lastSeenAt: new Date(Date.now() - 1200).toISOString(),
+    topDomains: [
+      { domain: "api.github.com", queries: 48, blocked: 0, lastAction: "proxy", lastSeenAt: new Date(Date.now() - 1200).toISOString() },
+      { domain: "api.local.test", queries: 31, blocked: 0, lastAction: "hosts", lastSeenAt: new Date(Date.now() - 6800).toISOString() },
+      { domain: "git.corp.local", queries: 19, blocked: 0, lastAction: "proxy", lastSeenAt: new Date(Date.now() - 9500).toISOString() },
+      { domain: "vortex.data.microsoft.com", queries: 4, blocked: 4, lastAction: "block", lastSeenAt: new Date(Date.now() - 32000).toISOString() },
+    ],
+    policy: {
+      processKey: "c:\\users\\dev\\appdata\\local\\programs\\microsoft vs code\\code.exe",
+      displayName: "Code.exe",
+      blockTrackers: true,
+      preferSpeedPick: false,
+      allowDirectBypass: false,
+      customUpstreamPresetId: "builtin-doh-cf",
+    },
+  },
+  {
+    processKey: "d:\\games\\steam\\bin\\cef\\cef.win7x64\\steamwebhelper.exe",
+    name: "steamwebhelper.exe",
+    productName: "Steam Client WebHelper",
+    company: "Valve Corporation",
+    exePath: "D:\\Games\\Steam\\bin\\cef\\cef.win7x64\\steamwebhelper.exe",
+    signed: true,
+    signer: "Valve Corp.",
+    iconDataUrl: null,
+    recentPids: [22416],
+    totalQueries: 64,
+    blockedQueries: 0,
+    cacheHits: 49,
+    errorQueries: 1,
+    etwAttributed: 64,
+    socketAttributed: 0,
+    avgLatencyMs: 14.3,
+    lastSeenAt: new Date(Date.now() - 28000).toISOString(),
+    topDomains: [
+      { domain: "store.steampowered.com", queries: 28, blocked: 0, lastAction: "cache", lastSeenAt: new Date(Date.now() - 28000).toISOString() },
+      { domain: "cdn.cloudflare.steamstatic.com", queries: 22, blocked: 0, lastAction: "proxy", lastSeenAt: new Date(Date.now() - 35000).toISOString() },
+    ],
+    policy: {
+      processKey: "d:\\games\\steam\\bin\\cef\\cef.win7x64\\steamwebhelper.exe",
+      displayName: "steamwebhelper.exe",
+      blockTrackers: true,
+      preferSpeedPick: true,
+      allowDirectBypass: false,
+      customUpstreamPresetId: null,
+    },
+  },
+  {
+    processKey: "c:\\programdata\\thirdparty\\helper_updater.exe",
+    name: "helper_updater.exe",
+    productName: null,
+    company: null,
+    exePath: "C:\\ProgramData\\ThirdParty\\helper_updater.exe",
+    signed: false,
+    signer: null,
+    iconDataUrl: null,
+    recentPids: [16540],
+    totalQueries: 32,
+    blockedQueries: 8,
+    cacheHits: 15,
+    errorQueries: 1,
+    etwAttributed: 32,
+    socketAttributed: 0,
+    avgLatencyMs: 4.1,
+    lastSeenAt: new Date(Date.now() - 44000).toISOString(),
+    topDomains: [
+      { domain: "ads.pangle.io", queries: 8, blocked: 8, lastAction: "block", lastSeenAt: new Date(Date.now() - 44000).toISOString() },
+      { domain: "update.vendor-cdn.example", queries: 12, blocked: 0, lastAction: "proxy", lastSeenAt: new Date(Date.now() - 52000).toISOString() },
+    ],
+    policy: {
+      processKey: "c:\\programdata\\thirdparty\\helper_updater.exe",
+      displayName: "helper_updater.exe",
+      blockTrackers: true,
+      preferSpeedPick: false,
+      allowDirectBypass: false,
+      customUpstreamPresetId: null,
+    },
+  },
+];
 
 let previewProxyLogs: ProxyQueryLogEntry[] = [
   {
@@ -1394,6 +1923,14 @@ let previewProxyLogs: ProxyQueryLogEntry[] = [
     rcode: "NOERROR",
     latencyMs: 22.4,
     answers: ["20.205.243.168"],
+    processPid: 8412,
+    processName: "Code.exe",
+    processKey: "c:\\users\\dev\\appdata\\local\\programs\\microsoft vs code\\code.exe",
+    processPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    processCompany: "Microsoft Corporation",
+    processSigned: true,
+    processSigner: "Microsoft Corporation",
+    attributionSource: "etw",
   },
   {
     id: 104,
@@ -1405,6 +1942,14 @@ let previewProxyLogs: ProxyQueryLogEntry[] = [
     rcode: "NOERROR",
     latencyMs: 0.04,
     answers: ["0.0.0.0"],
+    processPid: 14820,
+    processName: "chrome.exe",
+    processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+    processPath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    processCompany: "Google LLC",
+    processSigned: true,
+    processSigner: "Google LLC",
+    attributionSource: "socket",
   },
   {
     id: 103,
@@ -1416,6 +1961,14 @@ let previewProxyLogs: ProxyQueryLogEntry[] = [
     rcode: "NOERROR",
     latencyMs: 0.12,
     answers: ["112.90.139.96"],
+    processPid: 14820,
+    processName: "chrome.exe",
+    processKey: "c:\\program files\\google\\chrome\\application\\chrome.exe",
+    processPath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    processCompany: "Google LLC",
+    processSigned: true,
+    processSigner: "Google LLC",
+    attributionSource: "etw",
   },
   {
     id: 102,
@@ -1427,6 +1980,14 @@ let previewProxyLogs: ProxyQueryLogEntry[] = [
     rcode: "NOERROR",
     latencyMs: 0.08,
     answers: ["127.0.0.1"],
+    processPid: 8412,
+    processName: "Code.exe",
+    processKey: "c:\\users\\dev\\appdata\\local\\programs\\microsoft vs code\\code.exe",
+    processPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    processCompany: "Microsoft Corporation",
+    processSigned: true,
+    processSigner: "Microsoft Corporation",
+    attributionSource: "etw",
   },
   {
     id: 101,

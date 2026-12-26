@@ -7,3 +7,5 @@ pub mod presets;
 pub mod proxy_cache;
 pub mod proxy_packet;
 pub mod proxy_router;
+pub mod rule_engine;
+pub mod threat_engine;

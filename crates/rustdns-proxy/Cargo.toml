@@ -16,3 +16,8 @@ tokio.workspace = true
 reqwest.workspace = true
 chrono.workspace = true
 rand.workspace = true
+dashmap.workspace = true
+rusqlite.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

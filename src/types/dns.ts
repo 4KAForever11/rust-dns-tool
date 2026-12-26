@@ -396,6 +396,140 @@ export interface ProxyRouteRule {
   note: string;
 }
 
+export type SpeedPickMode = "fastFirst" | "strictRace";
+
+export interface SpeedPickConfig {
+  enabled: boolean;
+  mode: SpeedPickMode;
+  probePorts: number[];
+  icmpFallback: boolean;
+  maxCandidates: number;
+  cacheTtlSecs: number;
+  strictBudgetMs: number;
+  strictDomains: string[];
+}
+
+export interface UpstreamHealthSummary {
+  label: string;
+  ewmaMs: number;
+  successCount: number;
+  failureCount: number;
+  consecutiveFailures: number;
+  successRate: number;
+  healthScore: number;
+  circuitState: "closed" | "open" | "half_open" | string;
+  backoffRemainingSecs: number;
+}
+
+export interface SecurityPolicyConfig {
+  rebindingProtection: boolean;
+  dgaDetection: boolean;
+  tunnelDetection: boolean;
+  qpsLimitPerProcess: number;
+}
+
+export interface RuleSubscription {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  ruleCount: number;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+}
+
+export interface SecurityEvent {
+  id: number;
+  timestamp: string;
+  kind: "rebinding" | "dga" | "tunnel" | "qps_flood" | "bypass" | string;
+  severity: "critical" | "high" | "medium" | string;
+  domain: string;
+  processName: string | null;
+  processKey: string | null;
+  detail: string;
+  actionTaken: string;
+}
+
+export interface DnsBypassFinding {
+  pid: number;
+  processName: string;
+  processKey: string;
+  exePath: string | null;
+  company: string | null;
+  signed: boolean;
+  protocol: string;
+  remoteAddr: string;
+  remotePort: number;
+  providerHint: string | null;
+}
+
+export interface AntiLeakStatus {
+  locked: boolean;
+  ruleCount: number;
+  whitelistedApps: string[];
+  message: string;
+}
+
+export interface RuleEngineStats {
+  totalRules: number;
+  blockRules: number;
+  allowRules: number;
+  regexRules: number;
+  trieNodes: number;
+}
+
+export interface AlertConfig {
+  enabled: boolean;
+  cooldownSecs: number;
+  windowsToast: boolean;
+  webhookUrl: string;
+  barkUrl: string;
+  serverchanKey: string;
+  alertOnDgaTunnel: boolean;
+  alertOnRebinding: boolean;
+  alertOnUpstreamOutage: boolean;
+}
+
+export interface HourlyMetricPoint {
+  hourBucket: string;
+  totalQueries: number;
+  cacheHits: number;
+  blockedQueries: number;
+  threatEvents: number;
+  speedPickSavedMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+}
+
+export interface HistoryQueryFilter {
+  domain?: string | null;
+  processName?: string | null;
+  action?: string | null;
+  minLatencyMs?: number | null;
+  limit?: number | null;
+}
+
+export interface TelemetryDbStats {
+  dbPath: string;
+  dbSizeBytes: number;
+  totalEvents: number;
+  totalHours: number;
+  eventRetentionDays: number;
+  hourlyRetentionDays: number;
+}
+
+export interface AlertDispatchRecord {
+  id: number;
+  timestamp: string;
+  kind: string;
+  title: string;
+  body: string;
+  channels: string[];
+  delivered: boolean;
+  error: string | null;
+}
+
 export interface LocalProxyConfig {
   listenPort: number;
   primaryPresetId: string;
@@ -411,6 +545,15 @@ export interface LocalProxyConfig {
   blockMode: ProxyBlockMode;
   blockRules: string[];
   routeRules: ProxyRouteRule[];
+  speedPick?: SpeedPickConfig;
+  smartDualStackEnabled?: boolean;
+  ipv4AdvantageMs?: number;
+  stripHttpsIpv6hint?: boolean;
+  stripHttpsEch?: boolean;
+  dropAaaaRules?: string[];
+  security?: SecurityPolicyConfig;
+  ruleSubscriptions?: RuleSubscription[];
+  alerts?: AlertConfig;
 }
 
 export interface PortConflictInfo {
@@ -447,6 +590,75 @@ export interface ProxyStats {
   hedgedWins: number;
   cacheEntries: number;
   avgLatencyMs: number;
+  speedPickHits?: number;
+  speedPickAvgSavedMs?: number;
+  singleflightMerged?: number;
+  aaaaSuppressed?: number;
+  httpsRewritten?: number;
+  threatsBlocked?: number;
+  qpsThrottled?: number;
+}
+
+// ── v3.0 ETW Process Attribution & App Networking Profiles ──
+
+export interface ProcessProfile {
+  pid: number;
+  creationTime: number;
+  processKey: string;
+  name: string;
+  exePath: string | null;
+  productName: string | null;
+  company: string | null;
+  signed: boolean;
+  signer: string | null;
+  iconDataUrl: string | null;
+}
+
+export interface AppDomainStat {
+  domain: string;
+  queries: number;
+  blocked: number;
+  lastAction: string;
+  lastSeenAt: string;
+}
+
+export interface AppProcessPolicy {
+  processKey: string;
+  displayName: string;
+  blockTrackers: boolean;
+  preferSpeedPick: boolean;
+  allowDirectBypass: boolean;
+  customUpstreamPresetId: string | null;
+}
+
+export interface AppProcessSummary {
+  processKey: string;
+  name: string;
+  productName: string | null;
+  company: string | null;
+  exePath: string | null;
+  signed: boolean;
+  signer: string | null;
+  iconDataUrl: string | null;
+  recentPids: number[];
+  totalQueries: number;
+  blockedQueries: number;
+  cacheHits: number;
+  errorQueries: number;
+  etwAttributed: number;
+  socketAttributed: number;
+  avgLatencyMs: number;
+  lastSeenAt: string;
+  topDomains: AppDomainStat[];
+  policy: AppProcessPolicy;
+}
+
+export interface EtwTelemetry {
+  active: boolean;
+  eventsCaptured: number;
+  etwMatched: number;
+  socketMatched: number;
+  statusMessage: string;
 }
 
 export interface ProxyQueryLogEntry {
@@ -459,11 +671,21 @@ export interface ProxyQueryLogEntry {
   rcode: string;
   latencyMs: number;
   answers: string[];
+  processPid?: number | null;
+  processName?: string | null;
+  processKey?: string | null;
+  processPath?: string | null;
+  processCompany?: string | null;
+  processSigned?: boolean | null;
+  processSigner?: string | null;
+  attributionSource?: "etw" | "socket" | string | null;
 }
 
 export interface ProxyLogBatchEvent {
   entries: ProxyQueryLogEntry[];
   stats: ProxyStats;
+  etw?: EtwTelemetry;
+  upstreamHealth?: UpstreamHealthSummary[];
 }
 
 export interface LocalProxyStatus {
@@ -476,5 +698,9 @@ export interface LocalProxyStatus {
   startedAt: string | null;
   staleRecoveryLock: ProxyActiveLock | null;
   stats: ProxyStats;
+  etw?: EtwTelemetry;
+  upstreamHealth?: UpstreamHealthSummary[];
+  ruleEngine?: RuleEngineStats;
+  antiLeakLocked?: boolean;
   config: LocalProxyConfig;
 }

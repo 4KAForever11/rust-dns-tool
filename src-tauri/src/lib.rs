@@ -5,12 +5,14 @@ pub mod updater;
 
 use chrono::Utc;
 use models::{
-    AdapterInfo, AppSettings, ApplyDnsRequest, AutomationEventLog, BenchmarkConfig,
-    BenchmarkProgressEvent, BenchmarkResult, ConnectivityCheckResult, DnsMode, DnsPreset,
-    DnsProtocol, DnsSnapshot, DownloadedUpdateInfo, HostsGroup, HostsMatchInfo, HostsSyncOutcome,
-    HostsSyntaxIssue, HostsWorkbenchState, LocalProxyConfig, LocalProxyStatus, LookupResult,
-    NetworkContextSnapshot, NetworkRule, OperationOutcome, PortCheckResult, ProxyQueryLogEntry,
-    RecordType, SystemEnvInfo, UpdateCheckResult, UpdateNetworkProfile,
+    AdapterInfo, AlertDispatchRecord, AntiLeakStatus, AppProcessPolicy, AppProcessSummary,
+    AppSettings, ApplyDnsRequest, AutomationEventLog, BenchmarkConfig, BenchmarkProgressEvent,
+    BenchmarkResult, ConnectivityCheckResult, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol,
+    DnsSnapshot, DownloadedUpdateInfo, HistoryQueryFilter, HostsGroup, HostsMatchInfo,
+    HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, HourlyMetricPoint, LocalProxyConfig,
+    LocalProxyStatus, LookupResult, NetworkContextSnapshot, NetworkRule, OperationOutcome,
+    PortCheckResult, ProcessProfile, ProxyQueryLogEntry, RecordType, SecurityEvent, SystemEnvInfo,
+    TelemetryDbStats, UpdateCheckResult, UpdateNetworkProfile,
 };
 use presets::AppStore;
 use single_instance::SingleInstanceGuard;
@@ -1249,6 +1251,133 @@ fn clear_proxy_cache(state: State<'_, AppState>) {
     state.local_proxy.clear_cache();
 }
 
+#[tauri::command]
+fn get_app_profiles(state: State<'_, AppState>) -> Vec<AppProcessSummary> {
+    state.local_proxy.get_app_profiles()
+}
+
+#[tauri::command]
+fn save_app_process_policy(
+    state: State<'_, AppState>,
+    policy: AppProcessPolicy,
+) -> Result<Vec<AppProcessSummary>, String> {
+    state.local_proxy.save_app_policy(policy)
+}
+
+#[tauri::command]
+fn reset_app_profiles(state: State<'_, AppState>) {
+    state.local_proxy.reset_app_profiles();
+}
+
+#[tauri::command]
+fn reset_upstream_health(state: State<'_, AppState>) {
+    state.local_proxy.reset_upstream_health();
+}
+
+#[tauri::command]
+fn get_security_events(state: State<'_, AppState>) -> Vec<SecurityEvent> {
+    state.local_proxy.get_security_events()
+}
+
+#[tauri::command]
+fn clear_security_events(state: State<'_, AppState>) {
+    state.local_proxy.clear_security_events();
+}
+
+#[tauri::command]
+async fn scan_dns_bypass(state: State<'_, AppState>) -> Result<Vec<DnsBypassFinding>, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.scan_dns_bypass())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_anti_leak_status(state: State<'_, AppState>) -> Result<AntiLeakStatus, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.get_anti_leak_status())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_anti_leak_lock(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<OperationOutcome, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.set_anti_leak_lock(enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sync_rule_subscription(
+    state: State<'_, AppState>,
+    sub_id: String,
+) -> Result<LocalProxyStatus, String> {
+    state.local_proxy.sync_rule_subscription(&sub_id).await
+}
+
+#[tauri::command]
+async fn get_hourly_metrics(
+    state: State<'_, AppState>,
+    hours: Option<u32>,
+) -> Result<Vec<HourlyMetricPoint>, String> {
+    let mgr = state.local_proxy.clone();
+    let h = hours.unwrap_or(24);
+    tokio::task::spawn_blocking(move || mgr.get_hourly_metrics(h))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_query_history(
+    state: State<'_, AppState>,
+    filter: HistoryQueryFilter,
+) -> Result<Vec<ProxyQueryLogEntry>, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.search_query_history(&filter))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_telemetry_db_stats(
+    state: State<'_, AppState>,
+) -> Result<TelemetryDbStats, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.get_telemetry_db_stats())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_alert_history(state: State<'_, AppState>) -> Vec<AlertDispatchRecord> {
+    state.local_proxy.get_alert_history()
+}
+
+#[tauri::command]
+fn clear_alert_history(state: State<'_, AppState>) {
+    state.local_proxy.clear_alert_history();
+}
+
+#[tauri::command]
+async fn send_test_alert(state: State<'_, AppState>) -> Result<AlertDispatchRecord, String> {
+    Ok(state.local_proxy.send_test_alert().await)
+}
+
+#[tauri::command]
+async fn inspect_process_info(
+    state: State<'_, AppState>,
+    pid: u32,
+) -> Result<ProcessProfile, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.inspect_process(pid))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Spawns a lightweight hidden Win32 top-level window listening for `WM_QUERYENDSESSION` / `WM_ENDSESSION`
 /// so Windows shutdown/logoff synchronously restores the adapter DNS if the local proxy is running.
 #[cfg(windows)]
@@ -1359,6 +1488,21 @@ pub fn run() {
             });
             // Keep mutex/event handles alive for the entire process lifetime
             app.manage(instance_guard);
+
+            // Wire proactive security alert native Windows balloon & UI toast notification
+            let app_for_alert = app.handle().clone();
+            app.state::<AppState>().local_proxy.set_native_notify(Arc::new(move |title, body| {
+                let _ = app_for_alert.emit(
+                    "security-alert",
+                    serde_json::json!({ "title": title, "body": body }),
+                );
+                #[cfg(windows)]
+                if let Some(win) = app_for_alert.get_webview_window("main") {
+                    if let Ok(hwnd) = win.hwnd() {
+                        windows_net::notify_automation(hwnd.0 as usize, &format!("{} — {}", title, body));
+                    }
+                }
+            }));
 
             // Register zero-polling Win32 IP/Route/WLAN callbacks + 1500ms debounced Auto-Profile engine
             net_watcher::register_os_network_callbacks(watcher_notify.clone());
@@ -1607,6 +1751,23 @@ pub fn run() {
             get_proxy_logs,
             clear_proxy_logs,
             clear_proxy_cache,
+            get_app_profiles,
+            save_app_process_policy,
+            reset_app_profiles,
+            reset_upstream_health,
+            get_security_events,
+            clear_security_events,
+            scan_dns_bypass,
+            get_anti_leak_status,
+            set_anti_leak_lock,
+            sync_rule_subscription,
+            get_hourly_metrics,
+            search_query_history,
+            get_telemetry_db_stats,
+            get_alert_history,
+            clear_alert_history,
+            send_test_alert,
+            inspect_process_info,
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustDNS application")

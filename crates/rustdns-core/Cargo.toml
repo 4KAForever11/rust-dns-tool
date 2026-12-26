@@ -18,6 +18,7 @@ rand.workspace = true
 dirs.workspace = true
 idna.workspace = true
 regex-lite.workspace = true
+arc-swap.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 tokio-rustls.workspace = true

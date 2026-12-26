@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AboutView } from "./components/AboutView";
+import { AppsView } from "./components/AppsView";
 import { AutomationView } from "./components/AutomationView";
 import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandPalette } from "./components/CommandPalette";
@@ -8,8 +9,10 @@ import { HostsView } from "./components/HostsView";
 import { PresetsView } from "./components/PresetsView";
 import { ProxyView } from "./components/ProxyView";
 import { SafeApplyBar, type SafeApplySession } from "./components/SafeApplyBar";
+import { SecurityView } from "./components/SecurityView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type NavTab } from "./components/Sidebar";
+import { TelemetryView } from "./components/TelemetryView";
 import { TitleBar } from "./components/TitleBar";
 import {
   ToastStack,
@@ -20,21 +23,30 @@ import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
 import type {
   AdapterInfo,
+  AlertDispatchRecord,
+  AntiLeakStatus,
+  AppProcessPolicy,
+  AppProcessSummary,
   ApplyDnsRequest,
   AppSettings,
   AutomationEventLog,
   BenchmarkConfig,
   BenchmarkResult,
+  DnsBypassFinding,
   DnsPreset,
   DnsSnapshot,
+  HistoryQueryFilter,
   HostsWorkbenchState,
+  HourlyMetricPoint,
   LocalProxyConfig,
   LocalProxyStatus,
   NetworkContextSnapshot,
   NetworkRule,
   PortCheckResult,
   ProxyQueryLogEntry,
+  SecurityEvent,
   SystemEnvInfo,
+  TelemetryDbStats,
   ThemeMode,
 } from "./types/dns";
 
@@ -98,6 +110,9 @@ function initialTabFromHash(): NavTab {
     h === "diagnostics" ||
     h === "hosts" ||
     h === "proxy" ||
+    h === "apps" ||
+    h === "security" ||
+    h === "telemetry" ||
     h === "automation" ||
     h === "settings" ||
     h === "about"
@@ -133,6 +148,22 @@ export function App() {
   const [hostsState, setHostsState] = useState<HostsWorkbenchState | null>(null);
   const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
   const [proxyLogs, setProxyLogs] = useState<ProxyQueryLogEntry[]>([]);
+  const [appProfiles, setAppProfiles] = useState<AppProcessSummary[]>([]);
+  const [appsFocusKey, setAppsFocusKey] = useState<string | null>(null);
+  const [antiLeakStatus, setAntiLeakStatus] = useState<AntiLeakStatus | null>(null);
+  const [bypassFindings, setBypassFindings] = useState<DnsBypassFinding[]>([]);
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
+  const [scanningBypass, setScanningBypass] = useState(false);
+  const [togglingAntiLeak, setTogglingAntiLeak] = useState(false);
+  const [syncingRuleSubId, setSyncingRuleSubId] = useState<string | null>(null);
+  const [hourlyMetrics, setHourlyMetrics] = useState<HourlyMetricPoint[]>([]);
+  const [telemetryStats, setTelemetryStats] = useState<TelemetryDbStats | null>(null);
+  const [alertHistory, setAlertHistory] = useState<AlertDispatchRecord[]>([]);
+  const [historyResults, setHistoryResults] = useState<ProxyQueryLogEntry[]>([]);
+  const [telemetryHours, setTelemetryHours] = useState<number>(24);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  const [searchingHistory, setSearchingHistory] = useState(false);
+  const [testingAlert, setTestingAlert] = useState(false);
   const [proxyPortCheck, setProxyPortCheck] = useState<PortCheckResult | null>(null);
   const [checkingProxyPort, setCheckingProxyPort] = useState(false);
   const [togglingProxy, setTogglingProxy] = useState(false);
@@ -257,6 +288,13 @@ export function App() {
           hostsWb,
           pStatus,
           pLogs,
+          aProfiles,
+          alStatus,
+          bFindings,
+          sEvents,
+          hMetrics,
+          tStats,
+          aHistory,
         ] = await Promise.all([
           api.getSystemEnv(),
           api.getSettings(),
@@ -269,6 +307,13 @@ export function App() {
           api.getHostsWorkbench(),
           api.getLocalProxyStatus(),
           api.getProxyLogs(),
+          api.getAppProfiles(),
+          api.getAntiLeakStatus(),
+          api.scanDnsBypass(),
+          api.getSecurityEvents(),
+          api.getHourlyMetrics(24),
+          api.getTelemetryDbStats(),
+          api.getAlertHistory(),
         ]);
         if (!active) return;
         setEnv(sysEnv);
@@ -282,6 +327,13 @@ export function App() {
         setHostsState(hostsWb);
         setProxyStatus(pStatus);
         setProxyLogs(pLogs);
+        setAppProfiles(aProfiles);
+        setAntiLeakStatus(alStatus);
+        setBypassFindings(bFindings);
+        setSecurityEvents(sEvents);
+        setHourlyMetrics(hMetrics);
+        setTelemetryStats(tStats);
+        setAlertHistory(aHistory);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
       }
@@ -341,6 +393,7 @@ export function App() {
     let unlistenAutoEvt: (() => void) | null = null;
     let unlistenHosts: (() => void) | null = null;
     let unlistenProxyLogs: (() => void) | null = null;
+    let unlistenSecAlert: (() => void) | null = null;
 
     api
       .onAdapterUpdated((payload) => {
@@ -407,7 +460,14 @@ export function App() {
     api
       .onProxyLogBatch((batch) => {
         setProxyStatus((prev) =>
-          prev ? { ...prev, stats: batch.stats } : prev
+          prev
+            ? {
+                ...prev,
+                stats: batch.stats,
+                etw: batch.etw ?? prev.etw,
+                upstreamHealth: batch.upstreamHealth ?? prev.upstreamHealth,
+              }
+            : prev
         );
         if (batch.entries.length > 0) {
           setProxyLogs((prev) => {
@@ -415,10 +475,21 @@ export function App() {
             const merged = [...incoming, ...prev];
             return merged.length > 2000 ? merged.slice(0, 2000) : merged;
           });
+          void api.getAppProfiles().then(setAppProfiles);
         }
       })
       .then((fn) => {
         unlistenProxyLogs = fn;
+      });
+
+    api
+      .onSecurityAlert((alert) => {
+        pushToast("err", `${alert.title}：${alert.body}`);
+        void api.getAlertHistory().then(setAlertHistory);
+        void api.getSecurityEvents().then(setSecurityEvents);
+      })
+      .then((fn) => {
+        unlistenSecAlert = fn;
       });
 
     return () => {
@@ -428,6 +499,7 @@ export function App() {
       if (unlistenAutoEvt) unlistenAutoEvt();
       if (unlistenHosts) unlistenHosts();
       if (unlistenProxyLogs) unlistenProxyLogs();
+      if (unlistenSecAlert) unlistenSecAlert();
     };
   }, [loadAdapters, pushToast, handleElevate]);
 
@@ -833,6 +905,9 @@ export function App() {
         hostsConflictCount={hostsState?.conflicts.length ?? 0}
         hostsActiveCount={hostsState?.groups.filter((g) => g.enabled).length ?? 0}
         proxyRunning={proxyStatus?.running ?? false}
+        appCount={appProfiles.length}
+        securityAlertCount={securityEvents.length + bypassFindings.length}
+        antiLeakLocked={antiLeakStatus?.locked ?? proxyStatus?.antiLeakLocked ?? false}
         ruleCount={networkRules.filter((r) => r.enabled).length}
         hasUpdateBadge={hasUpdateBadge}
         hasAdapter={Boolean(currentAdapter)}
@@ -1174,6 +1249,325 @@ export function App() {
               const updated = await api.updateLocalProxyConfig(nextCfg);
               setProxyStatus(updated);
               pushToast("ok", `已立即屏蔽域名 ${domain}`);
+            }}
+            onQuickAllowDomain={async (domain: string) => {
+              if (!proxyStatus) return;
+              const clean = domain.toLowerCase().replace(/\.$/, "");
+              const filtered = proxyStatus.config.blockRules.filter((r) => {
+                const low = r.trim().toLowerCase();
+                return (
+                  low !== clean &&
+                  low !== `||${clean}^` &&
+                  low !== `*.${clean}`
+                );
+              });
+              const updated = await api.updateLocalProxyConfig({
+                ...proxyStatus.config,
+                blockRules: filtered,
+              });
+              setProxyStatus(updated);
+              pushToast("ok", `已从屏蔽列表放行 ${domain}`);
+            }}
+            onQuickDropAaaaDomain={async (domain: string) => {
+              if (!proxyStatus) return;
+              const rule = `||${domain.toLowerCase().replace(/\.$/, "")}^`;
+              const current = proxyStatus.config.dropAaaaRules ?? [];
+              if (current.includes(rule)) {
+                pushToast("info", `${domain} 已在禁用 IPv6 名单中`);
+                return;
+              }
+              const updated = await api.updateLocalProxyConfig({
+                ...proxyStatus.config,
+                dropAaaaRules: [rule, ...current],
+              });
+              setProxyStatus(updated);
+              pushToast(
+                "ok",
+                `已对 ${domain} 禁用 IPv6 并同步清理 Type 65 ipv6hint`
+              );
+            }}
+            onResetUpstreamHealth={async () => {
+              await api.resetUpstreamHealth();
+              setProxyStatus(await api.getLocalProxyStatus());
+              pushToast("info", "已重置上游健康评分与熔断器");
+            }}
+            onInspectApp={(processKey) => {
+              setAppsFocusKey(processKey);
+              setActiveTab("apps");
+              void api.getAppProfiles().then(setAppProfiles);
+            }}
+            onAddDomainToHosts={(domain, ip) => {
+              const target =
+                hostsState?.groups.find((g) => g.kind === "local") ??
+                hostsState?.groups[0];
+              if (target) {
+                const entryLine = `${ip} ${domain}`;
+                const nextContent = target.content.includes(domain)
+                  ? target.content
+                  : `${target.content.trimEnd()}\n${entryLine}\n`;
+                void api
+                  .saveHostsGroup({ ...target, content: nextContent })
+                  .then((wb) => {
+                    setHostsState(wb);
+                    setHostsFocusGroupId(target.id);
+                    setActiveTab("hosts");
+                    pushToast("ok", `已添加「${entryLine}」至分组「${target.name}」`);
+                  });
+              } else {
+                setActiveTab("hosts");
+              }
+            }}
+            onOpenExternal={(url) => void api.openExternalUrl(url)}
+            appIconMap={Object.fromEntries(
+              appProfiles.map((a) => [a.processKey.toLowerCase(), a.iconDataUrl])
+            )}
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "apps" && (
+          <AppsView
+            dict={dict}
+            lang={settings.language}
+            presets={presets}
+            proxyStatus={proxyStatus}
+            apps={appProfiles}
+            initialSelectedKey={appsFocusKey}
+            onRefresh={async () => {
+              const [st, profiles] = await Promise.all([
+                api.getLocalProxyStatus(),
+                api.getAppProfiles(),
+              ]);
+              setProxyStatus(st);
+              setAppProfiles(profiles);
+            }}
+            onSavePolicy={async (policy: AppProcessPolicy) => {
+              try {
+                const next = await api.saveAppProcessPolicy(policy);
+                setAppProfiles(next);
+                pushToast("ok", `已更新「${policy.displayName}」进程策略并热生效`);
+              } catch (e) {
+                pushToast("err", `保存进程策略失败：${String(e)}`);
+              }
+            }}
+            onResetStats={async () => {
+              await api.resetAppProfiles();
+              setAppProfiles(await api.getAppProfiles());
+              pushToast("info", "已清空进程统计（已保存策略保持不变）");
+            }}
+            onQuickBlockDomain={async (domain: string) => {
+              if (!proxyStatus) return;
+              const rule = `||${domain.toLowerCase().replace(/\.$/, "")}^`;
+              if (proxyStatus.config.blockRules.includes(rule)) {
+                pushToast("info", `${domain} 已在屏蔽规则中`);
+                return;
+              }
+              const updated = await api.updateLocalProxyConfig({
+                ...proxyStatus.config,
+                blockRules: [rule, ...proxyStatus.config.blockRules],
+              });
+              setProxyStatus(updated);
+              pushToast("ok", `已立即屏蔽域名 ${domain}`);
+            }}
+            onQuickAllowDomain={async (domain: string) => {
+              if (!proxyStatus) return;
+              const clean = domain.toLowerCase().replace(/\.$/, "");
+              const filtered = proxyStatus.config.blockRules.filter((r) => {
+                const low = r.trim().toLowerCase();
+                return (
+                  low !== clean &&
+                  low !== `||${clean}^` &&
+                  low !== `*.${clean}`
+                );
+              });
+              const updated = await api.updateLocalProxyConfig({
+                ...proxyStatus.config,
+                blockRules: filtered,
+              });
+              setProxyStatus(updated);
+              pushToast("ok", `已从屏蔽列表放行 ${domain}`);
+            }}
+            onOpenProxyTab={() => setActiveTab("proxy")}
+            onOpenExternal={(url) => void api.openExternalUrl(url)}
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "security" && (
+          <SecurityView
+            dict={dict}
+            lang={settings.language}
+            env={env}
+            proxyStatus={proxyStatus}
+            antiLeak={antiLeakStatus}
+            bypassFindings={bypassFindings}
+            securityEvents={securityEvents}
+            scanningBypass={scanningBypass}
+            togglingLock={togglingAntiLeak}
+            syncingSubId={syncingRuleSubId}
+            onScanBypass={async () => {
+              setScanningBypass(true);
+              try {
+                const [findings, events, al] = await Promise.all([
+                  api.scanDnsBypass(),
+                  api.getSecurityEvents(),
+                  api.getAntiLeakStatus(),
+                ]);
+                setBypassFindings(findings);
+                setSecurityEvents(events);
+                setAntiLeakStatus(al);
+                pushToast(
+                  findings.length > 0 ? "info" : "ok",
+                  findings.length > 0
+                    ? `扫描完成：发现 ${findings.length} 条疑似绕过本地代理的连接`
+                    : "扫描完成：未发现外部 DNS 绕过连接"
+                );
+              } catch (e) {
+                pushToast("err", `绕过扫描失败：${String(e)}`);
+              } finally {
+                setScanningBypass(false);
+              }
+            }}
+            onToggleAntiLeak={async (enabled) => {
+              if (enabled && env && !env.isAdmin) {
+                pushToast("info", "开启防泄漏严格锁需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              setTogglingAntiLeak(true);
+              try {
+                const out = await api.setAntiLeakLock(enabled);
+                setAntiLeakStatus(await api.getAntiLeakStatus());
+                setProxyStatus(await api.getLocalProxyStatus());
+                pushToast(out.ok ? "ok" : "err", out.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setTogglingAntiLeak(false);
+              }
+            }}
+            onSaveConfig={async (cfg) => {
+              try {
+                const updated = await api.updateLocalProxyConfig(cfg);
+                setProxyStatus(updated);
+                pushToast("ok", "安防与规则配置已保存并无锁热更新");
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onSyncRuleSub={async (subId) => {
+              setSyncingRuleSubId(subId);
+              try {
+                const updated = await api.syncRuleSubscription(subId);
+                setProxyStatus(updated);
+                pushToast(
+                  "ok",
+                  `规则订阅同步完成，当前规则树共 ${(
+                    updated.ruleEngine?.totalRules ?? 0
+                  ).toLocaleString()} 条（已无锁热切换）`
+                );
+              } catch (e) {
+                pushToast("err", `拉取规则订阅失败：${String(e)}`);
+              } finally {
+                setSyncingRuleSubId(null);
+              }
+            }}
+            onClearSecurityEvents={async () => {
+              await api.clearSecurityEvents();
+              setSecurityEvents([]);
+              pushToast("info", "已清空安全预警事件");
+            }}
+            onInspectApp={(processKey) => {
+              setAppsFocusKey(processKey);
+              setActiveTab("apps");
+            }}
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "telemetry" && (
+          <TelemetryView
+            dict={dict}
+            lang={settings.language}
+            proxyStatus={proxyStatus}
+            hourlyMetrics={hourlyMetrics}
+            dbStats={telemetryStats}
+            alertHistory={alertHistory}
+            historyResults={historyResults}
+            hoursRange={telemetryHours}
+            loading={loadingTelemetry}
+            searchingHistory={searchingHistory}
+            testingAlert={testingAlert}
+            onChangeHours={async (hours) => {
+              setTelemetryHours(hours);
+              setLoadingTelemetry(true);
+              try {
+                setHourlyMetrics(await api.getHourlyMetrics(hours));
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setLoadingTelemetry(false);
+              }
+            }}
+            onRefresh={async () => {
+              setLoadingTelemetry(true);
+              try {
+                const [metrics, stats, alerts] = await Promise.all([
+                  api.getHourlyMetrics(telemetryHours),
+                  api.getTelemetryDbStats(),
+                  api.getAlertHistory(),
+                ]);
+                setHourlyMetrics(metrics);
+                setTelemetryStats(stats);
+                setAlertHistory(alerts);
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setLoadingTelemetry(false);
+              }
+            }}
+            onSearchHistory={async (filter: HistoryQueryFilter) => {
+              setSearchingHistory(true);
+              try {
+                setHistoryResults(await api.searchQueryHistory(filter));
+              } catch (e) {
+                pushToast("err", `历史检索失败：${String(e)}`);
+              } finally {
+                setSearchingHistory(false);
+              }
+            }}
+            onSaveConfig={async (cfg) => {
+              try {
+                const updated = await api.updateLocalProxyConfig(cfg);
+                setProxyStatus(updated);
+                pushToast("ok", "主动告警配置已保存并生效");
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onSendTestAlert={async () => {
+              setTestingAlert(true);
+              try {
+                const rec = await api.sendTestAlert();
+                setAlertHistory(await api.getAlertHistory());
+                pushToast(
+                  rec.delivered ? "ok" : "err",
+                  rec.delivered
+                    ? `测试告警已送达：${rec.channels.join(" / ") || "本地记录"}`
+                    : `测试告警失败：${rec.error ?? "未配置可用推送通道"}`
+                );
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setTestingAlert(false);
+              }
+            }}
+            onClearAlertHistory={async () => {
+              await api.clearAlertHistory();
+              setAlertHistory([]);
+              pushToast("info", "已清空告警推送记录");
             }}
             onCopied={handleCopied}
           />

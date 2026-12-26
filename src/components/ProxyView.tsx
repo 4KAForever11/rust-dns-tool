@@ -1,8 +1,12 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
+  AppWindow,
   Ban,
   CheckCircle2,
+  ClipboardCopy,
+  ExternalLink,
+  FileCode2,
   GitBranch,
   Loader2,
   Pause,
@@ -28,6 +32,8 @@ import type {
   ProxyBlockMode,
   ProxyQueryLogEntry,
   ProxyRouteRule,
+  SpeedPickConfig,
+  SpeedPickMode,
   SystemEnvInfo,
 } from "../types/dns";
 import { Copyable } from "./Copyable";
@@ -49,6 +55,13 @@ interface ProxyViewProps {
   onClearLogs: () => Promise<void>;
   onClearCache: () => Promise<void>;
   onQuickBlockDomain: (domain: string) => Promise<void>;
+  onQuickAllowDomain: (domain: string) => Promise<void>;
+  onQuickDropAaaaDomain: (domain: string) => Promise<void>;
+  onResetUpstreamHealth: () => Promise<void>;
+  onInspectApp: (processKey: string) => void;
+  onAddDomainToHosts: (domain: string, ip: string) => void;
+  onOpenExternal: (url: string) => void;
+  appIconMap: Record<string, string | null>;
   onCopied: (val: string) => void;
 }
 
@@ -134,9 +147,32 @@ export function ProxyView({
   onClearLogs,
   onClearCache,
   onQuickBlockDomain,
+  onQuickAllowDomain,
+  onQuickDropAaaaDomain,
+  onResetUpstreamHealth,
+  onInspectApp,
+  onAddDomainToHosts,
+  onOpenExternal,
+  appIconMap,
   onCopied,
 }: ProxyViewProps) {
   const [subTab, setSubTab] = useState<ProxySubTab>("logs");
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    entry: ProxyQueryLogEntry;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const dismiss = () => setCtxMenu(null);
+    window.addEventListener("click", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      window.removeEventListener("click", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [ctxMenu]);
 
   // Live Log controls
   const [logSearch, setLogSearch] = useState("");
@@ -149,6 +185,8 @@ export function ProxyView({
     status?.config ?? null
   );
   const [blockText, setBlockText] = useState("");
+  const [strictDomainsText, setStrictDomainsText] = useState("");
+  const [dropAaaaText, setDropAaaaText] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
 
   // Inline new route rule form
@@ -160,6 +198,10 @@ export function ProxyView({
     if (status?.config) {
       setDraft(status.config);
       setBlockText(status.config.blockRules.join("\n"));
+      setStrictDomainsText(
+        (status.config.speedPick?.strictDomains ?? []).join("\n")
+      );
+      setDropAaaaText((status.config.dropAaaaRules ?? []).join("\n"));
     }
   }, [status?.config]);
 
@@ -193,6 +235,7 @@ export function ProxyView({
         entry.domain.toLowerCase().includes(q) ||
         entry.upstream.toLowerCase().includes(q) ||
         entry.qtype.toLowerCase().includes(q) ||
+        (entry.processName ?? "").toLowerCase().includes(q) ||
         entry.answers.some((a) => a.toLowerCase().includes(q))
       );
     });
@@ -216,9 +259,35 @@ export function ProxyView({
     return `${((hits / stats.totalQueries) * 100).toFixed(1)}%`;
   }, [stats]);
 
+  const defaultSpeedPick = (cfg: LocalProxyConfig): SpeedPickConfig => ({
+    enabled: cfg.speedPick?.enabled ?? true,
+    mode: cfg.speedPick?.mode ?? "fastFirst",
+    probePorts: cfg.speedPick?.probePorts ?? [443, 80],
+    icmpFallback: cfg.speedPick?.icmpFallback ?? true,
+    maxCandidates: cfg.speedPick?.maxCandidates ?? 6,
+    cacheTtlSecs: cfg.speedPick?.cacheTtlSecs ?? 300,
+    strictBudgetMs: cfg.speedPick?.strictBudgetMs ?? 150,
+    strictDomains: cfg.speedPick?.strictDomains ?? [],
+  });
+
   const handleSaveDraft = async (nextConfig?: LocalProxyConfig) => {
-    const target = nextConfig ?? draft;
-    if (!target) return;
+    const base = nextConfig ?? draft;
+    if (!base) return;
+    const strictDomains = strictDomainsText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && !s.startsWith("#"));
+    const dropAaaaRules = dropAaaaText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && !s.startsWith("#"));
+    const target: LocalProxyConfig = nextConfig
+      ? nextConfig
+      : {
+          ...base,
+          speedPick: { ...defaultSpeedPick(base), strictDomains },
+          dropAaaaRules,
+        };
     setSavingConfig(true);
     try {
       await onSaveConfig(target);
@@ -327,6 +396,16 @@ export function ProxyView({
             >
               {running ? "监听中 127.0.0.1:53" : "未启动（按需开启）"}
             </span>
+            {running && status?.etw && (
+              <span
+                className={`pill ${
+                  status.etw.active ? "pill-accent" : "pill-neutral"
+                }`}
+                title={status.etw.statusMessage}
+              >
+                {status.etw.active ? "ETW 进程归因" : "Socket 归因"}
+              </span>
+            )}
           </div>
           <p className="page-subtitle">
             {running
@@ -448,9 +527,8 @@ export function ProxyView({
             {(stats?.totalQueries ?? 0).toLocaleString()}
           </span>
           <span className="kpi-meta">
-            {stats && stats.hedgedWins > 0
-              ? `并发竞速胜出 ${stats.hedgedWins} 次`
-              : `监听 ${status?.listenAddr ?? "127.0.0.1:53"}`}
+            并发合并 {stats?.singleflightMerged ?? 0} · 竞速{" "}
+            {stats?.hedgedWins ?? 0}
           </span>
         </div>
 
@@ -464,28 +542,28 @@ export function ProxyView({
         </div>
 
         <div className="kpi-cell">
-          <span className="kpi-label">本地拦截 / Hosts</span>
+          <span className="kpi-label">IP 优选平均提速</span>
           <span className="kpi-value num">
-            {((stats?.blockedQueries ?? 0) + (stats?.hostsOverrides ?? 0)).toLocaleString()}
+            {(stats?.speedPickAvgSavedMs ?? 0) > 0
+              ? `-${(stats?.speedPickAvgSavedMs ?? 0).toFixed(1)}`
+              : "0.0"}
+            <span className="kpi-unit">ms</span>
           </span>
-          <span className="kpi-meta">
-            拦截 {stats?.blockedQueries ?? 0} · Hosts 覆写{" "}
-            {stats?.hostsOverrides ?? 0}
+          <span className="kpi-meta good">
+            优选命中 {stats?.speedPickHits ?? 0} · 禁 IPv6{" "}
+            {stats?.aaaaSuppressed ?? 0} · Type65 {stats?.httpsRewritten ?? 0}
           </span>
         </div>
 
         <div className="kpi-cell">
-          <span className="kpi-label">平均响应耗时</span>
+          <span className="kpi-label">本地拦截 / 平均耗时</span>
           <span className="kpi-value num">
             {(stats?.avgLatencyMs ?? 0).toFixed(1)}
             <span className="kpi-unit">ms</span>
           </span>
           <span className="kpi-meta">
-            {(stats?.upstreamErrors ?? 0) > 0
-              ? `上游异常 ${stats?.upstreamErrors} 次`
-              : status?.dhcpUpstream
-              ? `内网 DHCP：${status.dhcpUpstream}`
-              : "退出或关机时自动还原网卡"}
+            拦截 {stats?.blockedQueries ?? 0} · Hosts{" "}
+            {stats?.hostsOverrides ?? 0} · 异常 {stats?.upstreamErrors ?? 0}
           </span>
         </div>
       </section>
@@ -588,6 +666,7 @@ export function ProxyView({
           <div className="proxy-log-table">
             <div className="proxy-log-head" aria-hidden="true">
               <span>时间</span>
+              <span>发起进程</span>
               <span>查询域名</span>
               <span>类型</span>
               <span>状态</span>
@@ -626,6 +705,24 @@ export function ProxyView({
                         ? item.answers.join(", ")
                         : item.rcode;
 
+                    const pKey = (item.processKey ?? "").toLowerCase();
+                    const pIcon = pKey ? appIconMap[pKey] : null;
+                    const procTip = item.processName
+                      ? `${item.processName} (PID ${item.processPid ?? "?"})${
+                          item.processCompany ? ` · ${item.processCompany}` : ""
+                        }${
+                          item.processSigned === true
+                            ? " · 已签名"
+                            : item.processSigned === false
+                            ? " · 未签名"
+                            : ""
+                        }${
+                          item.attributionSource
+                            ? ` [${item.attributionSource.toUpperCase()}]`
+                            : ""
+                        }${item.processPath ? `\n${item.processPath}` : ""}`
+                      : "未识别进程（点击或右键可快捷处置）";
+
                     return (
                       <div
                         key={item.id}
@@ -636,6 +733,12 @@ export function ProxyView({
                             ? " is-error"
                             : ""
                         }`}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          const x = Math.min(e.clientX, window.innerWidth - 210);
+                          const y = Math.min(e.clientY, window.innerHeight - 240);
+                          setCtxMenu({ x, y, entry: item });
+                        }}
                         style={{
                           position: "absolute",
                           top: 0,
@@ -647,6 +750,41 @@ export function ProxyView({
                       >
                         <span className="mono num proxy-log-time">
                           {formatClock(item.timestamp)}
+                        </span>
+
+                        <span className="proxy-log-proc" title={procTip}>
+                          {item.processName ? (
+                            <button
+                              type="button"
+                              className="proxy-proc-btn"
+                              onClick={() => {
+                                if (item.processKey) onInspectApp(item.processKey);
+                              }}
+                            >
+                              {pIcon ? (
+                                <img
+                                  src={pIcon}
+                                  alt=""
+                                  className="proxy-proc-icon"
+                                />
+                              ) : (
+                                <AppWindow size={13} className="proxy-proc-fallback" />
+                              )}
+                              <span className="proxy-proc-name">
+                                {item.processName}
+                              </span>
+                              {item.processSigned !== null &&
+                                item.processSigned !== undefined && (
+                                  <span
+                                    className={`apps-sign-dot sm ${
+                                      item.processSigned ? "signed" : "unsigned"
+                                    }`}
+                                  />
+                                )}
+                            </button>
+                          ) : (
+                            <span className="dash">—</span>
+                          )}
                         </span>
 
                         <span className="proxy-log-domain" title={item.domain}>
@@ -979,6 +1117,298 @@ export function ProxyView({
             </section>
           </div>
 
+          {/* v3.1 SmartDNS Speed-Pick, Smart Dual-Stack & Type 65 Rewriting */}
+          <div className="proxy-config-grid">
+            <section className="panel" aria-label="最速 IP 优选引擎">
+              <div className="panel-head">
+                <div>
+                  <h2 className="panel-title">SmartDNS 级最速 IP 优选</h2>
+                  <div className="panel-sub">
+                    按 /24 与 /48 网段去重并并发探测 TCP:443 / 80 与 Win32 ICMP RTT，自动优选最快业务 IP
+                  </div>
+                </div>
+                <Zap size={16} className="proxy-head-icon" />
+              </div>
+
+              <div className="form-stack">
+                <div className="switch-row">
+                  <div>
+                    <div className="switch-label">启用最速 IP 优选引擎</div>
+                    <div className="panel-sub">
+                      对上游返回的多 IP 边缘节点实测建连耗时，显著降低首包与下载延迟
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="toggle"
+                    aria-checked={defaultSpeedPick(draft).enabled}
+                    onClick={() => {
+                      const sp = defaultSpeedPick(draft);
+                      setDraft({
+                        ...draft,
+                        speedPick: { ...sp, enabled: !sp.enabled },
+                      });
+                    }}
+                  />
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label htmlFor="sp-mode">默认优选策略</label>
+                    <select
+                      id="sp-mode"
+                      value={defaultSpeedPick(draft).mode}
+                      onChange={(e) => {
+                        const sp = defaultSpeedPick(draft);
+                        setDraft({
+                          ...draft,
+                          speedPick: {
+                            ...sp,
+                            mode: e.target.value as SpeedPickMode,
+                          },
+                        });
+                      }}
+                    >
+                      <option value="fastFirst">
+                        先返后测 FastFirst（推荐 · 零首包阻塞）
+                      </option>
+                      <option value="strictRace">
+                        严格竞速 StrictRace（测完再返 Top 2）
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="sp-budget">严格竞速超时预算 (ms)</label>
+                    <input
+                      id="sp-budget"
+                      type="number"
+                      min={40}
+                      max={400}
+                      value={defaultSpeedPick(draft).strictBudgetMs}
+                      onChange={(e) => {
+                        const sp = defaultSpeedPick(draft);
+                        setDraft({
+                          ...draft,
+                          speedPick: {
+                            ...sp,
+                            strictBudgetMs: Math.max(
+                              40,
+                              Math.min(400, Number(e.target.value) || 150)
+                            ),
+                          },
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="switch-row">
+                  <div>
+                    <div className="switch-label">TCP 端口不通时降级 Win32 ICMP 探活</div>
+                    <div className="panel-sub">
+                      调用 iphlpapi.dll IcmpSendEcho 探测 RTT，无需 Raw Socket
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="toggle"
+                    aria-checked={defaultSpeedPick(draft).icmpFallback}
+                    onClick={() => {
+                      const sp = defaultSpeedPick(draft);
+                      setDraft({
+                        ...draft,
+                        speedPick: { ...sp, icmpFallback: !sp.icmpFallback },
+                      });
+                    }}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="sp-strict-domains">
+                    游戏 / 下载严格竞速加速域名名单（每行一条）
+                  </label>
+                  <textarea
+                    id="sp-strict-domains"
+                    value={strictDomainsText}
+                    onChange={(e) => setStrictDomainsText(e.target.value)}
+                    placeholder={"*.steampowered.com\n*.steamcontent.com\n*.github.com"}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="panel" aria-label="智能双栈与 HTTPS Type 65 改写">
+              <div className="panel-head">
+                <div>
+                  <h2 className="panel-title">智能双栈与 HTTPS (Type 65) 改写</h2>
+                  <div className="panel-sub">
+                    自动识别 IPv6 绕路并温和引导回 IPv4，同时剥离浏览器 HTTPS 记录中的 ipv6hint
+                  </div>
+                </div>
+              </div>
+
+              <div className="form-stack">
+                <div className="switch-row">
+                  <div>
+                    <div className="switch-label">启用动态双栈竞速（IPv4 显著更快时抑制 AAAA）</div>
+                    <div className="panel-sub">
+                      当 IPv4 比 IPv6 快超过阈值或 IPv6 建连失败时，返回 NODATA 引导走 IPv4
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="toggle"
+                    aria-checked={draft.smartDualStackEnabled ?? true}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        smartDualStackEnabled: !(draft.smartDualStackEnabled ?? true),
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="switch-row">
+                  <div>
+                    <div className="switch-label">
+                      同步剥离 Type 65 (HTTPS) 记录中的 ipv6hint
+                    </div>
+                    <div className="panel-sub">
+                      防止 Chrome / Edge 忽略 AAAA 抑制而通过 HTTPS ipv6hint 强走慢速 IPv6
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="toggle"
+                    aria-checked={draft.stripHttpsIpv6hint ?? true}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        stripHttpsIpv6hint: !(draft.stripHttpsIpv6hint ?? true),
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="switch-row">
+                  <div>
+                    <div className="switch-label">按需过滤 HTTPS 记录中的 ECH 参数</div>
+                    <div className="panel-sub">
+                      部分网络下若 ECH 握手异常，可开启此项仅保留 ALPN 与 IPv4 提示
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="toggle"
+                    aria-checked={draft.stripHttpsEch ?? false}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        stripHttpsEch: !(draft.stripHttpsEch ?? false),
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="drop-aaaa-rules">
+                    规则级禁用 IPv6 域名名单（drop_aaaa，每行一条）
+                  </label>
+                  <textarea
+                    id="drop-aaaa-rules"
+                    value={dropAaaaText}
+                    onChange={(e) => setDropAaaaText(e.target.value)}
+                    placeholder={"||example-slow-v6.com^\n*.legacy-cdn.net"}
+                  />
+                </div>
+
+                <div className="proxy-save-bar">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSaveDraft()}
+                    disabled={savingConfig}
+                  >
+                    {savingConfig ? <Loader2 className="spin" /> : <Save />}
+                    <span>保存加速与双栈策略</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* v3.1 Adaptive Upstream Health & Circuit Breaker Monitor */}
+          <section className="panel" aria-label="上游自适应健康评分与熔断器">
+            <div className="panel-head">
+              <div>
+                <h2 className="panel-title">上游自适应健康评分与熔断状态</h2>
+                <div className="panel-sub">
+                  连续失败 3 次自动触发指数退避熔断（15s → 60s → 300s），期间零等待无缝切往健康备用节点
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void onResetUpstreamHealth()}
+                disabled={(status?.upstreamHealth?.length ?? 0) === 0}
+              >
+                <RotateCcw size={13} />
+                <span>重置熔断器</span>
+              </button>
+            </div>
+
+            {(status?.upstreamHealth?.length ?? 0) === 0 ? (
+              <div className="empty-box">
+                代理转发上游流量后，将在此实时呈现各节点的 EWMA 延迟、成功率、综合健康分与熔断器状态。
+              </div>
+            ) : (
+              <div className="health-grid">
+                {status?.upstreamHealth?.map((h) => (
+                  <div key={h.label} className="health-card">
+                    <div className="health-card-top">
+                      <span className="health-label">{h.label}</span>
+                      <span
+                        className={`pill ${
+                          h.circuitState === "open"
+                            ? "pill-negative"
+                            : h.circuitState === "half_open"
+                            ? "pill-warning"
+                            : "pill-positive"
+                        }`}
+                      >
+                        {h.circuitState === "open"
+                          ? `熔断中 (${h.backoffRemainingSecs}s)`
+                          : h.circuitState === "half_open"
+                          ? "半开探活"
+                          : "健康"}
+                      </span>
+                    </div>
+                    <div className="health-metrics num">
+                      <span>
+                        EWMA <strong>{h.ewmaMs.toFixed(1)} ms</strong>
+                      </span>
+                      <span>
+                        成功率 <strong>{h.successRate.toFixed(1)}%</strong>
+                      </span>
+                      <span>
+                        评分 <strong>{h.healthScore.toFixed(0)}</strong>
+                      </span>
+                      <span>
+                        成功/失败 {h.successCount}/{h.failureCount}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           {/* Custom Domain Route Rules Table */}
           <section className="panel" aria-label="自定义域名分流规则">
             <div className="panel-head">
@@ -1130,6 +1560,122 @@ export function ProxyView({
             </button>
           </div>
         </section>
+      )}
+
+      {/* Right-click Quick Action Context Menu for Live Query Log */}
+      {ctxMenu && (
+        <div
+          className="proxy-context-menu"
+          role="menu"
+          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="proxy-ctx-header mono">{ctxMenu.entry.domain}</div>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              void onQuickBlockDomain(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <Ban size={13} />
+            <span>屏蔽该域名</span>
+          </button>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              void onQuickAllowDomain(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <CheckCircle2 size={13} />
+            <span>放行该域名（移出屏蔽）</span>
+          </button>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              void onQuickDropAaaaDomain(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <Zap size={13} />
+            <span>仅对此域名禁用 IPv6 (drop_aaaa)</span>
+          </button>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              handleQuickRouteFromLog(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <GitBranch size={13} />
+            <span>为此域名指定上游分流</span>
+          </button>
+          {ctxMenu.entry.processKey && (
+            <button
+              type="button"
+              className="proxy-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                onInspectApp(ctxMenu.entry.processKey!);
+                setCtxMenu(null);
+              }}
+            >
+              <AppWindow size={13} />
+              <span>查看进程画像（{ctxMenu.entry.processName}）</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              const firstIp = ctxMenu.entry.answers[0] || "127.0.0.1";
+              onAddDomainToHosts(ctxMenu.entry.domain, firstIp);
+              setCtxMenu(null);
+            }}
+          >
+            <FileCode2 size={13} />
+            <span>添加到本地 Hosts</span>
+          </button>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard?.writeText(ctxMenu.entry.domain);
+              onCopied(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <ClipboardCopy size={13} />
+            <span>复制域名</span>
+          </button>
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              onOpenExternal(
+                `https://www.virustotal.com/gui/domain/${encodeURIComponent(
+                  ctxMenu.entry.domain
+                )}`
+              );
+              setCtxMenu(null);
+            }}
+          >
+            <ExternalLink size={13} />
+            <span>在 VirusTotal 查信誉</span>
+          </button>
+        </div>
       )}
     </div>
   );

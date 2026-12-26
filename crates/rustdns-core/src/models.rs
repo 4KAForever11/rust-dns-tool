@@ -704,6 +704,211 @@ pub struct LocalProxyConfig {
     pub block_rules: Vec<String>,
     #[serde(default)]
     pub route_rules: Vec<ProxyRouteRule>,
+    #[serde(default)]
+    pub speed_pick: SpeedPickConfig,
+    #[serde(default = "default_true")]
+    pub smart_dual_stack_enabled: bool,
+    #[serde(default = "default_ipv4_advantage_ms")]
+    pub ipv4_advantage_ms: u64,
+    #[serde(default = "default_true")]
+    pub strip_https_ipv6hint: bool,
+    #[serde(default)]
+    pub strip_https_ech: bool,
+    #[serde(default)]
+    pub drop_aaaa_rules: Vec<String>,
+    #[serde(default)]
+    pub security: SecurityPolicyConfig,
+    #[serde(default)]
+    pub rule_subscriptions: Vec<RuleSubscription>,
+    #[serde(default)]
+    pub alerts: AlertConfig,
+}
+
+fn default_alert_cooldown_secs() -> u64 {
+    180
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_alert_cooldown_secs")]
+    pub cooldown_secs: u64,
+    #[serde(default = "default_true")]
+    pub windows_toast: bool,
+    #[serde(default)]
+    pub webhook_url: String,
+    #[serde(default)]
+    pub bark_url: String,
+    #[serde(default)]
+    pub serverchan_key: String,
+    #[serde(default = "default_true")]
+    pub alert_on_dga_tunnel: bool,
+    #[serde(default = "default_true")]
+    pub alert_on_rebinding: bool,
+    #[serde(default = "default_true")]
+    pub alert_on_upstream_outage: bool,
+}
+
+impl Default for AlertConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cooldown_secs: 180,
+            windows_toast: true,
+            webhook_url: String::new(),
+            bark_url: String::new(),
+            serverchan_key: String::new(),
+            alert_on_dga_tunnel: true,
+            alert_on_rebinding: true,
+            alert_on_upstream_outage: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyMetricPoint {
+    pub hour_bucket: String,
+    pub total_queries: u64,
+    pub cache_hits: u64,
+    pub blocked_queries: u64,
+    pub threat_events: u64,
+    pub speed_pick_saved_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQueryFilter {
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub process_name: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub min_latency_ms: Option<f64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryDbStats {
+    pub db_path: String,
+    pub db_size_bytes: u64,
+    pub total_events: u64,
+    pub total_hours: u64,
+    pub event_retention_days: u32,
+    pub hourly_retention_days: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertDispatchRecord {
+    pub id: u64,
+    pub timestamp: String,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub channels: Vec<String>,
+    pub delivered: bool,
+    pub error: Option<String>,
+}
+
+fn default_qps_limit() -> u32 {
+    80
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityPolicyConfig {
+    #[serde(default = "default_true")]
+    pub rebinding_protection: bool,
+    #[serde(default = "default_true")]
+    pub dga_detection: bool,
+    #[serde(default = "default_true")]
+    pub tunnel_detection: bool,
+    #[serde(default = "default_qps_limit")]
+    pub qps_limit_per_process: u32,
+}
+
+impl Default for SecurityPolicyConfig {
+    fn default() -> Self {
+        Self {
+            rebinding_protection: true,
+            dga_detection: true,
+            tunnel_detection: true,
+            qps_limit_per_process: 80,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleSubscription {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub rule_count: usize,
+    #[serde(default)]
+    pub last_synced_at: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityEvent {
+    pub id: u64,
+    pub timestamp: String,
+    pub kind: String,     // "rebinding" | "dga" | "tunnel" | "qps_flood" | "bypass"
+    pub severity: String, // "critical" | "high" | "medium"
+    pub domain: String,
+    pub process_name: Option<String>,
+    pub process_key: Option<String>,
+    pub detail: String,
+    pub action_taken: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsBypassFinding {
+    pub pid: u32,
+    pub process_name: String,
+    pub process_key: String,
+    pub exe_path: Option<String>,
+    pub company: Option<String>,
+    pub signed: bool,
+    pub protocol: String, // "TCP:53" | "UDP:53" | "TCP:853" | "DoH:443"
+    pub remote_addr: String,
+    pub remote_port: u16,
+    pub provider_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntiLeakStatus {
+    pub locked: bool,
+    pub rule_count: usize,
+    pub whitelisted_apps: Vec<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleEngineStats {
+    pub total_rules: usize,
+    pub block_rules: usize,
+    pub allow_rules: usize,
+    pub regex_rules: usize,
+    pub trie_nodes: usize,
 }
 
 impl Default for LocalProxyConfig {
@@ -735,8 +940,122 @@ impl Default for LocalProxyConfig {
                     note: "内网域名自动回落原网卡 DHCP 上游".to_string(),
                 },
             ],
+            speed_pick: SpeedPickConfig::default(),
+            smart_dual_stack_enabled: true,
+            ipv4_advantage_ms: 30,
+            strip_https_ipv6hint: true,
+            strip_https_ech: false,
+            drop_aaaa_rules: Vec::new(),
+            security: SecurityPolicyConfig::default(),
+            rule_subscriptions: vec![
+                RuleSubscription {
+                    id: "sub-adguard-dns".to_string(),
+                    name: "AdGuard DNS Filter (官方广告与追踪)".to_string(),
+                    url: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt".to_string(),
+                    enabled: false,
+                    rule_count: 0,
+                    last_synced_at: None,
+                    last_error: None,
+                },
+                RuleSubscription {
+                    id: "sub-anti-ad".to_string(),
+                    name: "anti-AD 中文广告过滤规则".to_string(),
+                    url: "https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-adguard.txt".to_string(),
+                    enabled: false,
+                    rule_count: 0,
+                    last_synced_at: None,
+                    last_error: None,
+                },
+            ],
+            alerts: AlertConfig::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeedPickMode {
+    FastFirst,
+    StrictRace,
+}
+
+fn default_speed_pick_mode() -> SpeedPickMode {
+    SpeedPickMode::FastFirst
+}
+
+fn default_probe_ports() -> Vec<u16> {
+    vec![443, 80]
+}
+
+fn default_max_candidates() -> usize {
+    6
+}
+
+fn default_speed_pick_ttl() -> u64 {
+    300
+}
+
+fn default_strict_budget_ms() -> u64 {
+    150
+}
+
+fn default_ipv4_advantage_ms() -> u64 {
+    30
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedPickConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_speed_pick_mode")]
+    pub mode: SpeedPickMode,
+    #[serde(default = "default_probe_ports")]
+    pub probe_ports: Vec<u16>,
+    #[serde(default = "default_true")]
+    pub icmp_fallback: bool,
+    #[serde(default = "default_max_candidates")]
+    pub max_candidates: usize,
+    #[serde(default = "default_speed_pick_ttl")]
+    pub cache_ttl_secs: u64,
+    #[serde(default = "default_strict_budget_ms")]
+    pub strict_budget_ms: u64,
+    #[serde(default)]
+    pub strict_domains: Vec<String>,
+}
+
+impl Default for SpeedPickConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: SpeedPickMode::FastFirst,
+            probe_ports: default_probe_ports(),
+            icmp_fallback: true,
+            max_candidates: 6,
+            cache_ttl_secs: 300,
+            strict_budget_ms: 150,
+            strict_domains: vec![
+                "*.steampowered.com".to_string(),
+                "*.steamcontent.com".to_string(),
+                "*.github.com".to_string(),
+                "*.githubusercontent.com".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamHealthSummary {
+    pub label: String,
+    pub ewma_ms: f64,
+    pub success_count: u64,
+    pub failure_count: u64,
+    pub consecutive_failures: u32,
+    pub success_rate: f64,
+    pub health_score: f64,
+    pub circuit_state: String, // "closed" | "open" | "half_open"
+    pub backoff_remaining_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -781,6 +1100,108 @@ pub struct ProxyStats {
     pub hedged_wins: u64,
     pub cache_entries: usize,
     pub avg_latency_ms: f64,
+    #[serde(default)]
+    pub speed_pick_hits: u64,
+    #[serde(default)]
+    pub speed_pick_avg_saved_ms: f64,
+    #[serde(default)]
+    pub singleflight_merged: u64,
+    #[serde(default)]
+    pub aaaa_suppressed: u64,
+    #[serde(default)]
+    pub https_rewritten: u64,
+    #[serde(default)]
+    pub threats_blocked: u64,
+    #[serde(default)]
+    pub qps_throttled: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessProfile {
+    pub pid: u32,
+    pub creation_time: u64,
+    pub process_key: String,
+    pub name: String,
+    pub exe_path: Option<String>,
+    pub product_name: Option<String>,
+    pub company: Option<String>,
+    pub signed: bool,
+    pub signer: Option<String>,
+    pub icon_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppDomainStat {
+    pub domain: String,
+    pub queries: u64,
+    pub blocked: u64,
+    pub last_action: String,
+    pub last_seen_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppProcessPolicy {
+    pub process_key: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default = "default_true")]
+    pub block_trackers: bool,
+    #[serde(default)]
+    pub prefer_speed_pick: bool,
+    #[serde(default)]
+    pub allow_direct_bypass: bool,
+    #[serde(default)]
+    pub custom_upstream_preset_id: Option<String>,
+}
+
+impl AppProcessPolicy {
+    pub fn default_for(process_key: &str, display_name: &str) -> Self {
+        Self {
+            process_key: process_key.to_string(),
+            display_name: display_name.to_string(),
+            block_trackers: true,
+            prefer_speed_pick: false,
+            allow_direct_bypass: false,
+            custom_upstream_preset_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppProcessSummary {
+    pub process_key: String,
+    pub name: String,
+    pub product_name: Option<String>,
+    pub company: Option<String>,
+    pub exe_path: Option<String>,
+    pub signed: bool,
+    pub signer: Option<String>,
+    pub icon_data_url: Option<String>,
+    pub recent_pids: Vec<u32>,
+    pub total_queries: u64,
+    pub blocked_queries: u64,
+    pub cache_hits: u64,
+    pub error_queries: u64,
+    pub etw_attributed: u64,
+    pub socket_attributed: u64,
+    pub avg_latency_ms: f64,
+    pub last_seen_at: String,
+    pub top_domains: Vec<AppDomainStat>,
+    pub policy: AppProcessPolicy,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtwTelemetry {
+    pub active: bool,
+    pub events_captured: u64,
+    pub etw_matched: u64,
+    pub socket_matched: u64,
+    pub status_message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -795,6 +1216,22 @@ pub struct ProxyQueryLogEntry {
     pub rcode: String,
     pub latency_ms: f64,
     pub answers: Vec<String>,
+    #[serde(default)]
+    pub process_pid: Option<u32>,
+    #[serde(default)]
+    pub process_name: Option<String>,
+    #[serde(default)]
+    pub process_key: Option<String>,
+    #[serde(default)]
+    pub process_path: Option<String>,
+    #[serde(default)]
+    pub process_company: Option<String>,
+    #[serde(default)]
+    pub process_signed: Option<bool>,
+    #[serde(default)]
+    pub process_signer: Option<String>,
+    #[serde(default)]
+    pub attribution_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -809,6 +1246,14 @@ pub struct LocalProxyStatus {
     pub started_at: Option<String>,
     pub stale_recovery_lock: Option<ProxyActiveLock>,
     pub stats: ProxyStats,
+    #[serde(default)]
+    pub etw: EtwTelemetry,
+    #[serde(default)]
+    pub upstream_health: Vec<UpstreamHealthSummary>,
+    #[serde(default)]
+    pub rule_engine: RuleEngineStats,
+    #[serde(default)]
+    pub anti_leak_locked: bool,
     pub config: LocalProxyConfig,
 }
 

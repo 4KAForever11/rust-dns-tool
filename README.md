@@ -2,11 +2,11 @@
 
 <div align="center">
 
-**面向 Windows 的现代化高性能 Rust DNS 测速、切换、诊断、Hosts 治理与本地代理工具（GUI + CLI）**
+**面向 Windows 的现代化高性能 Rust DNS 加速、进程归因、安防治理与观测神器（GUI + CLI）**
 
-*从 [`dgdns`](https://github.com/4KAForever11/dgdns) 全面重构并演进为模块化 Cargo Workspace：纯 Rust RFC 1035 / DoH / DoT / DoQ 引擎 · Win32 原生接口 · 场景自动切换 · Hosts 分组工作台 · 轻量 127.0.0.1:53 本地代理 · 无头 CLI*
+*从 [`dgdns`](https://github.com/4KAForever11/dgdns) 全面重构并演进为 5-Crate Rust Workspace：纯 Rust RFC 1035 / DoH / DoT / DoQ 引擎 · Win32 原生接口 · ETW 进程级归因 · SmartDNS 最速 IP 优选 · 十万级规则树与防泄漏锁 · SQLite WAL 长期观测与主动告警*
 
-[![Version](https://img.shields.io/badge/version-2.3.0-1b6c80.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.3.0-1b6c80.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-blue.svg)](#安装与使用)
 [![Rust](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](#从源码构建)
@@ -26,20 +26,25 @@
 - **场景化高并发测速引擎**：
   - 纯 Rust 实现 **UDP / TCP / DoH (RFC 8484) / DoT (853) / DoQ (RFC 9250)** 全协议测速与解析，内置 40+ 组国内/海外/三大运营商/IPv6/加密 DNS 预设。
   - 支持多场景域名包（日常国内 / GitHub 开发 / 游戏 / 流媒体 / 防污染）、随机子域防缓存冷测、DoH 首包/复用拆分统计，以及解析 IP 的 **TCP:443 CDN 调度质量探测**。
-  - 实时流式展示（等宽对齐数字、悬停冻结排序、Min–Avg–Max 区间哑铃图、交互延迟柱状图）。
-- **防断网安全切换（Safe Apply）与快照 Diff**：
-  - 写入前自动捕获原生配置快照，切换后自动探活基准域名并开启 15 秒确认倒计时，探测失败或超时未确认自动回滚；快照页提供变更前后 Diff 时间线与一键还原。
-- **网络环境自动切换（Auto-Profile）**：
-  - 零轮询订阅 Win32 网卡 / 路由 / WLAN 变更事件（1.5 秒防抖），按 **SSID / BSSID / 网关 ARP MAC / DNS 后缀 / 网卡名** 优先级自动切换 DNS 或恢复 DHCP，内置 VPN / TUN 活跃自动跳过保护。
-- **Hosts 分组治理工作台（v2.1）**：
-  - 左侧轨道式分组管理（本地分组 + 远程 ETag 增量订阅 + 经由 `gh-proxy-next` 加速拉取 GitHub Hosts），内置语法高亮编辑器、跨分组优先级冲突检测、原子化安全写入（自动保留 Docker/WSL/用户区段并备份 `hosts.rustdns.orig`）及诊断页接管高亮联动。
-- **内置轻量本地 DNS 代理 `127.0.0.1:53`（v2.2）**：
-  - 默认关闭、按需一键启动，将 **DoH / DoT / DoQ** 桥接给全系统应用；内置五阶段流水线（静态拦截 + Hosts 覆写 → 乐观内存缓存 Stale-While-Revalidate → 规则/内网 DHCP/国内外分流 → Hedged Request 并发竞速 → 2000 条虚拟滚动实时查询日志）。
-  - **三重防断网护栏**：Win32 `GetExtendedUdpTable` / `GetExtendedTcpTable` 53 端口冲突进程诊断、启动后强制自检通过再切网卡、托盘退出 / 关机（`WM_ENDSESSION`）/ 崩溃残留锁（`proxy_active.lock`）一键自愈还原。
-- **无头命令行工具 `rustdns`（v2.3）**：
-  - 基于共享 Cargo Workspace 的独立 CLI（`rustdns.exe`），完整覆盖测速、切换、诊断、Hosts 与本地代理，支持 `--json` 机器可读输出，便于脚本自动化与 CI 排障。
-- **智能路由应用内更新**：
-  - 接入 `tauri-plugin-updater` 与静态 `latest.json` 清单，自动识别系统代理与 TUN 虚拟网卡；无代理且为中国大陆 IP 时自动通过 [gh-proxy-next](https://gh-proxy.gdpicp.top/) 加速拉取，并支持便携版 SHA-256 校验与原位原子替换。
+  - 实时流式展示（等宽对齐数字、悬停冻结排序、Min–Avg–Max 区间哑铃图、交互延迟柱状图）与 **Safe Apply 防断网 15 秒自动回滚**。
+- **内置本地 DNS 代理 `127.0.0.1:53` 与 SmartDNS 级加速（v2.2 / v3.1）**：
+  - 默认关闭、按需一键启动，将 **DoH / DoT / DoQ** 桥接给全系统应用；内置 Port 53 冲突诊断、自检通过再切网卡、退出/关机（`WM_ENDSESSION`）/崩溃锁（`proxy_active.lock`）三重防断网自愈护栏。
+  - **最速 IP 优选（Speed-Pick）**：对上游返回的多 IP 做 `/24` & `/48` 网段去重后并发探测 TCP:443/80 与 Win32 `IcmpSendEcho`，支持 `FastFirst`（极速放行 + 后台探测）与 `StrictRace`（严格竞速重排），显著降低跨网慢 CDN 延迟。
+  - **智能双栈与 RFC 9460 Type 65 (HTTPS) 改写**：动态对比 IPv4/IPv6 RTT 智能压制劣质 AAAA，支持按域名规则禁用 IPv6 并同步剔除浏览器 `HTTPS` 记录中的 `ipv6hint` / `ech` 参数。
+  - **Singleflight 并发合并 + 自适应健康熔断器**：合并并发重复查询；EWMA 实时评分上游健康度，连续失败自动指数退避熔断（`15s → 60s → 300s`）并半开探测自愈。
+- **进程级 DNS 归因与应用画像（v3.0）**：
+  - 集成 Windows ETW（`Microsoft-Windows-DNS-Client`，Event ID `3006`/`3008`）+ Win32 `GetExtendedUdpTable` / `GetExtendedTcpTable` 双重进程溯源。
+  - 自动提取进程路径、版本信息、图标与 **WinVerifyTrust 内嵌 + Windows `.cat` Catalog 数字签名验证**；实时查询日志直接标注发起进程并支持右键快捷操作，可在「应用画像」页按进程配置追踪拦截、最速优选或专属加密上游。
+- **十万级规则引擎与本地网络安防（v3.2）**：
+  - 基于反转标签前缀树（Reversed-Label Prefix Trie）+ `ArcSwap` 无锁热切换，微秒级匹配十万级 AdGuard (`||domain^` / `@@||allow^` / `$important`)、Hosts、`/regex/`、内置 `geosite:` 与纯 Rust V2Ray `geosite.dat` 规则，支持一键订阅远程规则并热加载。
+  - **本地威胁启发式引擎**：DNS Rebinding 公网返内网攻击拦截、基于香农熵（`> 3.8`）的 DGA 突发识别、超长标签 DNS 隧道检测、按进程 QPS 洪泛限流。
+  - **DNS 绕过审计 & 防泄漏严格锁**：扫描绕过本地代理直连外部 `53`/`853`/已知 `DoH:443` 的进程；支持一键开启 Windows 防火墙出站防泄漏严格锁（带 `RustDNS_AntiLeak_` 前缀），停止代理或退出程序自动彻底清理。
+- **SQLite WAL 长期观测、主动告警与协议 Fuzz 加固（v3.3）**：
+  - 独立 `rusqlite` WAL 异步批量写入通道（2 秒或 200 条单事务落盘），两级留存策略（7 天明细检索 + 90 天小时级 P50/P95/P99 分位延迟、缓存命中、拦截与测速省时聚合）。
+  - **主动告警引擎**：支持同类事件冷却去重，一键联动 Windows 托盘/应用内通知、Webhook JSON（飞书/钉钉/企业微信/Discord/Slack）、Bark 与 Server酱推送。
+  - **协议层模糊测试加固**：提供官方 `cargo-fuzz` 靶点（`fuzz/fuzz_targets/fuzz_dns_parser.rs`）与 100,000 畸形报文确定性压力测试，确保解析与报文改写零 Panic。
+- **Hosts 分组治理 + 网络场景自动切换 + 无头 CLI**：
+  - 左侧轨道式 Hosts 分组工作台（本地 + ETag 远程订阅 + 冲突检测 + 原子化保留 Docker/WSL 区段）；零轮询 Win32 事件驱动的 SSID / BSSID / 网关 MAC / DNS 后缀自动切换；以及覆盖测速、切换、诊断、Hosts、代理、进程画像、安防审计与时序观测的独立 CLI `rustdns.exe`（全命令支持 `--json`）。
 
 ---
 
@@ -49,8 +54,8 @@
 
 前往 [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载：
 
-- **桌面图形版**：`RustDNS-v2.3.0-windows-x64-portable.exe`（双击即用，依赖 Windows 10/11 自带 WebView2；普通权限即可测速与诊断，修改网卡或 Hosts 时按需提权）
-- **命令行 CLI 版**：`rustdns-v2.3.0-windows-x64.exe`（可重命名为 `rustdns.exe` 并加入 `PATH`）
+- **桌面图形版**：`RustDNS-v3.3.0-windows-x64-portable.exe`（双击即用，依赖 Windows 10/11 自带 WebView2；普通权限即可测速、诊断与观测，修改网卡 / Hosts / 开启代理或防泄漏锁时按需提权）
+- **命令行 CLI 版**：`rustdns-v3.3.0-windows-x64.exe`（可重命名为 `rustdns.exe` 并加入 `PATH`）
 
 ### CLI 快速上手
 
@@ -80,6 +85,14 @@ rustdns hosts status
 rustdns hosts sync
 rustdns proxy check
 rustdns proxy start
+
+# v3.0–v3.3 进程画像、安防绕过审计与 SQLite 长期时序观测
+rustdns apps --pid 1234
+rustdns security audit
+rustdns security status
+rustdns security lock on
+rustdns telemetry --hours 24
+rustdns telemetry --hours 72 --json
 ```
 
 ### 桌面版键盘快捷键
@@ -107,7 +120,7 @@ git clone https://github.com/4KAForever11/rust-dns-tool.git
 cd rust-dns-tool
 npm install
 
-# 运行全部 5 个 Crate 的单元测试与集成测试
+# 运行全部 5 个 Crate 的单元测试、10万级规则压测与 10万畸形包 Fuzz 压力测试
 cargo test --workspace
 
 # 编译前端类型检查与打包
@@ -130,11 +143,15 @@ rust-dns-tool/
 ├── .github/workflows/
 │   ├── ci.yml                     # 全工作区测试 + GUI/CLI 构建 CI
 │   └── release.yml                # Tag 自动发布（便携版 / 签名 NSIS / CLI / latest.json / SHA256SUMS）
+├── fuzz/
+│   ├── Cargo.toml                 # cargo-fuzz 独立配置
+│   └── fuzz_targets/
+│       └── fuzz_dns_parser.rs     # RFC 1035 / Type 65 / 报文改写模糊测试靶点
 ├── crates/
-│   ├── rustdns-core/              # 纯协议(RFC 1035/DoH/DoT/DoQ)、测速、诊断、模型、乐观缓存与分流（零 GUI/Win32 耦合）
-│   ├── rustdns-win/               # Win32 网卡读写(SetInterfaceDnsSettings)、事件监听、Hosts 工作台、53 端口守卫与单实例
-│   ├── rustdns-proxy/             # 轻量 127.0.0.1:53 本地代理引擎（UDP/TCP、Hedged 竞速、2000 条环形日志）
-│   └── rustdns-cli/               # 无头命令行工具（rustdns.exe，支持 --json）
+│   ├── rustdns-core/              # 纯协议(RFC 1035/DoH/DoT/DoQ)、Type 65 改写、10万级规则树、威胁检测、测速与诊断
+│   ├── rustdns-win/               # Win32 网卡读写、ETW 进程归因、Catalog 签名验证、Hosts、绕过审计与防火墙防泄漏锁
+│   ├── rustdns-proxy/             # 本地 127.0.0.1:53 代理（Speed-Pick、Singleflight、熔断器、SQLite WAL 观测、主动告警）
+│   └── rustdns-cli/               # 无头命令行工具（rustdns.exe，覆盖全部核心模块并支持 --json）
 ├── src-tauri/                     # 薄 IPC 适配层、系统托盘控制台、窗口管理与 tauri-plugin-updater 更新器
 └── src/                           # React + TypeScript 现代化前端视图（Framed Sheet 设计系统）
 ```
@@ -150,15 +167,18 @@ rust-dns-tool/
 
 ## Overview
 
-**RustDNS** is a modern, high-performance Windows DNS benchmark, switcher, diagnostics, Hosts governance, and local DNS proxy suite written in Rust (both **Desktop GUI** and **Headless CLI**).
+**RustDNS** is a modern, high-performance Windows DNS acceleration, process attribution, security governance, and long-term telemetry suite written in Rust (both **Desktop GUI** and **Headless CLI**).
 
-- **Modular Cargo Workspace**: Cleanly split into `rustdns-core` (zero GUI/Win32 coupling), `rustdns-win`, `rustdns-proxy`, `rustdns-cli`, and a thin `src-tauri` IPC shell.
+- **Modular 5-Crate Cargo Workspace**: Cleanly split into `rustdns-core` (zero GUI/Win32 coupling), `rustdns-win`, `rustdns-proxy`, `rustdns-cli`, and a thin `src-tauri` IPC shell, plus a `fuzz/` harness for DNS wire protocol hardening.
 - **Full DNS Protocol Suite**: Pure-Rust RFC 1035 wire codec + **UDP / TCP / DoH (RFC 8484) / DoT (853) / DoQ (RFC 9250)**, EDNS0 + ECS (RFC 7871), IDN Punycode, PTR auto-reverse, and CDN TCP:443 dispatch checks.
 - **Native Windows Networking & Auto-Profile**: Win32 `SetInterfaceDnsSettings`, Safe Apply 15s rollback guard, zero-polling OS network event watcher (`SSID / BSSID / Gateway MAC / DNS Suffix`) with VPN/TUN protection.
-- **Hosts Governance Workbench**: Priority-ordered local & remote ETag-synced Hosts groups, syntax validation, conflict detection, atomic system writes preserving Docker/WSL sections, and live diagnostics takeover alerts.
-- **Built-in Lightweight Local DNS Proxy (`127.0.0.1:53`)**: Opt-in system-wide DoH/DoT/DoQ bridge with optimistic stale-while-revalidate caching, Hedged Request racing, AdGuard/regex blocking & routing, virtualized live query log, Port 53 PID conflict diagnostics, and exit/shutdown/crash self-healing.
-- **Headless CLI (`rustdns.exe`)**: Script-friendly commands (`adapters`, `presets`, `bench`, `apply`, `reset`, `flush`, `diag`, `hosts`, `proxy`) with `--json` output.
-- **Automated Updates & Release Pipeline**: Integrated `tauri-plugin-updater` + static `latest.json` manifest + smart routing (System Proxy / TUN / China IP acceleration via `gh-proxy.gdpicp.top`) + SHA-256 verification.
+- **Built-in Local DNS Proxy (`127.0.0.1:53`) & SmartDNS Acceleration (v3.1)**:
+  - Opt-in system-wide DoH/DoT/DoQ bridge with optimistic stale-while-revalidate caching, Hedged Request racing, Port 53 PID conflict diagnostics, and exit/shutdown/crash self-healing.
+  - **Speed-Pick Fastest IP Selection**: `/24` & `/48` subnet deduplication + concurrent TCP:443/80 & Win32 `IcmpSendEcho` probing (`FastFirst` & `StrictRace`), dynamic dual-stack RTT preference, RFC 9460 Type 65 `HTTPS` `ipv6hint`/`ech` stripping, Singleflight coalescing, and EWMA + exponential-backoff upstream circuit breaker.
+- **ETW Process Attribution & App Profiles (v3.0)**: Real-time `Microsoft-Windows-DNS-Client` ETW (`3006`/`3008`) + Win32 socket fallback, WinVerifyTrust embedded + Windows `.cat` catalog signature verification, icon extraction, and per-app DNS policies.
+- **100k-Scale Rule Engine & Local Security (v3.2)**: Reversed-Label Prefix Trie with lock-free `ArcSwap` hot swaps (AdGuard, Hosts, Regex, built-in `geosite:` + pure-Rust V2Ray `geosite.dat` decoder), DNS Rebinding / DGA entropy / tunneling / per-process QPS flood protection, DNS bypass auditor, and auto-cleaning Windows Firewall anti-leak lock.
+- **SQLite WAL Telemetry, Proactive Alerting & Fuzzing (v3.3)**: Non-blocking batched SQLite WAL storage (7-day searchable history + 90-day hourly P50/P95/P99 latency curves), cooldown-deduplicated Windows/Webhook/Bark/ServerChan alerts, and `cargo-fuzz` + 100k malformed-packet resilience test.
+- **Headless CLI (`rustdns.exe`)**: Script-friendly commands (`adapters`, `presets`, `bench`, `apply`, `reset`, `flush`, `diag`, `hosts`, `proxy`, `apps`, `security`, `telemetry`) with `--json` output.
 
 ## Build & Test
 

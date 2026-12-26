@@ -142,6 +142,39 @@ enum Commands {
         #[command(subcommand)]
         action: ProxyCmd,
     },
+
+    /// 检查本机进程画像（签名 / 厂商 / 路径）或查看已保存的应用策略
+    Apps {
+        /// 可选：按 PID 检查指定 Windows 进程的签名与版本信息
+        #[arg(long)]
+        pid: Option<u32>,
+    },
+
+    /// DNS 绕过审计与防泄漏严格锁管理
+    Security {
+        #[command(subcommand)]
+        action: SecurityCmd,
+    },
+
+    /// 查询本地 SQLite WAL 小时级趋势观测指标（P50 / P95 / P99）
+    Telemetry {
+        /// 查询最近多少小时的聚合数据
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SecurityCmd {
+    /// 扫描当前绕过本地代理直连外部 53/853/DoH 的进程
+    Audit,
+    /// 查看防泄漏严格锁防火墙状态
+    Status,
+    /// 开启或关闭防泄漏严格锁（RustDNS_AntiLeak_* 出站规则）
+    Lock {
+        /// on 开启 / off 关闭并清理规则
+        mode: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -875,6 +908,133 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
                     }
                     if !outcome.ok {
                         return Err(outcome.message);
+                    }
+                }
+            }
+        }
+
+        Commands::Apps { pid } => {
+            let mgr = LocalProxyManager::new(store.clone());
+            if let Some(target_pid) = pid {
+                let prof = mgr.inspect_process(target_pid);
+                if as_json {
+                    print_json(&prof);
+                } else {
+                    println!(
+                        "进程: {} (PID {}) | 签名: {} | 签发者: {} | 公司: {}",
+                        prof.name,
+                        prof.pid,
+                        if prof.signed { "已签名" } else { "未签名" },
+                        prof.signer.as_deref().unwrap_or("—"),
+                        prof.company.as_deref().unwrap_or("—")
+                    );
+                    if let Some(p) = &prof.exe_path {
+                        println!("路径: {}", p);
+                    }
+                }
+            } else {
+                let profiles = mgr.get_app_profiles();
+                if as_json {
+                    print_json(&profiles);
+                } else if profiles.is_empty() {
+                    println!("暂无已保存的应用策略或运行中进程画像（可通过 `rustdns apps --pid <PID>` 检查任意进程）");
+                } else {
+                    for app in &profiles {
+                        println!(
+                            "{:<22} 请求 {:>5} | 拦截 {:>4} | 屏蔽追踪: {} | 专属上游: {}",
+                            app.name,
+                            app.total_queries,
+                            app.blocked_queries,
+                            app.policy.block_trackers,
+                            app.policy.custom_upstream_preset_id.as_deref().unwrap_or("默认")
+                        );
+                    }
+                }
+            }
+        }
+
+        Commands::Security { action } => {
+            let mgr = LocalProxyManager::new(store.clone());
+            match action {
+                SecurityCmd::Audit => {
+                    let findings = mgr.scan_dns_bypass();
+                    if as_json {
+                        print_json(&findings);
+                    } else if findings.is_empty() {
+                        println!("未发现绕过本地代理直连外部 53/853/DoH 的活跃进程");
+                    } else {
+                        println!("检测到 {} 条疑似 DNS 绕过连接：", findings.len());
+                        for f in &findings {
+                            println!(
+                                "  {:<22} (PID {:>6})  {:<8} {}:{}  {}",
+                                f.process_name,
+                                f.pid,
+                                f.protocol,
+                                f.remote_addr,
+                                f.remote_port,
+                                f.provider_hint.as_deref().unwrap_or("")
+                            );
+                        }
+                    }
+                }
+                SecurityCmd::Status => {
+                    let st = mgr.get_anti_leak_status();
+                    if as_json {
+                        print_json(&st);
+                    } else {
+                        println!("{}", st.message);
+                    }
+                }
+                SecurityCmd::Lock { mode } => {
+                    let enable = matches!(mode.trim().to_ascii_lowercase().as_str(), "on" | "enable" | "true" | "1");
+                    let out = mgr.set_anti_leak_lock(enable)?;
+                    if as_json {
+                        print_json(&out);
+                    } else {
+                        println!("{}", out.message);
+                    }
+                    if !out.ok {
+                        return Err(out.message);
+                    }
+                }
+            }
+        }
+
+        Commands::Telemetry { hours } => {
+            let mgr = LocalProxyManager::new(store.clone());
+            let stats = mgr.get_telemetry_db_stats()?;
+            let points = mgr.get_hourly_metrics(hours)?;
+            if as_json {
+                print_json(&serde_json::json!({
+                    "dbStats": stats,
+                    "hourlyMetrics": points,
+                }));
+            } else {
+                println!(
+                    "SQLite WAL 路径: {} | 总明细: {} 条 | 体积: {:.1} KB",
+                    stats.db_path,
+                    stats.total_events,
+                    stats.db_size_bytes as f64 / 1024.0
+                );
+                if points.is_empty() {
+                    println!("尚无小时级聚合观测数据（启动本地代理后自动每 2 秒批量落盘）");
+                } else {
+                    println!(
+                        "{:<18} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+                        "小时窗口", "总请求", "缓存", "拦截", "P50 ms", "P95 ms", "P99 ms"
+                    );
+                    println!("{}", "-".repeat(74));
+                    for p in &points {
+                        println!(
+                            "{:<18} {:>8} {:>8} {:>8} {:>8.1} {:>8.1} {:>8.1}",
+                            p.hour_bucket,
+                            p.total_queries,
+                            p.cache_hits,
+                            p.blocked_queries,
+                            p.p50_ms,
+                            p.p95_ms,
+                            p.p99_ms
+                        );
                     }
                 }
             }

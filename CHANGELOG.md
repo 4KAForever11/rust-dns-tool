@@ -1,5 +1,51 @@
 # 更新日志
 
+## [v3.3.0] — 2026-12-26
+
+### SQLite WAL 长期时序观测
+
+- 在 `rustdns-proxy` 引入基于 `rusqlite`（bundled WAL 模式）的非阻塞异步批量写入引擎：通过 `mpsc` 通道缓冲，每 2 秒或满 200 条记录以单事务批量落盘，完全不阻塞 DNS 转发热路径。
+- 采用两级留存表结构：`query_events`（滚动保留 7 天，建有时间戳/域名/进程/动作索引）与 `hourly_metrics`（保留 90 天，计算真实 P50 / P95 / P99 分位延迟、缓存命中、拦截次数、威胁事件与最速优选节省耗时）。
+- 前端新增「趋势观测（`TelemetryView`）」工作台：提供可交互的 SVG P50/P95/P99 延迟分位曲线、24h / 72h / 7d 周期切换、7 天 SQLite 历史条件检索，并新增 CLI `rustdns telemetry [--hours 24] [--json]`。
+
+### 主动告警推送引擎
+
+- 新增 `alerting.rs` 主动告警分发器，支持按 `(kind, key)` 冷却时间防抖，避免网络抖动引发告警风暴。
+- 支持多渠道联动：Windows 系统托盘气球与应用内 Toast 通知、Webhook JSON POST（兼容飞书 / 钉钉 / 企业微信 / Discord / Slack）、Bark 与 Server酱，并提供「发送测试告警」与推送回执历史面板。
+
+### 协议层模糊测试加固
+
+- 新增官方 `cargo-fuzz` 工程（`fuzz/Cargo.toml` 与 `fuzz/fuzz_targets/fuzz_dns_parser.rs`），覆盖 RFC 1035 解码、查询报文解析、TTL 改写、IP 顺序重排、Type 65 `HTTPS` 改写与 NODATA 合成。
+- 新增确定性 100,000 畸形报文压力测试 `fuzz_resilience_100k_malformed_wire_packets_zero_panics`，纳入 `cargo test --workspace` 持续验证零 Panic。
+
+## [v3.2.0] — 2026-12-26
+
+### 十万级规则引擎与无锁热切换
+
+- 新增 `rustdns-core::rule_engine`：基于反转标签前缀树（Reversed-Label Prefix Trie）与 `ArcSwap` 原子切换，兼容 AdGuard (`||domain^` / `@@||allow^` / `$important`)、Hosts、`/regex/`、内置 `geosite:` 及纯 Rust V2Ray `geosite.dat` Protobuf 解析，100,000 条规则微秒级匹配且支持在线订阅热更新。
+
+### 本地威胁检测与 DNS 防泄漏严格锁
+
+- 新增 `rustdns-core::threat_engine`：实时拦截公网域名的 DNS Rebinding 攻击，基于香农熵（`> 3.8`）识别 DGA 突发、超长子域 DNS 隧道及单进程 QPS 洪泛限流。
+- 新增 `rustdns-win::anti_leak`：扫描绕过本地代理直连外部 `53` / `853` / 已知 `DoH:443` 的进程；提供一键开启 Windows 防火墙出站防泄漏严格锁（`RustDNS_AntiLeak_*`），停止代理、托盘退出或系统关机时自动完整清理。
+- 新增前端「安防引擎（`SecurityView`）」与 CLI `rustdns security audit|status|lock`。
+
+## [v3.1.0] — 2026-12-26
+
+### SmartDNS 级最速 IP 优选与智能双栈
+
+- 新增 `rustdns-proxy::speed_pick`：对多 A/AAAA 响应按 `/24` 与 `/48` 网段去重后并发执行 TCP:443/80 与 Win32 `IcmpSendEcho` 测速，支持 `FastFirst` 与 `StrictRace` 双策略。
+- 新增动态双栈 RTT 优选与 RFC 9460 Type 65 (`HTTPS`) 记录改写：可按域名规则压制劣质 AAAA 并同步移除 `HTTPS` 记录中的 `ipv6hint` / `ech` 字段。
+- 新增 `singleflight.rs` 并发同查询合并与 `health.rs` 上游 EWMA 健康评分 + 指数退避熔断器（`15s → 60s → 300s`），并补齐 Windows `.cat` Catalog 数字签名验证。
+
+## [v3.0.0] — 2026-12-26
+
+### Windows ETW 进程级 DNS 归因与应用画像
+
+- 新增 `rustdns-win::etw_dns`（基于 `ferrisetw` 订阅 `Microsoft-Windows-DNS-Client` 事件 `3006`/`3008` + 1.5s 滑动窗口）与 Socket 五元组双重进程溯源。
+- 新增 `rustdns-win::process_info`：按 `(pid, creation_time)` 缓存进程路径、产品/厂商信息、`WinVerifyTrust` 签名状态与提取图标 Base64 PNG。
+- 新增前端「应用画像（`AppsView`）」与 CLI `rustdns apps`，并在本地代理实时查询日志中增加进程列与右键快捷治理菜单。
+
 ## [v2.3.0] — 2026-12-26
 
 ### 架构演进：Cargo Workspace 五 Crate 拆分

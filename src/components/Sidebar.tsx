@@ -1,8 +1,10 @@
 import {
   Activity,
+  AppWindow,
   BookmarkCheck,
   FileCode2,
   Info,
+  LineChart,
   Radar,
   Radio,
   RotateCcw,
@@ -20,6 +22,9 @@ export type NavTab =
   | "diagnostics"
   | "hosts"
   | "proxy"
+  | "apps"
+  | "security"
+  | "telemetry"
   | "automation"
   | "settings"
   | "about";
@@ -33,6 +38,9 @@ interface SidebarProps {
   hostsConflictCount?: number;
   hostsActiveCount?: number;
   proxyRunning?: boolean;
+  appCount?: number;
+  securityAlertCount?: number;
+  antiLeakLocked?: boolean;
   ruleCount?: number;
   hasUpdateBadge?: boolean;
   hasAdapter: boolean;
@@ -51,6 +59,9 @@ export function Sidebar({
   hostsConflictCount = 0,
   hostsActiveCount = 0,
   proxyRunning = false,
+  appCount = 0,
+  securityAlertCount = 0,
+  antiLeakLocked = false,
   ruleCount = 0,
   hasUpdateBadge = false,
   hasAdapter,
@@ -142,6 +153,45 @@ export function Sidebar({
                   title="本地 DNS 代理运行中 (127.0.0.1:53)"
                 />
               )}
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "apps" ? "page" : undefined}
+              onClick={() => choose("apps")}
+            >
+              <AppWindow />
+              <span>{dict.navApps}</span>
+              {appCount > 0 && <span className="nav-count">{appCount}</span>}
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "security" ? "page" : undefined}
+              onClick={() => choose("security")}
+            >
+              <Shield />
+              <span>{dict.navSecurity}</span>
+              {securityAlertCount > 0 ? (
+                <span className="nav-count nav-count-danger">
+                  {securityAlertCount}
+                </span>
+              ) : antiLeakLocked ? (
+                <span
+                  className="active-mini-dot"
+                  style={{ marginLeft: "auto" }}
+                  title="防泄漏严格锁已开启"
+                />
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "telemetry" ? "page" : undefined}
+              onClick={() => choose("telemetry")}
+            >
+              <LineChart />
+              <span>{dict.navTelemetry}</span>
             </button>
             <button
               type="button"

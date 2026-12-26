@@ -223,7 +223,7 @@ export function AboutView({
   };
 
   const repoUrl = env?.repoUrl || REPO_HOME_URL;
-  const appVer = env?.appVersion || "2.3.0";
+  const appVer = env?.appVersion || "3.3.0";
 
   return (
     <div className="sheet-inner">
@@ -641,6 +641,34 @@ export function AboutView({
               <span className="kv-key">架构与命令行</span>
               <span className="kv-val mono">
                 Cargo Workspace · rustdns CLI · tauri-plugin-updater
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">进程级 DNS 归因</span>
+              <span className="kv-val">
+                Windows ETW (3006/3008) + Socket 双重溯源 · WinVerifyTrust / Catalog 签名画像
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">SmartDNS 级加速</span>
+              <span className="kv-val">
+                最速 IP 优选 (TCP:443/ICMP) · 智能双栈与 Type 65 改写 · Singleflight · 自适应熔断
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">规则引擎与安防</span>
+              <span className="kv-val">
+                十万级反转前缀树 + ArcSwap · DNS 绕过审计 · 防泄漏防火墙锁 · Rebinding / DGA / 隧道检测
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">长期观测与主动告警</span>
+              <span className="kv-val">
+                SQLite WAL 异步批量入库 (P50/P95/P99) · 7 天历史检索 · Windows / Webhook / Bark / Server酱告警 · 10 万样本 Fuzz 验证
               </span>
             </div>
 
