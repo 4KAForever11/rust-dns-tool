@@ -223,7 +223,7 @@ export function AboutView({
   };
 
   const repoUrl = env?.repoUrl || REPO_HOME_URL;
-  const appVer = env?.appVersion || "2.0.0";
+  const appVer = env?.appVersion || "2.3.0";
 
   return (
     <div className="sheet-inner">
@@ -620,6 +620,27 @@ export function AboutView({
               <span className="kv-key">协议诊断扩展</span>
               <span className="kv-val">
                 EDNS0 + ECS 子网模拟 (RFC 7871) · IDN 中文域名 · PTR 反查
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">Hosts 本机治理</span>
+              <span className="kv-val">
+                分组托管 · ETag 远程订阅 · 冲突检测 · 诊断联动
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">本地 DNS 代理</span>
+              <span className="kv-val">
+                127.0.0.1:53 · DoT/DoQ 协议桥接 · 乐观缓存 · 竞速转发
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">架构与命令行</span>
+              <span className="kv-val mono">
+                Cargo Workspace · rustdns CLI · tauri-plugin-updater
               </span>
             </div>
 

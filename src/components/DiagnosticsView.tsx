@@ -3,11 +3,13 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardCopy,
+  FileCode2,
   GitCompareArrows,
   Search,
   ShieldAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
 import {
   ECS_PRESETS,
   evaluateConsensus,
@@ -19,6 +21,7 @@ import type {
   AdapterInfo,
   DnsPreset,
   DnsProtocol,
+  HostsMatchInfo,
   LookupResult,
   RecordType,
 } from "../types/dns";
@@ -44,6 +47,7 @@ interface DiagnosticsViewProps {
     recordType: RecordType,
     ecs?: string | null
   ) => Promise<LookupResult[]>;
+  onOpenHostsGroup?: (groupId: string | null) => void;
   onCopied: (val: string) => void;
 }
 
@@ -68,6 +72,7 @@ export function DiagnosticsView({
   initialServerId,
   onRunLookup,
   onCompareResolvers,
+  onOpenHostsGroup,
   onCopied,
 }: DiagnosticsViewProps) {
   const [domain, setDomain] = useState("www.baidu.com");
@@ -79,6 +84,7 @@ export function DiagnosticsView({
   const [loading, setLoading] = useState(false);
   const [singleResult, setSingleResult] = useState<LookupResult | null>(null);
   const [compareResults, setCompareResults] = useState<LookupResult[]>([]);
+  const [hostsTakeover, setHostsTakeover] = useState<HostsMatchInfo | null>(null);
   const [drawerLookup, setDrawerLookup] = useState<LookupResult | null>(null);
 
   useEffect(() => {
@@ -111,16 +117,20 @@ export function DiagnosticsView({
           sni = preset.tlsServerName ?? null;
         }
       }
-      const res = await onRunLookup(
-        domain.trim(),
-        recordType,
-        srv,
-        label,
-        proto,
-        sni,
-        ecsSubnet.trim() || null
-      );
+      const [res, takeover] = await Promise.all([
+        onRunLookup(
+          domain.trim(),
+          recordType,
+          srv,
+          label,
+          proto,
+          sni,
+          ecsSubnet.trim() || null
+        ),
+        api.checkHostsTakeover(domain.trim()).catch(() => null),
+      ]);
       setSingleResult(res);
+      setHostsTakeover(takeover);
     } finally {
       setLoading(false);
     }
@@ -132,12 +142,16 @@ export function DiagnosticsView({
     setSingleResult(null);
     setDrawerLookup(null);
     try {
-      const list = await onCompareResolvers(
-        domain.trim(),
-        recordType,
-        ecsSubnet.trim() || null
-      );
+      const [list, takeover] = await Promise.all([
+        onCompareResolvers(
+          domain.trim(),
+          recordType,
+          ecsSubnet.trim() || null
+        ),
+        api.checkHostsTakeover(domain.trim()).catch(() => null),
+      ]);
       setCompareResults(list);
+      setHostsTakeover(takeover);
     } finally {
       setLoading(false);
     }
@@ -157,6 +171,7 @@ export function DiagnosticsView({
       singleResult,
       compareResults,
       consensus,
+      hostsTakeover,
     });
     try {
       await navigator.clipboard.writeText(md);
@@ -323,6 +338,39 @@ export function DiagnosticsView({
           </div>
         </div>
       </form>
+
+      {hostsTakeover && (
+        <div className="notice-bar warning hosts-takeover-banner" role="status">
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <FileCode2 size={15} style={{ flex: "none" }} />
+            <span>
+              该域名已被本地 Hosts 规则 <strong>[{hostsTakeover.groupName}]</strong> 接管，指向{" "}
+              <Copyable
+                value={hostsTakeover.ip}
+                className="mono"
+                onCopied={onCopied}
+                titlePrefix={dict.clickToCopy}
+              />
+              （第 {hostsTakeover.line} 行；Windows 将优先使用本地 Hosts，跳过上游 DNS）
+            </span>
+          </div>
+          {onOpenHostsGroup && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                onOpenHostsGroup(
+                  hostsTakeover.sourceKind === "system_unmanaged"
+                    ? "__system__"
+                    : hostsTakeover.groupId
+                )
+              }
+            >
+              前往 Hosts 工作台查看
+            </button>
+          )}
+        </div>
+      )}
 
       {!singleResult && compareResults.length === 0 && (
         <div className="empty-box">{dict.diagEmpty}</div>

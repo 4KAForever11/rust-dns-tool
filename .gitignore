@@ -1,7 +1,9 @@
 # Build & dependencies
 /node_modules/
 /dist/
+/target/
 /src-tauri/target/
+/src-tauri/tauri.updater.override.json
 /release/
 
 # Local design & editor scratch

@@ -23,8 +23,6 @@ jobs:
 
       - name: Cache Cargo
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       - name: Install frontend dependencies
         run: npm ci
@@ -32,8 +30,11 @@ jobs:
       - name: Typecheck and build frontend
         run: npm run build
 
-      - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+      - name: Run full Cargo Workspace tests
+        run: cargo test --workspace
 
-      - name: Build portable Windows EXE
+      - name: Build headless CLI binary (rustdns.exe)
+        run: cargo build --release -p rustdns-cli
+
+      - name: Build portable Windows GUI EXE
         run: npm run tauri build -- --no-bundle

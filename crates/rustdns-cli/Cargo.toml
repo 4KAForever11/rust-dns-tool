@@ -1,0 +1,23 @@
+[package]
+name = "rustdns-cli"
+description = "Headless CLI for RustDNS — fast Windows DNS benchmark, switcher, diagnostics, Hosts governance, and local proxy."
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rustdns"
+path = "src/main.rs"
+
+[dependencies]
+rustdns-core.workspace = true
+rustdns-win.workspace = true
+rustdns-proxy.workspace = true
+clap.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+rand.workspace = true

@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rustdns-core",
+    "crates/rustdns-win",
+    "crates/rustdns-proxy",
+    "crates/rustdns-cli",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "2.3.0"
+authors = ["4KAForever11"]
+license = "MIT"
+repository = "https://github.com/4KAForever11/rust-dns-tool"
+edition = "2021"
+
+[workspace.dependencies]
+rustdns-core = { path = "crates/rustdns-core" }
+rustdns-win = { path = "crates/rustdns-win" }
+rustdns-proxy = { path = "crates/rustdns-proxy" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "process", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2", "stream", "socks"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+rand = "0.8"
+dirs = "6"
+idna = "1"
+regex-lite = "0.1"
+sha2 = "0.11"
+semver = "1"
+clap = { version = "4", features = ["derive"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_Dns",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_SystemInformation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+    "Win32_Globalization",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

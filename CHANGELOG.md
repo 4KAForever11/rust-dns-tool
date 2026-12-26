@@ -1,5 +1,39 @@
 # 更新日志
 
+## [v2.3.0] — 2026-12-26
+
+### 架构演进：Cargo Workspace 五 Crate 拆分
+
+- 将后端拆分为清晰的多 Crate Workspace：`rustdns-core`（纯协议/测速/诊断/缓存/分流，零 GUI 与 Win32 耦合）、`rustdns-win`（Win32 网卡读写、OS 事件监听、Hosts、端口守护与单实例）、`rustdns-proxy`（127.0.0.1:53 本地代理引擎，与 Tauri 完全解耦）、`rustdns-cli`（独立无头命令行工具）与薄 IPC 适配层 `src-tauri`。
+- 全部 5 个 Crate 共 47 项单元测试与集成测试统一纳入 `cargo test --workspace`。
+
+### 无头命令行工具 `rustdns` (CLI)
+
+- 新增独立单文件 CLI `rustdns-v2.3.0-windows-x64.exe`，直接复用 `rustdns-core` / `rustdns-win` / `rustdns-proxy`，所有查询类子命令均支持 `--json` 输出。
+- 支持 `adapters`、`presets`、`bench`（场景包 / 防缓存 / CDN 443 探测）、`apply`（支持 `alidns` / `dnspod` / `cloudflare` / `google` 等别名与自定义 IP/DoH）、`reset`、`flush`、`diag`（含 `--compare` 与 `--ecs`）、`hosts`、`proxy` 子命令。
+
+### 自动更新与自动化发布管道
+
+- 接入 Tauri 官方 `tauri-plugin-updater` 插件，支持静态 `latest.json` 更新清单解析与动态端点调度，国内环境优先经由 [gh-proxy-next](https://gh-proxy.gdpicp.top/) 拉取并保留 GitHub 官方源及便携版 SHA-256 原子替换回落。
+- 新增 `.github/workflows/release.yml` 并升级 `ci.yml`：推送 `v*` 标签自动测试全工作区并发布 GUI 便携版、签名 NSIS 安装包（配置签名密钥时）、CLI 二进制、`latest.json` 与 `SHA256SUMS.txt`。
+
+## [v2.2.0] — 2026-12-26
+
+### 内置轻量本地 DNS 代理 (`127.0.0.1:53`)
+
+- 默认关闭、按需启用，在本地监听 UDP + TCP `127.0.0.1:53`，将 DoH / DoT / DoQ 上游桥接给全系统应用。
+- 实现五阶段处理流水线：静态拦截（`0.0.0.0` / `NXDOMAIN`）+ Hosts 覆写 → 乐观内存缓存（动态扣减 TTL + Stale-While-Revalidate 后台去重刷新）→ 规则 / 内网 DHCP / 国内外分流 → Hedged Request 并发竞速（默认 40ms）→ 2000 条环形缓冲与 180ms 节流推送。
+- 前端新增「本地代理」工作台，使用 `@tanstack/react-virtual` 渲染虚拟滚动实时查询日志，支持关键词与状态筛选、暂停滚动及每行一键「屏蔽」与「分流」，配置修改实时热更新。
+- 强制三重防断网护栏：Win32 `GetExtendedUdpTable` / `GetExtendedTcpTable` 53 端口占用与常见代理进程识别、切换网卡前强制自检、托盘退出 / `RunEvent::Exit` / Win32 关机消息（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）自动还原与崩溃锁（`proxy_active.lock`）启动恢复横幅。
+
+## [v2.1.0] — 2026-12-26
+
+### Hosts 分组治理工作台
+
+- 新增「Hosts 管理」工作台，采用左侧分组轨道 + 右侧带行号与实时语法高亮编辑器，支持本地分组与远程订阅分组（ETag / If-Modified-Since 增量更新，GitHub 地址自动经由 `gh-proxy-next` 加速拉取）。
+- 支持分组优先级上下排序、跨分组重复域名冲突检测与赢家高亮，并在「解析诊断」页面自动联动提示本机 Hosts 接管状态与一键跳转对应分组。
+- 原子化安全写入系统 `hosts`：仅更新受管区块（`# >>> RustDNS Managed Start/End`），完整保留 Docker Desktop / WSL 等第三方区段；首次写入前自动备份原始文件 `hosts.rustdns.orig`，支持一键还原并自动处理只读属性与杀软占用重试。
+
 ## [v2.0.0] — 2026-12-26
 
 ### 网络自动切换

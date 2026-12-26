@@ -1,9 +1,9 @@
-use crate::models::{
+use crate::windows_net;
+use rustdns_core::models::{
     ActionKind, AdapterInfo, ApplyDnsRequest, AutomationEventLog, DnsMode, DnsPreset, DnsProtocol,
     DnsSnapshot, MatcherKind, NetworkContextSnapshot, NetworkRule, ObservedNetworkInterface,
 };
-use crate::presets::AppStore;
-use crate::windows_net;
+use rustdns_core::presets::AppStore;
 use chrono::Utc;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -354,15 +354,17 @@ pub fn evaluate_and_execute_rules(
         return (ctx, Some(entry));
     }
 
-    let result = (|| -> Result<crate::models::OperationOutcome, String> {
+    let result = (|| -> Result<rustdns_core::models::OperationOutcome, String> {
         if rule.action.kind == ActionKind::EnableLocalProxy {
-            let probe = tokio::runtime::Handle::current().block_on(crate::dns_protocol::query_udp(
-                Ipv4Addr::LOCALHOST.into(),
-                53,
-                "example.com",
-                crate::models::RecordType::A,
-                std::time::Duration::from_secs(2),
-            ));
+            let probe = tokio::runtime::Handle::current().block_on(
+                rustdns_core::dns_protocol::query_udp(
+                    Ipv4Addr::LOCALHOST.into(),
+                    53,
+                    "example.com",
+                    rustdns_core::models::RecordType::A,
+                    std::time::Duration::from_secs(2),
+                ),
+            );
             if !matches!(probe, Ok((answer,_)) if answer.rcode == 0 && !answer.records.is_empty()) {
                 return Err("本地代理 127.0.0.1:53 未通过 DNS 探测，已保留原配置".into());
             }
@@ -601,7 +603,7 @@ pub use os_events::register_os_network_callbacks;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{NetworkMatcher, ProfileAction};
+    use rustdns_core::models::{NetworkMatcher, ProfileAction};
 
     fn sample_wifi_iface() -> ObservedNetworkInterface {
         ObservedNetworkInterface {

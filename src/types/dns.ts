@@ -306,3 +306,175 @@ export interface OperationOutcome {
   detail: string | null;
   snapshotId?: string | null;
 }
+
+// ── v2.1 Local Resolution Governance: Hosts Group Workbench ──
+
+export type HostsGroupKind = "local" | "remote";
+
+export interface HostsGroup {
+  id: string;
+  name: string;
+  kind: HostsGroupKind;
+  enabled: boolean;
+  priority: number;
+  content: string;
+  remoteUrl: string | null;
+  updateIntervalHours: number;
+  etag: string | null;
+  lastModified: string | null;
+  lastSyncedAt: string | null;
+  lastSyncStatus: "ok" | "not_modified" | "error" | string | null;
+  lastSyncError: string | null;
+  note: string;
+}
+
+export interface HostsSyntaxIssue {
+  line: number;
+  severity: "error" | "warning" | string;
+  message: string;
+  raw: string;
+}
+
+export interface HostsConflictCandidate {
+  groupId: string;
+  groupName: string;
+  priority: number;
+  ip: string;
+  line: number;
+  isWinner: boolean;
+}
+
+export interface HostsConflict {
+  domain: string;
+  winningIp: string;
+  winningGroupId: string;
+  winningGroupName: string;
+  candidates: HostsConflictCandidate[];
+}
+
+export interface HostsMatchInfo {
+  domain: string;
+  ip: string;
+  sourceKind: "managed" | "system_unmanaged" | string;
+  groupId: string | null;
+  groupName: string;
+  line: number;
+  hasConflict: boolean;
+  shadowedCount: number;
+}
+
+export interface HostsWorkbenchState {
+  hostsPath: string;
+  backupPath: string;
+  hasOriginalBackup: boolean;
+  groups: HostsGroup[];
+  systemUnmanagedContent: string;
+  systemUnmanagedEntryCount: number;
+  activeEntryCount: number;
+  conflicts: HostsConflict[];
+  mergedPreview: string;
+  isDirty: boolean;
+}
+
+export interface HostsSyncOutcome {
+  ok: boolean;
+  status: "ok" | "not_modified" | "error" | string;
+  message: string;
+  group: HostsGroup;
+  changed: boolean;
+}
+
+// ── v2.2 Built-in Lightweight Local DNS Proxy (127.0.0.1:53) ──
+
+export type ProxyBlockMode = "zeroIp" | "nxDomain";
+
+export interface ProxyRouteRule {
+  id: string;
+  pattern: string;
+  target: string; // "primary" | "secondary" | "dhcp" | "global" | "preset:<id>"
+  enabled: boolean;
+  note: string;
+}
+
+export interface LocalProxyConfig {
+  listenPort: number;
+  primaryPresetId: string;
+  secondaryPresetId: string | null;
+  globalPresetId: string | null;
+  hedgedEnabled: boolean;
+  hedgedDelayMs: number;
+  cacheEnabled: boolean;
+  staleGraceSecs: number;
+  enableHostsOverride: boolean;
+  enableIntranetDhcpFallback: boolean;
+  enableGeoSplit: boolean;
+  blockMode: ProxyBlockMode;
+  blockRules: string[];
+  routeRules: ProxyRouteRule[];
+}
+
+export interface PortConflictInfo {
+  protocol: "UDP" | "TCP" | string;
+  localAddr: string;
+  port: number;
+  pid: number;
+  processName: string;
+  hint: string | null;
+}
+
+export interface PortCheckResult {
+  available: boolean;
+  conflicts: PortConflictInfo[];
+  message: string;
+}
+
+export interface ProxyActiveLock {
+  adapterName: string;
+  adapterGuid: string;
+  snapshotId: string;
+  dhcpUpstream: string | null;
+  startedAt: string;
+  pid: number;
+}
+
+export interface ProxyStats {
+  totalQueries: number;
+  cacheHits: number;
+  staleHits: number;
+  blockedQueries: number;
+  hostsOverrides: number;
+  upstreamErrors: number;
+  hedgedWins: number;
+  cacheEntries: number;
+  avgLatencyMs: number;
+}
+
+export interface ProxyQueryLogEntry {
+  id: number;
+  timestamp: string;
+  domain: string;
+  qtype: string;
+  upstream: string;
+  action: "cache" | "stale_cache" | "proxy" | "block" | "hosts" | "error" | string;
+  rcode: string;
+  latencyMs: number;
+  answers: string[];
+}
+
+export interface ProxyLogBatchEvent {
+  entries: ProxyQueryLogEntry[];
+  stats: ProxyStats;
+}
+
+export interface LocalProxyStatus {
+  running: boolean;
+  listenAddr: string;
+  boundAdapter: string | null;
+  dhcpUpstream: string | null;
+  activePrimaryLabel: string;
+  activeSecondaryLabel: string | null;
+  startedAt: string | null;
+  staleRecoveryLock: ProxyActiveLock | null;
+  stats: ProxyStats;
+  config: LocalProxyConfig;
+}

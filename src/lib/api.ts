@@ -11,10 +11,20 @@ import type {
   DnsProtocol,
   DnsSnapshot,
   DownloadedUpdateInfo,
+  HostsGroup,
+  HostsMatchInfo,
+  HostsSyncOutcome,
+  HostsSyntaxIssue,
+  HostsWorkbenchState,
+  LocalProxyConfig,
+  LocalProxyStatus,
   LookupResult,
   NetworkContextSnapshot,
   NetworkRule,
   OperationOutcome,
+  PortCheckResult,
+  ProxyLogBatchEvent,
+  ProxyQueryLogEntry,
   RecordType,
   SystemEnvInfo,
   UpdateCheckResult,
@@ -632,7 +642,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "2.0.0",
+      appVersion: "2.3.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -1131,4 +1141,473 @@ export const api = {
       (e) => cb(e.payload)
     );
   },
+
+  // ── v2.1 Local Resolution Governance: Hosts Group Workbench ──
+
+  async getHostsWorkbench(): Promise<HostsWorkbenchState> {
+    if (isTauriRuntime()) return tauriInvoke("get_hosts_workbench");
+    return buildPreviewHostsWorkbench();
+  },
+
+  async saveHostsGroup(group: HostsGroup): Promise<HostsWorkbenchState> {
+    if (isTauriRuntime()) return tauriInvoke("save_hosts_group", { group });
+    const id = group.id || `hosts-${Math.random().toString(16).slice(2, 8)}`;
+    const next = { ...group, id };
+    previewHostsGroups = [
+      ...previewHostsGroups.filter((g) => g.id !== id),
+      next,
+    ].sort((a, b) => a.priority - b.priority);
+    return buildPreviewHostsWorkbench();
+  },
+
+  async deleteHostsGroup(groupId: string): Promise<HostsWorkbenchState> {
+    if (isTauriRuntime()) return tauriInvoke("delete_hosts_group", { groupId });
+    previewHostsGroups = previewHostsGroups.filter((g) => g.id !== groupId);
+    return buildPreviewHostsWorkbench();
+  },
+
+  async reorderHostsGroups(orderedIds: string[]): Promise<HostsWorkbenchState> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("reorder_hosts_groups", { orderedIds });
+    }
+    orderedIds.forEach((id, idx) => {
+      const g = previewHostsGroups.find((item) => item.id === id);
+      if (g) g.priority = (idx + 1) * 10;
+    });
+    previewHostsGroups.sort((a, b) => a.priority - b.priority);
+    return buildPreviewHostsWorkbench();
+  },
+
+  async validateHostsText(content: string): Promise<HostsSyntaxIssue[]> {
+    if (isTauriRuntime()) return tauriInvoke("validate_hosts_text", { content });
+    return validateHostsTextPreview(content);
+  },
+
+  async syncRemoteHostsGroup(groupId: string): Promise<HostsSyncOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("sync_remote_hosts_group", { groupId });
+    }
+    const g = previewHostsGroups.find((item) => item.id === groupId);
+    if (!g) throw new Error("未找到指定的分组");
+    g.lastSyncedAt = new Date().toISOString();
+    g.lastSyncStatus = "not_modified";
+    g.lastSyncError = null;
+    return {
+      ok: true,
+      status: "not_modified",
+      message: `预览模式：「${g.name}」远端内容未变化 (HTTP 304)`,
+      group: { ...g },
+      changed: false,
+    };
+  },
+
+  async applyHostsWorkbench(): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("apply_hosts_workbench");
+    previewHostsDirty = false;
+    return {
+      ok: true,
+      message: "预览模式：已模拟原子写入系统 Hosts，并刷新 DNS 缓存",
+      detail: "C:\\Windows\\System32\\drivers\\etc\\hosts",
+    };
+  },
+
+  async restoreOriginalHostsFile(): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("restore_original_hosts_file");
+    previewHostsGroups = previewHostsGroups.map((g) => ({ ...g, enabled: false }));
+    previewHostsDirty = false;
+    return {
+      ok: true,
+      message: "预览模式：已模拟还原原始系统 Hosts 并移除托管块",
+      detail: "C:\\Windows\\System32\\drivers\\etc\\hosts",
+    };
+  },
+
+  async checkHostsTakeover(domain: string): Promise<HostsMatchInfo | null> {
+    if (isTauriRuntime()) return tauriInvoke("check_hosts_takeover", { domain });
+    const clean = domain.trim().toLowerCase().replace(/\.$/, "");
+    if (clean === "api.local.test") {
+      return {
+        domain: "api.local.test",
+        ip: "127.0.0.1",
+        sourceKind: "managed",
+        groupId: "hosts-local-dev",
+        groupName: "Local Dev (本地开发)",
+        line: 14,
+        hasConflict: true,
+        shadowedCount: 1,
+      };
+    }
+    return null;
+  },
+
+  async onHostsUpdated(
+    cb: (outcome: OperationOutcome) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<OperationOutcome>("hosts-updated", (e) => cb(e.payload));
+  },
+
+  // ── v2.2 Built-in Lightweight Local DNS Proxy (127.0.0.1:53) ──
+
+  async getLocalProxyStatus(): Promise<LocalProxyStatus> {
+    if (isTauriRuntime()) return tauriInvoke("get_local_proxy_status");
+    return { ...previewProxyStatus, config: { ...previewProxyConfig } };
+  },
+
+  async checkProxyPort(port?: number): Promise<PortCheckResult> {
+    if (isTauriRuntime()) return tauriInvoke("check_proxy_port", { port: port ?? null });
+    return {
+      available: true,
+      conflicts: [],
+      message: "127.0.0.1:53 (UDP/TCP) 空闲可用，可安全启动本地 DNS 代理",
+    };
+  },
+
+  async updateLocalProxyConfig(config: LocalProxyConfig): Promise<LocalProxyStatus> {
+    if (isTauriRuntime()) return tauriInvoke("update_local_proxy_config", { config });
+    previewProxyConfig = { ...config };
+    previewProxyStatus = { ...previewProxyStatus, config: { ...config } };
+    return { ...previewProxyStatus };
+  },
+
+  async startLocalProxy(adapterName: string): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("start_local_proxy", { adapterName });
+    previewProxyStatus = {
+      ...previewProxyStatus,
+      running: true,
+      boundAdapter: adapterName,
+      startedAt: new Date().toISOString(),
+    };
+    return {
+      ok: true,
+      message: `预览模式：本地代理已启动 (127.0.0.1:53) 并接管「${adapterName}」`,
+      detail: null,
+    };
+  },
+
+  async stopLocalProxy(): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("stop_local_proxy");
+    previewProxyStatus = {
+      ...previewProxyStatus,
+      running: false,
+      boundAdapter: null,
+      startedAt: null,
+    };
+    return {
+      ok: true,
+      message: "预览模式：已停止本地代理并原子还原原网卡 DNS",
+      detail: null,
+    };
+  },
+
+  async recoverStaleProxyLock(): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("recover_stale_proxy_lock");
+    previewProxyStatus = { ...previewProxyStatus, staleRecoveryLock: null };
+    return { ok: true, message: "预览模式：已一键恢复网卡 DNS", detail: null };
+  },
+
+  async getProxyLogs(): Promise<ProxyQueryLogEntry[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_proxy_logs");
+    return [...previewProxyLogs];
+  },
+
+  async clearProxyLogs(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("clear_proxy_logs");
+    previewProxyLogs = [];
+  },
+
+  async clearProxyCache(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("clear_proxy_cache");
+  },
+
+  async onProxyLogBatch(
+    cb: (evt: ProxyLogBatchEvent) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<ProxyLogBatchEvent>("proxy-log-batch", (e) => cb(e.payload));
+  },
 };
+
+// ── Preview dataset for v2.2 Local DNS Proxy ──
+let previewProxyConfig: LocalProxyConfig = {
+  listenPort: 53,
+  primaryPresetId: "builtin-doq-ali",
+  secondaryPresetId: "builtin-dot-ali",
+  globalPresetId: "builtin-doh-ali",
+  hedgedEnabled: true,
+  hedgedDelayMs: 40,
+  cacheEnabled: true,
+  staleGraceSecs: 3600,
+  enableHostsOverride: true,
+  enableIntranetDhcpFallback: true,
+  enableGeoSplit: false,
+  blockMode: "zeroIp",
+  blockRules: [
+    "||doubleclick.net^",
+    "||googlesyndication.com^",
+    "*.adservice.google.com",
+  ],
+  routeRules: [
+    {
+      id: "route-corp-local",
+      pattern: "*.corp.local",
+      target: "dhcp",
+      enabled: true,
+      note: "内网域名回落原网卡 DHCP 上游",
+    },
+  ],
+};
+
+let previewProxyStatus: LocalProxyStatus = {
+  running: true,
+  listenAddr: "127.0.0.1:53",
+  boundAdapter: "以太网",
+  dhcpUpstream: "192.168.31.1",
+  activePrimaryLabel: "阿里 AliDNS DoQ (DoQ)",
+  activeSecondaryLabel: "阿里 AliDNS DoT (DoT)",
+  startedAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+  staleRecoveryLock: null,
+  stats: {
+    totalQueries: 428,
+    cacheHits: 294,
+    staleHits: 18,
+    blockedQueries: 41,
+    hostsOverrides: 15,
+    upstreamErrors: 2,
+    hedgedWins: 9,
+    cacheEntries: 162,
+    avgLatencyMs: 6.4,
+  },
+  config: previewProxyConfig,
+};
+
+let previewProxyLogs: ProxyQueryLogEntry[] = [
+  {
+    id: 105,
+    timestamp: new Date(Date.now() - 1200).toISOString(),
+    domain: "api.github.com",
+    qtype: "A",
+    upstream: "阿里 AliDNS DoQ (DoQ)",
+    action: "proxy",
+    rcode: "NOERROR",
+    latencyMs: 22.4,
+    answers: ["20.205.243.168"],
+  },
+  {
+    id: 104,
+    timestamp: new Date(Date.now() - 2500).toISOString(),
+    domain: "ad.doubleclick.net",
+    qtype: "A",
+    upstream: "本地拦截规则",
+    action: "block",
+    rcode: "NOERROR",
+    latencyMs: 0.04,
+    answers: ["0.0.0.0"],
+  },
+  {
+    id: 103,
+    timestamp: new Date(Date.now() - 4100).toISOString(),
+    domain: "www.bilibili.com",
+    qtype: "A",
+    upstream: "缓存 (阿里 AliDNS DoQ)",
+    action: "cache",
+    rcode: "NOERROR",
+    latencyMs: 0.12,
+    answers: ["112.90.139.96"],
+  },
+  {
+    id: 102,
+    timestamp: new Date(Date.now() - 6800).toISOString(),
+    domain: "api.local.test",
+    qtype: "A",
+    upstream: "Hosts [Local Dev (本地开发)]",
+    action: "hosts",
+    rcode: "NOERROR",
+    latencyMs: 0.08,
+    answers: ["127.0.0.1"],
+  },
+  {
+    id: 101,
+    timestamp: new Date(Date.now() - 9200).toISOString(),
+    domain: "git.corp.local",
+    qtype: "A",
+    upstream: "原网卡 DHCP (192.168.31.1)",
+    action: "proxy",
+    rcode: "NOERROR",
+    latencyMs: 3.1,
+    answers: ["10.18.4.12"],
+  },
+  {
+    id: 100,
+    timestamp: new Date(Date.now() - 14000).toISOString(),
+    domain: "static.npmjs.com",
+    qtype: "HTTPS",
+    upstream: "乐观缓存 · 后台刷新 (阿里 DoT)",
+    action: "stale_cache",
+    rcode: "NOERROR",
+    latencyMs: 0.19,
+    answers: ["104.16.25.34"],
+  },
+];
+
+// ── Preview helpers for v2.1 Hosts Workbench ──
+let previewHostsDirty = true;
+const PREVIEW_SYSTEM_UNMANAGED = `# Copyright (c) 1993-2009 Microsoft Corp.
+127.0.0.1 localhost
+
+# Added by Docker Desktop
+192.168.31.108 host.docker.internal
+192.168.31.108 gateway.docker.internal
+# End of section
+`;
+
+let previewHostsGroups: HostsGroup[] = [
+  {
+    id: "hosts-local-dev",
+    name: "Local Dev (本地开发)",
+    kind: "local",
+    enabled: true,
+    priority: 10,
+    content: `# 本地微服务联调环境
+127.0.0.1 api.local.test
+127.0.0.1 admin.local.test
+::1       ipv6.local.test
+`,
+    remoteUrl: null,
+    updateIntervalHours: 0,
+    etag: null,
+    lastModified: null,
+    lastSyncedAt: null,
+    lastSyncStatus: null,
+    lastSyncError: null,
+    note: "本地前后端联调映射",
+  },
+  {
+    id: "hosts-staging",
+    name: "Staging 预发环境",
+    kind: "local",
+    enabled: true,
+    priority: 20,
+    content: `# 预发联调节点（与 Local Dev 的 api.local.test 存在刻意演示冲突）
+10.20.4.88 api.local.test
+10.20.4.89 auth.staging.test
+`,
+    remoteUrl: null,
+    updateIntervalHours: 0,
+    etag: null,
+    lastModified: null,
+    lastSyncedAt: null,
+    lastSyncStatus: null,
+    lastSyncError: null,
+    note: "测试服灰度环境",
+  },
+  {
+    id: "hosts-github520",
+    name: "GitHub520 加速订阅",
+    kind: "remote",
+    enabled: true,
+    priority: 30,
+    content: `# GitHub520 Host Start
+140.82.113.4 github.com
+185.199.108.133 raw.githubusercontent.com
+185.199.109.153 assets-cdn.github.com
+`,
+    remoteUrl: "https://raw.hellogithub.com/hosts",
+    updateIntervalHours: 12,
+    etag: '"w/67a9f2-hosts"',
+    lastModified: null,
+    lastSyncedAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    lastSyncStatus: "ok",
+    lastSyncError: null,
+    note: "定时拉取社区 GitHub 加速 Hosts（ETag 增量更新）",
+  },
+];
+
+function validateHostsTextPreview(content: string): HostsSyntaxIssue[] {
+  const issues: HostsSyntaxIssue[] = [];
+  content.split(/\r?\n/).forEach((raw, idx) => {
+    const body = raw.split("#")[0].trim();
+    if (!body) return;
+    const parts = body.split(/\s+/);
+    const ip = parts[0];
+    const isV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip);
+    const isV6 = ip.includes(":");
+    if (!isV4 && !isV6) {
+      issues.push({
+        line: idx + 1,
+        severity: "error",
+        message: `无效的 IP 地址「${ip}」`,
+        raw,
+      });
+    } else if (parts.length < 2) {
+      issues.push({
+        line: idx + 1,
+        severity: "error",
+        message: `IP「${ip}」后缺少对应的域名`,
+        raw,
+      });
+    }
+  });
+  return issues;
+}
+
+function buildPreviewHostsWorkbench(): HostsWorkbenchState {
+  const enabled = [...previewHostsGroups]
+    .filter((g) => g.enabled)
+    .sort((a, b) => a.priority - b.priority);
+  const managedLines = [
+    "# >>> RustDNS Managed Start (Do not edit manually) >>>",
+    ...enabled.flatMap((g) => [
+      `# [Group: ${g.name}]`,
+      g.content.trim(),
+      "",
+    ]),
+    "# <<< RustDNS Managed End <<<",
+  ].join("\n");
+
+  const hasConflict =
+    enabled.some((g) => g.id === "hosts-local-dev") &&
+    enabled.some((g) => g.id === "hosts-staging");
+
+  return {
+    hostsPath: "C:\\Windows\\System32\\drivers\\etc\\hosts",
+    backupPath: "C:\\Users\\User\\AppData\\Roaming\\RustDNS\\hosts.rustdns.orig",
+    hasOriginalBackup: true,
+    groups: previewHostsGroups.map((g) => ({ ...g })),
+    systemUnmanagedContent: PREVIEW_SYSTEM_UNMANAGED,
+    systemUnmanagedEntryCount: 3,
+    activeEntryCount: 8,
+    conflicts: hasConflict
+      ? [
+          {
+            domain: "api.local.test",
+            winningIp: "127.0.0.1",
+            winningGroupId: "hosts-local-dev",
+            winningGroupName: "Local Dev (本地开发)",
+            candidates: [
+              {
+                groupId: "hosts-local-dev",
+                groupName: "Local Dev (本地开发)",
+                priority: 10,
+                ip: "127.0.0.1",
+                line: 2,
+                isWinner: true,
+              },
+              {
+                groupId: "hosts-staging",
+                groupName: "Staging 预发环境",
+                priority: 20,
+                ip: "10.20.4.88",
+                line: 2,
+                isWinner: false,
+              },
+            ],
+          },
+        ]
+      : [],
+    mergedPreview: `${PREVIEW_SYSTEM_UNMANAGED}\n${managedLines}`,
+    isDirty: previewHostsDirty,
+  };
+}

@@ -978,6 +978,258 @@ pub async fn query_doq(
         .ok_or_else(|| DnsProtoError::Network("DoQ 未返回数据".to_string()))
 }
 
+// ── Raw RFC 1035 Wire-Packet Forwarders (for v2.2 Local DNS Proxy Protocol Bridge) ──
+
+pub async fn forward_wire_udp(
+    server_ip: IpAddr,
+    port: u16,
+    wire_query: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DnsProtoError> {
+    let bind_addr: SocketAddr = match server_ip {
+        IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+    };
+    let target = SocketAddr::new(server_ip, port);
+    let socket = UdpSocket::bind(bind_addr)
+        .await
+        .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+    socket
+        .connect(target)
+        .await
+        .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+
+    let resp = tokio::time::timeout(timeout, async {
+        socket
+            .send(wire_query)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let mut buf = [0u8; 4096];
+        let n = socket
+            .recv(&mut buf)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        if n < 12 {
+            return Err(DnsProtoError::MalformedPacket("UDP 上游响应过短".to_string()));
+        }
+        Ok::<Vec<u8>, DnsProtoError>(buf[..n].to_vec())
+    })
+    .await
+    .map_err(|_| DnsProtoError::Timeout)??;
+
+    // Auto-retry over TCP if TC=1 truncated flag is set
+    if (resp[2] & 0x02) != 0 {
+        if let Ok(tcp_resp) = forward_wire_tcp(server_ip, port, wire_query, timeout).await {
+            return Ok(tcp_resp);
+        }
+    }
+    Ok(resp)
+}
+
+pub async fn forward_wire_tcp(
+    server_ip: IpAddr,
+    port: u16,
+    wire_query: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DnsProtoError> {
+    let target = SocketAddr::new(server_ip, port);
+    tokio::time::timeout(timeout, async {
+        let mut stream = TcpStream::connect(target)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let len_prefix = (wire_query.len() as u16).to_be_bytes();
+        stream
+            .write_all(&len_prefix)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        stream
+            .write_all(wire_query)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let mut len_buf = [0u8; 2];
+        stream
+            .read_exact(&mut len_buf)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let resp_len = u16::from_be_bytes(len_buf) as usize;
+        if resp_len < 12 || resp_len > 65535 {
+            return Err(DnsProtoError::MalformedPacket("TCP 上游响应长度非法".to_string()));
+        }
+        let mut resp = vec![0u8; resp_len];
+        stream
+            .read_exact(&mut resp)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        Ok(resp)
+    })
+    .await
+    .map_err(|_| DnsProtoError::Timeout)?
+}
+
+pub async fn forward_wire_doh(
+    client: &reqwest::Client,
+    url: &str,
+    wire_query: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DnsProtoError> {
+    // RFC 8484 recommends TXID=0 for better HTTP cacheability
+    let mut query_copy = wire_query.to_vec();
+    if query_copy.len() >= 2 {
+        query_copy[0] = 0;
+        query_copy[1] = 0;
+    }
+    let resp = client
+        .post(url)
+        .timeout(timeout)
+        .header("content-type", "application/dns-message")
+        .header("accept", "application/dns-message")
+        .body(query_copy)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                DnsProtoError::Timeout
+            } else {
+                DnsProtoError::Network(e.to_string())
+            }
+        })?;
+    if !resp.status().is_success() {
+        return Err(DnsProtoError::Network(format!("DoH HTTP {}", resp.status().as_u16())));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+    if bytes.len() < 12 {
+        return Err(DnsProtoError::MalformedPacket("DoH 响应过短".to_string()));
+    }
+    Ok(bytes.to_vec())
+}
+
+pub async fn forward_wire_dot(
+    server_ip: IpAddr,
+    port: u16,
+    sni: Option<&str>,
+    wire_query: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DnsProtoError> {
+    let tls_cfg = Arc::new(build_tls_client_config(Some(b"dot"))?);
+    let connector = TlsConnector::from(tls_cfg);
+    let (server_name, _) = resolve_tls_server_name(server_ip, sni)?;
+    let target = SocketAddr::new(server_ip, port);
+
+    tokio::time::timeout(timeout, async {
+        let tcp = TcpStream::connect(target)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let mut tls_stream = connector
+            .connect(server_name, tcp)
+            .await
+            .map_err(|e| DnsProtoError::Tls(e.to_string()))?;
+        let len_prefix = (wire_query.len() as u16).to_be_bytes();
+        tls_stream
+            .write_all(&len_prefix)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        tls_stream
+            .write_all(wire_query)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        tls_stream
+            .flush()
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+
+        let mut len_buf = [0u8; 2];
+        tls_stream
+            .read_exact(&mut len_buf)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let resp_len = u16::from_be_bytes(len_buf) as usize;
+        if resp_len < 12 || resp_len > 65535 {
+            return Err(DnsProtoError::MalformedPacket("DoT 响应长度非法".to_string()));
+        }
+        let mut resp = vec![0u8; resp_len];
+        tls_stream
+            .read_exact(&mut resp)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        Ok(resp)
+    })
+    .await
+    .map_err(|_| DnsProtoError::Timeout)?
+}
+
+pub async fn forward_wire_doq(
+    server_ip: IpAddr,
+    port: u16,
+    sni: Option<&str>,
+    wire_query: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, DnsProtoError> {
+    let mut query_copy = wire_query.to_vec();
+    if query_copy.len() >= 2 {
+        // RFC 9250 Section 4.2.1: Message ID MUST be 0 in DoQ
+        query_copy[0] = 0;
+        query_copy[1] = 0;
+    }
+    let tls_cfg = build_tls_client_config(Some(b"doq"))?;
+    let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls_cfg)
+        .map_err(|e| DnsProtoError::Tls(format!("QUIC TLS 配置失败: {}", e)))?;
+    let client_cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
+
+    let bind_addr: SocketAddr = match server_ip {
+        IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+    };
+    let mut endpoint = quinn::Endpoint::client(bind_addr)
+        .map_err(|e| DnsProtoError::Network(format!("创建 QUIC 端点失败: {}", e)))?;
+    endpoint.set_default_client_config(client_cfg);
+
+    let (_, sni_str) = resolve_tls_server_name(server_ip, sni)?;
+    let target = SocketAddr::new(server_ip, port);
+
+    tokio::time::timeout(timeout, async {
+        let connecting = endpoint
+            .connect(target, &sni_str)
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let conn = connecting
+            .await
+            .map_err(|e| DnsProtoError::Tls(format!("QUIC 握手失败: {}", e)))?;
+        let (mut send, mut recv) = conn
+            .open_bi()
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let len_prefix = (query_copy.len() as u16).to_be_bytes();
+        send.write_all(&len_prefix)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        send.write_all(&query_copy)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        send.finish()
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+
+        let mut len_buf = [0u8; 2];
+        recv.read_exact(&mut len_buf)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        let resp_len = u16::from_be_bytes(len_buf) as usize;
+        if resp_len < 12 || resp_len > 65535 {
+            conn.close(0u32.into(), b"err");
+            return Err(DnsProtoError::MalformedPacket("DoQ 响应长度非法".to_string()));
+        }
+        let mut resp = vec![0u8; resp_len];
+        recv.read_exact(&mut resp)
+            .await
+            .map_err(|e| DnsProtoError::Network(e.to_string()))?;
+        conn.close(0u32.into(), b"done");
+        Ok(resp)
+    })
+    .await
+    .map_err(|_| DnsProtoError::Timeout)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

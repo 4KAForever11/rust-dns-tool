@@ -525,6 +525,293 @@ pub struct OperationOutcome {
     pub snapshot_id: Option<String>,
 }
 
+// ── v2.1 Local Resolution Governance: Hosts Group Workbench ──
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostsGroupKind {
+    Local,
+    Remote,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsGroup {
+    pub id: String,
+    pub name: String,
+    pub kind: HostsGroupKind,
+    pub enabled: bool,
+    pub priority: u32,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default)]
+    pub update_interval_hours: u32,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
+    #[serde(default)]
+    pub last_synced_at: Option<String>,
+    #[serde(default)]
+    pub last_sync_status: Option<String>, // "ok" | "not_modified" | "error"
+    #[serde(default)]
+    pub last_sync_error: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsSyntaxIssue {
+    pub line: usize,
+    pub severity: String, // "error" | "warning"
+    pub message: String,
+    pub raw: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsConflictCandidate {
+    pub group_id: String,
+    pub group_name: String,
+    pub priority: u32,
+    pub ip: String,
+    pub line: usize,
+    pub is_winner: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsConflict {
+    pub domain: String,
+    pub winning_ip: String,
+    pub winning_group_id: String,
+    pub winning_group_name: String,
+    pub candidates: Vec<HostsConflictCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsMatchInfo {
+    pub domain: String,
+    pub ip: String,
+    pub source_kind: String, // "managed" | "system_unmanaged"
+    pub group_id: Option<String>,
+    pub group_name: String,
+    pub line: usize,
+    pub has_conflict: bool,
+    pub shadowed_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsWorkbenchState {
+    pub hosts_path: String,
+    pub backup_path: String,
+    pub has_original_backup: bool,
+    pub groups: Vec<HostsGroup>,
+    pub system_unmanaged_content: String,
+    pub system_unmanaged_entry_count: usize,
+    pub active_entry_count: usize,
+    pub conflicts: Vec<HostsConflict>,
+    pub merged_preview: String,
+    pub is_dirty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsSyncOutcome {
+    pub ok: bool,
+    pub status: String, // "ok" | "not_modified" | "error"
+    pub message: String,
+    pub group: HostsGroup,
+    pub changed: bool,
+}
+
+// ── v2.2 Built-in Lightweight Local DNS Proxy (127.0.0.1:53) ──
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyBlockMode {
+    ZeroIp,
+    NxDomain,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyRouteRule {
+    pub id: String,
+    pub pattern: String, // e.g. "*.corp.local", "github.com", "/^intranet\./"
+    pub target: String,  // "primary" | "secondary" | "dhcp" | "global" | "preset:<id>"
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn default_proxy_port() -> u16 {
+    53
+}
+fn default_hedged_delay_ms() -> u64 {
+    40
+}
+fn default_stale_grace_secs() -> u64 {
+    3600
+}
+fn default_primary_preset_id() -> String {
+    "builtin-doh-ali".to_string()
+}
+fn default_secondary_preset_id() -> Option<String> {
+    Some("builtin-dot-dnspod".to_string())
+}
+fn default_global_preset_id() -> Option<String> {
+    Some("builtin-doq-adguard".to_string())
+}
+fn default_block_mode() -> ProxyBlockMode {
+    ProxyBlockMode::ZeroIp
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProxyConfig {
+    #[serde(default = "default_proxy_port")]
+    pub listen_port: u16,
+    #[serde(default = "default_primary_preset_id")]
+    pub primary_preset_id: String,
+    #[serde(default = "default_secondary_preset_id")]
+    pub secondary_preset_id: Option<String>,
+    #[serde(default = "default_global_preset_id")]
+    pub global_preset_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub hedged_enabled: bool,
+    #[serde(default = "default_hedged_delay_ms")]
+    pub hedged_delay_ms: u64,
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+    #[serde(default = "default_stale_grace_secs")]
+    pub stale_grace_secs: u64,
+    #[serde(default = "default_true")]
+    pub enable_hosts_override: bool,
+    #[serde(default = "default_true")]
+    pub enable_intranet_dhcp_fallback: bool,
+    #[serde(default)]
+    pub enable_geo_split: bool,
+    #[serde(default = "default_block_mode")]
+    pub block_mode: ProxyBlockMode,
+    #[serde(default)]
+    pub block_rules: Vec<String>,
+    #[serde(default)]
+    pub route_rules: Vec<ProxyRouteRule>,
+}
+
+impl Default for LocalProxyConfig {
+    fn default() -> Self {
+        Self {
+            listen_port: 53,
+            primary_preset_id: default_primary_preset_id(),
+            secondary_preset_id: default_secondary_preset_id(),
+            global_preset_id: default_global_preset_id(),
+            hedged_enabled: true,
+            hedged_delay_ms: 40,
+            cache_enabled: true,
+            stale_grace_secs: 3600,
+            enable_hosts_override: true,
+            enable_intranet_dhcp_fallback: true,
+            enable_geo_split: false,
+            block_mode: ProxyBlockMode::ZeroIp,
+            block_rules: vec![
+                "||doubleclick.net^".to_string(),
+                "||googlesyndication.com^".to_string(),
+                "*.adservice.google.com".to_string(),
+            ],
+            route_rules: vec![
+                ProxyRouteRule {
+                    id: "route-corp-local".to_string(),
+                    pattern: "*.corp.local".to_string(),
+                    target: "dhcp".to_string(),
+                    enabled: true,
+                    note: "内网域名自动回落原网卡 DHCP 上游".to_string(),
+                },
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortConflictInfo {
+    pub protocol: String, // "UDP" | "TCP"
+    pub local_addr: String,
+    pub port: u16,
+    pub pid: u32,
+    pub process_name: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortCheckResult {
+    pub available: bool,
+    pub conflicts: Vec<PortConflictInfo>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyActiveLock {
+    pub adapter_name: String,
+    pub adapter_guid: String,
+    pub snapshot_id: String,
+    pub dhcp_upstream: Option<String>,
+    pub started_at: String,
+    pub pid: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyStats {
+    pub total_queries: u64,
+    pub cache_hits: u64,
+    pub stale_hits: u64,
+    pub blocked_queries: u64,
+    pub hosts_overrides: u64,
+    pub upstream_errors: u64,
+    pub hedged_wins: u64,
+    pub cache_entries: usize,
+    pub avg_latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyQueryLogEntry {
+    pub id: u64,
+    pub timestamp: String,
+    pub domain: String,
+    pub qtype: String,
+    pub upstream: String,
+    pub action: String, // "cache" | "stale_cache" | "proxy" | "block" | "hosts" | "error"
+    pub rcode: String,
+    pub latency_ms: f64,
+    pub answers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProxyStatus {
+    pub running: bool,
+    pub listen_addr: String,
+    pub bound_adapter: Option<String>,
+    pub dhcp_upstream: Option<String>,
+    pub active_primary_label: String,
+    pub active_secondary_label: Option<String>,
+    pub started_at: Option<String>,
+    pub stale_recovery_lock: Option<ProxyActiveLock>,
+    pub stats: ProxyStats,
+    pub config: LocalProxyConfig,
+}
+
 pub fn validate_ip(input: &str) -> Result<IpAddr, String> {
     input
         .trim()

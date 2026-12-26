@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart("v")
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Verify full Cargo Workspace tests
+        run: cargo test --workspace
+
+      - name: Build headless CLI release binary (rustdns.exe)
+        run: cargo build --release -p rustdns-cli
+
+      - name: Build Tauri GUI (signed NSIS + portable EXE)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBKEY: ${{ secrets.TAURI_SIGNING_PUBKEY }}
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY -and $env:TAURI_SIGNING_PUBKEY) {
+            $updaterCfg = @{
+              bundle = @{
+                createUpdaterArtifacts = $true
+              }
+              plugins = @{
+                updater = @{
+                  pubkey = $env:TAURI_SIGNING_PUBKEY
+                  endpoints = @(
+                    "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/latest/download/latest.json",
+                    "https://github.com/4KAForever11/rust-dns-tool/releases/latest/download/latest.json"
+                  )
+                }
+              }
+            } | ConvertTo-Json -Depth 6
+            Set-Content -Path "src-tauri/tauri.updater.override.json" -Value $updaterCfg -Encoding UTF8
+            npm run tauri build -- --config src-tauri/tauri.updater.override.json
+          } else {
+            npm run tauri build -- --no-bundle
+          }
+
+      - name: Package release artifacts, latest.json & SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "release-dist" | Out-Null
+
+          # 1. Portable GUI EXE
+          $portableName = "RustDNS-$tag-windows-x64-portable.exe"
+          Copy-Item "target/release/rust-dns-tool.exe" "release-dist/$portableName" -Force
+          $portableItem = Get-Item "release-dist/$portableName"
+          $portableSha = (Get-FileHash $portableItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          # 2. Headless CLI EXE
+          $cliName = "rustdns-$tag-windows-x64.exe"
+          Copy-Item "target/release/rustdns.exe" "release-dist/$cliName" -Force
+          $cliSha = (Get-FileHash "release-dist/$cliName" -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          # 3. Signed NSIS Updater Artifact (if generated)
+          $nsisExe = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $nsisSig = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          $baseDownload = "https://github.com/4KAForever11/rust-dns-tool/releases/download/$tag"
+          $platformUrl = "$baseDownload/$portableName"
+          $platformSig = ""
+          if ($nsisExe) {
+            Copy-Item $nsisExe.FullName "release-dist/$($nsisExe.Name)" -Force
+            $platformUrl = "$baseDownload/$($nsisExe.Name)"
+          }
+          if ($nsisSig) {
+            Copy-Item $nsisSig.FullName "release-dist/$($nsisSig.Name)" -Force
+            $platformSig = (Get-Content $nsisSig.FullName -Raw).Trim()
+          }
+
+          # 4. Static Tauri Updater manifest (latest.json)
+          $latestJson = @{
+            version = $ver
+            notes = "RustDNS $tag (Windows x64 GUI + CLI). 国内用户自动经由 https://gh-proxy.gdpicp.top/ 加速拉取。"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $platformSig
+                url = $platformUrl
+                portable_url = "$baseDownload/$portableName"
+                portable_sha256 = "sha256:$portableSha"
+                portable_size = $portableItem.Length
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          Set-Content -Path "release-dist/latest.json" -Value $latestJson -Encoding UTF8
+
+          # 5. SHA256SUMS.txt
+          @(
+            "$portableSha  $portableName"
+            "$cliSha  $cliName"
+          ) | Set-Content -Path "release-dist/SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: RustDNS ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-dist/*

@@ -1,20 +1,16 @@
-pub mod benchmark;
-pub mod diagnostics;
-pub mod dns_protocol;
-pub mod models;
-pub mod net_watcher;
-pub mod presets;
-pub mod single_instance;
+pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets};
+pub use rustdns_proxy as local_proxy;
+pub use rustdns_win::{hosts_manager, net_watcher, port_guard, single_instance, windows_net};
 pub mod updater;
-pub mod windows_net;
 
 use chrono::Utc;
 use models::{
     AdapterInfo, AppSettings, ApplyDnsRequest, AutomationEventLog, BenchmarkConfig,
     BenchmarkProgressEvent, BenchmarkResult, ConnectivityCheckResult, DnsMode, DnsPreset,
-    DnsProtocol, DnsSnapshot, DownloadedUpdateInfo, LookupResult, NetworkContextSnapshot,
-    NetworkRule, OperationOutcome, RecordType, SystemEnvInfo, UpdateCheckResult,
-    UpdateNetworkProfile,
+    DnsProtocol, DnsSnapshot, DownloadedUpdateInfo, HostsGroup, HostsMatchInfo, HostsSyncOutcome,
+    HostsSyntaxIssue, HostsWorkbenchState, LocalProxyConfig, LocalProxyStatus, LookupResult,
+    NetworkContextSnapshot, NetworkRule, OperationOutcome, PortCheckResult, ProxyQueryLogEntry,
+    RecordType, SystemEnvInfo, UpdateCheckResult, UpdateNetworkProfile,
 };
 use presets::AppStore;
 use single_instance::SingleInstanceGuard;
@@ -24,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::{AppHandle, Emitter, Manager, State, Theme, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Theme, WindowEvent};
 use tokio::sync::Notify;
 
 const TRAY_ID: &str = "rustdns-main-tray";
@@ -35,16 +31,20 @@ pub struct AppState {
     pub selected_adapter: Mutex<Option<String>>,
     pub automation_dedup: Arc<Mutex<Option<String>>>,
     pub watcher_notify: Arc<Notify>,
+    pub local_proxy: Arc<local_proxy::LocalProxyManager>,
 }
 
 impl AppState {
     pub fn new() -> Self {
+        let store = AppStore::new(AppStore::default_app_dir());
+        let local_proxy = Arc::new(local_proxy::LocalProxyManager::new(store.clone()));
         Self {
-            store: AppStore::new(AppStore::default_app_dir()),
+            store,
             cancel_token: Mutex::new(Arc::new(AtomicBool::new(false))),
             selected_adapter: Mutex::new(None),
             automation_dedup: Arc::new(Mutex::new(None)),
             watcher_notify: Arc::new(Notify::new()),
+            local_proxy,
         }
     }
 }
@@ -1059,6 +1059,275 @@ async fn install_app_update(
     Ok(outcome)
 }
 
+// ── v2.1 Local Resolution Governance: Hosts Group Workbench Commands ──
+
+#[tauri::command]
+async fn get_hosts_workbench(state: State<'_, AppState>) -> Result<HostsWorkbenchState, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || hosts_manager::get_workbench_state(&store))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_hosts_group(
+    state: State<'_, AppState>,
+    group: HostsGroup,
+) -> Result<HostsWorkbenchState, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        hosts_manager::save_single_group(&store, group)?;
+        Ok(hosts_manager::get_workbench_state(&store))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_hosts_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<HostsWorkbenchState, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        hosts_manager::delete_group(&store, &group_id)?;
+        Ok(hosts_manager::get_workbench_state(&store))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn reorder_hosts_groups(
+    state: State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<HostsWorkbenchState, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        hosts_manager::reorder_groups(&store, &ordered_ids)?;
+        Ok(hosts_manager::get_workbench_state(&store))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn validate_hosts_text(content: String) -> Vec<HostsSyntaxIssue> {
+    hosts_manager::parse_and_validate_hosts(&content).1
+}
+
+#[tauri::command]
+async fn sync_remote_hosts_group(
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<HostsSyncOutcome, String> {
+    let store = state.store.clone();
+    hosts_manager::sync_remote_group(&store, &group_id).await
+}
+
+#[tauri::command]
+async fn apply_hosts_workbench(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OperationOutcome, String> {
+    let store = state.store.clone();
+    let outcome = tokio::task::spawn_blocking(move || hosts_manager::apply_hosts_to_system(&store))
+        .await
+        .map_err(|e| e.to_string())??;
+    if outcome.ok {
+        let _ = app.emit("hosts-updated", &outcome);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn restore_original_hosts_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OperationOutcome, String> {
+    let store = state.store.clone();
+    let outcome = tokio::task::spawn_blocking(move || hosts_manager::restore_original_hosts(&store))
+        .await
+        .map_err(|e| e.to_string())??;
+    if outcome.ok {
+        let _ = app.emit("hosts-updated", &outcome);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn check_hosts_takeover(
+    state: State<'_, AppState>,
+    domain: String,
+) -> Result<Option<HostsMatchInfo>, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || hosts_manager::lookup_hosts_takeover(&store, &domain))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ── v2.2 Built-in Lightweight Local DNS Proxy (127.0.0.1:53) Commands ──
+
+#[tauri::command]
+fn get_local_proxy_status(state: State<'_, AppState>) -> LocalProxyStatus {
+    state.local_proxy.get_status()
+}
+
+#[tauri::command]
+async fn check_proxy_port(
+    state: State<'_, AppState>,
+    port: Option<u16>,
+) -> Result<PortCheckResult, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.check_port(port))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_local_proxy_config(
+    state: State<'_, AppState>,
+    config: LocalProxyConfig,
+) -> Result<LocalProxyStatus, String> {
+    state.local_proxy.update_config(config)
+}
+
+#[tauri::command]
+async fn start_local_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    adapter_name: String,
+) -> Result<OperationOutcome, String> {
+    let app_for_emit = app.clone();
+    let on_batch: local_proxy::ProxyLogCallback = Arc::new(move |batch| {
+        let _ = app_for_emit.emit("proxy-log-batch", &batch);
+    });
+    let outcome = state
+        .local_proxy
+        .start(adapter_name, Some(on_batch))
+        .await?;
+    if outcome.ok {
+        refresh_tray_menu_async(app);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn stop_local_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OperationOutcome, String> {
+    let outcome = state.local_proxy.stop().await?;
+    refresh_tray_menu_async(app);
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn recover_stale_proxy_lock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OperationOutcome, String> {
+    let outcome = state.local_proxy.recover_stale_lock().await?;
+    if outcome.ok {
+        refresh_tray_menu_async(app);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn get_proxy_logs(state: State<'_, AppState>) -> Vec<ProxyQueryLogEntry> {
+    state.local_proxy.get_logs()
+}
+
+#[tauri::command]
+fn clear_proxy_logs(state: State<'_, AppState>) {
+    state.local_proxy.clear_logs();
+}
+
+#[tauri::command]
+fn clear_proxy_cache(state: State<'_, AppState>) {
+    state.local_proxy.clear_cache();
+}
+
+/// Spawns a lightweight hidden Win32 top-level window listening for `WM_QUERYENDSESSION` / `WM_ENDSESSION`
+/// so Windows shutdown/logoff synchronously restores the adapter DNS if the local proxy is running.
+#[cfg(windows)]
+fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+        TranslateMessage, MSG, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    };
+
+    static SHUTDOWN_PROXY_REF: OnceLock<Arc<local_proxy::LocalProxyManager>> = OnceLock::new();
+    let _ = SHUTDOWN_PROXY_REF.set(proxy_mgr);
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_QUERYENDSESSION || msg == WM_ENDSESSION {
+            if let Some(mgr) = SHUTDOWN_PROXY_REF.get() {
+                mgr.restore_sync_on_exit();
+            }
+            return 1;
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    std::thread::spawn(|| unsafe {
+        let class_name: Vec<u16> = OsStr::new("RustDnsShutdownGuardWnd")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        let _ = RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            class_name.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_windows_shutdown_guard(_proxy_mgr: Arc<local_proxy::LocalProxyManager>) {}
+
 pub fn run() {
     // Enforce single-instance on Windows: if already running (even hidden in tray),
     // wake the existing window and exit cleanly.
@@ -1068,12 +1337,15 @@ pub fn run() {
     updater::cleanup_old_update_artifacts();
 
     let state = AppState::new();
+    let proxy_for_shutdown = state.local_proxy.clone();
+    spawn_windows_shutdown_guard(proxy_for_shutdown);
     let watcher_notify = state.watcher_notify.clone();
     let watcher_dedup = state.automation_dedup.clone();
     let initial_settings = state.store.load_settings();
     let initial_theme = initial_settings.theme.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
             // Wake primary window when a second EXE launch signals the Win32 event
@@ -1148,6 +1420,48 @@ pub fn run() {
             });
 
             let store = app.state::<AppState>().store.clone();
+
+            // Background scheduled remote Hosts subscription refresher (ETag / If-Modified-Since)
+            let app_for_hosts = app.handle().clone();
+            let store_for_hosts = store.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                loop {
+                    let now = Utc::now();
+                    let due_ids: Vec<String> = hosts_manager::load_groups(&store_for_hosts)
+                        .into_iter()
+                        .filter(|g| hosts_manager::is_group_due_for_refresh(g, now))
+                        .map(|g| g.id)
+                        .collect();
+
+                    let mut any_changed = false;
+                    for gid in due_ids {
+                        if let Ok(sync_res) =
+                            hosts_manager::sync_remote_group(&store_for_hosts, &gid).await
+                        {
+                            if sync_res.ok && sync_res.changed {
+                                any_changed = true;
+                            }
+                        }
+                    }
+
+                    if any_changed && windows_net::is_admin() {
+                        let st = store_for_hosts.clone();
+                        if let Ok(Ok(outcome)) = tokio::task::spawn_blocking(move || {
+                            hosts_manager::apply_hosts_to_system(&st)
+                        })
+                        .await
+                        {
+                            if outcome.ok {
+                                let _ = app_for_hosts.emit("hosts-updated", &outcome);
+                            }
+                        }
+                    }
+
+                    tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
+                }
+            });
+
             let (menu, tooltip) = build_tray_menu(app.handle(), &store, None)?;
 
             let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -1172,6 +1486,7 @@ pub fn run() {
                             handle_tray_quick_action(app.clone(), id.to_string());
                         }
                         "quit" => {
+                            app.state::<AppState>().local_proxy.restore_sync_on_exit();
                             app.exit(0);
                         }
                         other if other.starts_with("fav:") => {
@@ -1274,9 +1589,32 @@ pub fn run() {
             check_app_update,
             download_app_update,
             install_app_update,
+            get_hosts_workbench,
+            save_hosts_group,
+            delete_hosts_group,
+            reorder_hosts_groups,
+            validate_hosts_text,
+            sync_remote_hosts_group,
+            apply_hosts_workbench,
+            restore_original_hosts_file,
+            check_hosts_takeover,
+            get_local_proxy_status,
+            check_proxy_port,
+            update_local_proxy_config,
+            start_local_proxy,
+            stop_local_proxy,
+            recover_stale_proxy_lock,
+            get_proxy_logs,
+            clear_proxy_logs,
+            clear_proxy_cache,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running RustDNS application");
+        .build(tauri::generate_context!())
+        .expect("error while building RustDNS application")
+        .run(|app_handle, event| {
+            if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
+                app_handle.state::<AppState>().local_proxy.restore_sync_on_exit();
+            }
+        });
 }
 
 #[cfg(test)]

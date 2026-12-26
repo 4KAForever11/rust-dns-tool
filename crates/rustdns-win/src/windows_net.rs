@@ -1,4 +1,4 @@
-use crate::models::{
+use rustdns_core::models::{
     validate_doh_url, validate_ip, AdapterInfo, ApplyDnsRequest, DnsMode, NativeDnsStackBackup,
     NativeServerDohBackup, OperationOutcome, SystemEnvInfo,
 };
@@ -744,8 +744,8 @@ mod imp {
             for (slot,c) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) { *slot = c; }
             if Shell_NotifyIconW(NIM_ADD, &data) == 0 { return; }
         }
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(12));
             unsafe {
                 let mut data: NOTIFYICONDATAW = std::mem::zeroed();
                 data.cbSize = std::mem::size_of_val(&data) as u32;

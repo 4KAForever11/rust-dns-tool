@@ -1,8 +1,10 @@
 import {
   Activity,
   BookmarkCheck,
+  FileCode2,
   Info,
   Radar,
+  Radio,
   RotateCcw,
   Shield,
   SlidersHorizontal,
@@ -16,6 +18,8 @@ export type NavTab =
   | "benchmark"
   | "presets"
   | "diagnostics"
+  | "hosts"
+  | "proxy"
   | "automation"
   | "settings"
   | "about";
@@ -26,6 +30,9 @@ interface SidebarProps {
   dict: Dict;
   env: SystemEnvInfo | null;
   snapshotCount: number;
+  hostsConflictCount?: number;
+  hostsActiveCount?: number;
+  proxyRunning?: boolean;
   ruleCount?: number;
   hasUpdateBadge?: boolean;
   hasAdapter: boolean;
@@ -41,6 +48,9 @@ export function Sidebar({
   dict,
   env,
   snapshotCount,
+  hostsConflictCount = 0,
+  hostsActiveCount = 0,
+  proxyRunning = false,
   ruleCount = 0,
   hasUpdateBadge = false,
   hasAdapter,
@@ -97,6 +107,41 @@ export function Sidebar({
             >
               <Radar />
               <span>{dict.navDiagnostics}</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "hosts" ? "page" : undefined}
+              onClick={() => choose("hosts")}
+            >
+              <FileCode2 />
+              <span>{dict.navHosts}</span>
+              {hostsConflictCount > 0 ? (
+                <span
+                  className="nav-count nav-count-danger"
+                  title={`${hostsConflictCount} 个 Hosts 域名冲突`}
+                >
+                  {hostsConflictCount}
+                </span>
+              ) : hostsActiveCount > 0 ? (
+                <span className="nav-count">{hostsActiveCount}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "proxy" ? "page" : undefined}
+              onClick={() => choose("proxy")}
+            >
+              <Radio />
+              <span>{dict.navProxy}</span>
+              {proxyRunning && (
+                <span
+                  className="active-mini-dot"
+                  style={{ marginLeft: "auto" }}
+                  title="本地 DNS 代理运行中 (127.0.0.1:53)"
+                />
+              )}
             </button>
             <button
               type="button"

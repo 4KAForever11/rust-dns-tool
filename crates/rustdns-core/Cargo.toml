@@ -1,0 +1,25 @@
+[package]
+name = "rustdns-core"
+description = "Pure Rust DNS protocol (RFC 1035/DoH/DoT/DoQ), benchmark, diagnostics, caching, and routing engine with zero GUI or Win32 coupling."
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+dirs.workspace = true
+idna.workspace = true
+regex-lite.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+quinn.workspace = true

@@ -4,7 +4,9 @@ import { AutomationView } from "./components/AutomationView";
 import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DiagnosticsView } from "./components/DiagnosticsView";
+import { HostsView } from "./components/HostsView";
 import { PresetsView } from "./components/PresetsView";
+import { ProxyView } from "./components/ProxyView";
 import { SafeApplyBar, type SafeApplySession } from "./components/SafeApplyBar";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type NavTab } from "./components/Sidebar";
@@ -25,8 +27,13 @@ import type {
   BenchmarkResult,
   DnsPreset,
   DnsSnapshot,
+  HostsWorkbenchState,
+  LocalProxyConfig,
+  LocalProxyStatus,
   NetworkContextSnapshot,
   NetworkRule,
+  PortCheckResult,
+  ProxyQueryLogEntry,
   SystemEnvInfo,
   ThemeMode,
 } from "./types/dns";
@@ -89,6 +96,8 @@ function initialTabFromHash(): NavTab {
     h === "benchmark" ||
     h === "presets" ||
     h === "diagnostics" ||
+    h === "hosts" ||
+    h === "proxy" ||
     h === "automation" ||
     h === "settings" ||
     h === "about"
@@ -106,6 +115,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [diagServerId, setDiagServerId] = useState<string | null>(null);
+  const [hostsFocusGroupId, setHostsFocusGroupId] = useState<string | null>(null);
 
   const [env, setEnv] = useState<SystemEnvInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -120,6 +130,13 @@ export function App() {
     useState<NetworkContextSnapshot | null>(null);
   const [networkRules, setNetworkRules] = useState<NetworkRule[]>([]);
   const [automationLogs, setAutomationLogs] = useState<AutomationEventLog[]>([]);
+  const [hostsState, setHostsState] = useState<HostsWorkbenchState | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
+  const [proxyLogs, setProxyLogs] = useState<ProxyQueryLogEntry[]>([]);
+  const [proxyPortCheck, setProxyPortCheck] = useState<PortCheckResult | null>(null);
+  const [checkingProxyPort, setCheckingProxyPort] = useState(false);
+  const [togglingProxy, setTogglingProxy] = useState(false);
+  const [recoveringProxy, setRecoveringProxy] = useState(false);
   const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -237,6 +254,9 @@ export function App() {
           netCtx,
           ruleList,
           autoLogs,
+          hostsWb,
+          pStatus,
+          pLogs,
         ] = await Promise.all([
           api.getSystemEnv(),
           api.getSettings(),
@@ -246,6 +266,9 @@ export function App() {
           api.getNetworkContext(),
           api.listNetworkRules(),
           api.listAutomationLogs(),
+          api.getHostsWorkbench(),
+          api.getLocalProxyStatus(),
+          api.getProxyLogs(),
         ]);
         if (!active) return;
         setEnv(sysEnv);
@@ -256,6 +279,9 @@ export function App() {
         setNetworkContext(netCtx);
         setNetworkRules(ruleList);
         setAutomationLogs(autoLogs);
+        setHostsState(hostsWb);
+        setProxyStatus(pStatus);
+        setProxyLogs(pLogs);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
       }
@@ -313,6 +339,8 @@ export function App() {
     let unlistenTray: (() => void) | null = null;
     let unlistenNetCtx: (() => void) | null = null;
     let unlistenAutoEvt: (() => void) | null = null;
+    let unlistenHosts: (() => void) | null = null;
+    let unlistenProxyLogs: (() => void) | null = null;
 
     api
       .onAdapterUpdated((payload) => {
@@ -365,11 +393,41 @@ export function App() {
         unlistenAutoEvt = fn;
       });
 
+    api
+      .onHostsUpdated((outcome) => {
+        void api.getHostsWorkbench().then(setHostsState);
+        if (outcome.ok) {
+          pushToast("ok", outcome.message);
+        }
+      })
+      .then((fn) => {
+        unlistenHosts = fn;
+      });
+
+    api
+      .onProxyLogBatch((batch) => {
+        setProxyStatus((prev) =>
+          prev ? { ...prev, stats: batch.stats } : prev
+        );
+        if (batch.entries.length > 0) {
+          setProxyLogs((prev) => {
+            const incoming = [...batch.entries].reverse();
+            const merged = [...incoming, ...prev];
+            return merged.length > 2000 ? merged.slice(0, 2000) : merged;
+          });
+        }
+      })
+      .then((fn) => {
+        unlistenProxyLogs = fn;
+      });
+
     return () => {
       if (unlistenAdapter) unlistenAdapter();
       if (unlistenTray) unlistenTray();
       if (unlistenNetCtx) unlistenNetCtx();
       if (unlistenAutoEvt) unlistenAutoEvt();
+      if (unlistenHosts) unlistenHosts();
+      if (unlistenProxyLogs) unlistenProxyLogs();
     };
   }, [loadAdapters, pushToast, handleElevate]);
 
@@ -772,6 +830,9 @@ export function App() {
         dict={dict}
         env={env}
         snapshotCount={snapshots.length}
+        hostsConflictCount={hostsState?.conflicts.length ?? 0}
+        hostsActiveCount={hostsState?.groups.filter((g) => g.enabled).length ?? 0}
+        proxyRunning={proxyStatus?.running ?? false}
         ruleCount={networkRules.filter((r) => r.enabled).length}
         hasUpdateBadge={hasUpdateBadge}
         hasAdapter={Boolean(currentAdapter)}
@@ -782,6 +843,45 @@ export function App() {
       />
 
       <main className="sheet">
+        {proxyStatus && !proxyStatus.running && proxyStatus.staleRecoveryLock && (
+          <div className="proxy-recovery-banner" role="alert">
+            <div className="proxy-recovery-text">
+              <strong>检测到上次本地代理异常退出（可能由于崩溃或断电）</strong>
+              <span>
+                网卡「{proxyStatus.staleRecoveryLock.adapterName}」可能仍指向
+                127.0.0.1，点击右侧按钮可一键恢复切换前的原始 DNS 快照。
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={recoveringProxy}
+              onClick={async () => {
+                if (env && !env.isAdmin) {
+                  pushToast("info", "恢复网卡 DNS 需要管理员权限", {
+                    label: "立即提权重启",
+                    onClick: () => void handleElevate(),
+                  });
+                  return;
+                }
+                setRecoveringProxy(true);
+                try {
+                  const res = await api.recoverStaleProxyLock();
+                  pushToast(res.ok ? "ok" : "err", res.message);
+                  setProxyStatus(await api.getLocalProxyStatus());
+                  await loadAdapters();
+                } catch (e) {
+                  pushToast("err", String(e));
+                } finally {
+                  setRecoveringProxy(false);
+                }
+              }}
+            >
+              <span>{recoveringProxy ? "正在恢复…" : "一键恢复原网卡 DNS"}</span>
+            </button>
+          </div>
+        )}
+
         {activeTab === "benchmark" && (
           <BenchmarkView
             dict={dict}
@@ -881,6 +981,200 @@ export function App() {
             onCompareResolvers={(domain, rtype, ecs) =>
               api.compareDnsResolvers(domain, rtype, selectedAdapter || null, ecs)
             }
+            onOpenHostsGroup={(gid) => {
+              setHostsFocusGroupId(gid);
+              setActiveTab("hosts");
+            }}
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "hosts" && (
+          <HostsView
+            dict={dict}
+            lang={settings.language}
+            env={env}
+            state={hostsState}
+            initialSelectGroupId={hostsFocusGroupId}
+            onRefresh={async () => {
+              setHostsState(await api.getHostsWorkbench());
+            }}
+            onSaveGroup={async (group) => {
+              try {
+                const updated = await api.saveHostsGroup(group);
+                setHostsState(updated);
+                pushToast("ok", `已保存 Hosts 分组「${group.name}」`);
+                return updated;
+              } catch (e) {
+                pushToast("err", String(e));
+                return null;
+              }
+            }}
+            onDeleteGroup={async (groupId) => {
+              try {
+                setHostsState(await api.deleteHostsGroup(groupId));
+                pushToast("info", "已删除 Hosts 分组");
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onReorderGroups={async (orderedIds) => {
+              try {
+                setHostsState(await api.reorderHostsGroups(orderedIds));
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onSyncRemote={async (groupId) => {
+              try {
+                const res = await api.syncRemoteHostsGroup(groupId);
+                setHostsState(await api.getHostsWorkbench());
+                pushToast(res.ok ? "ok" : "err", res.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onApplySystem={async () => {
+              if (env && !env.isAdmin) {
+                pushToast("info", "写入系统 Hosts 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              try {
+                const outcome = await api.applyHostsWorkbench();
+                setHostsState(await api.getHostsWorkbench());
+                pushToast(outcome.ok ? "ok" : "err", outcome.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onRestoreOriginal={async () => {
+              if (env && !env.isAdmin) {
+                pushToast("info", "还原系统 Hosts 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              try {
+                const outcome = await api.restoreOriginalHostsFile();
+                setHostsState(await api.getHostsWorkbench());
+                pushToast(outcome.ok ? "ok" : "err", outcome.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "proxy" && (
+          <ProxyView
+            dict={dict}
+            env={env}
+            adapter={currentAdapter}
+            presets={presets}
+            status={proxyStatus}
+            logs={proxyLogs}
+            portCheck={proxyPortCheck}
+            checkingPort={checkingProxyPort}
+            toggling={togglingProxy}
+            onCheckPort={async () => {
+              setCheckingProxyPort(true);
+              try {
+                const res = await api.checkProxyPort();
+                setProxyPortCheck(res);
+                pushToast(res.available ? "ok" : "err", res.message);
+              } catch (e) {
+                pushToast("err", `端口检测失败：${String(e)}`);
+              } finally {
+                setCheckingProxyPort(false);
+              }
+            }}
+            onStartProxy={async () => {
+              if (!currentAdapter) {
+                pushToast("info", "请先在顶部选择目标网卡");
+                return;
+              }
+              if (env && !env.isAdmin) {
+                pushToast("info", "启动代理并切换网卡 DNS 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              setTogglingProxy(true);
+              try {
+                const check = await api.checkProxyPort();
+                setProxyPortCheck(check);
+                if (!check.available) {
+                  pushToast("err", check.message);
+                  return;
+                }
+                const outcome = await api.startLocalProxy(currentAdapter.name);
+                setProxyStatus(await api.getLocalProxyStatus());
+                if (outcome.ok) {
+                  await loadAdapters();
+                  setSnapshots(await api.listSnapshots());
+                  pushToast("ok", outcome.message);
+                } else {
+                  pushToast("err", outcome.message);
+                }
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setTogglingProxy(false);
+              }
+            }}
+            onStopProxy={async () => {
+              setTogglingProxy(true);
+              try {
+                const outcome = await api.stopLocalProxy();
+                setProxyStatus(await api.getLocalProxyStatus());
+                await loadAdapters();
+                pushToast(outcome.ok ? "ok" : "err", outcome.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              } finally {
+                setTogglingProxy(false);
+              }
+            }}
+            onSaveConfig={async (cfg: LocalProxyConfig) => {
+              try {
+                const updated = await api.updateLocalProxyConfig(cfg);
+                setProxyStatus(updated);
+                pushToast("ok", "本地代理配置已保存并热更新");
+              } catch (e) {
+                pushToast("err", `保存代理配置失败：${String(e)}`);
+              }
+            }}
+            onClearLogs={async () => {
+              await api.clearProxyLogs();
+              setProxyLogs([]);
+              pushToast("info", "已清空查询日志");
+            }}
+            onClearCache={async () => {
+              await api.clearProxyCache();
+              setProxyStatus(await api.getLocalProxyStatus());
+              pushToast("info", "已清空代理内存缓存");
+            }}
+            onQuickBlockDomain={async (domain: string) => {
+              if (!proxyStatus) return;
+              const rule = `||${domain.toLowerCase().replace(/\.$/, "")}^`;
+              if (proxyStatus.config.blockRules.includes(rule)) {
+                pushToast("info", `${domain} 已在屏蔽规则中`);
+                return;
+              }
+              const nextCfg: LocalProxyConfig = {
+                ...proxyStatus.config,
+                blockRules: [rule, ...proxyStatus.config.blockRules],
+              };
+              const updated = await api.updateLocalProxyConfig(nextCfg);
+              setProxyStatus(updated);
+              pushToast("ok", `已立即屏蔽域名 ${domain}`);
+            }}
             onCopied={handleCopied}
           />
         )}

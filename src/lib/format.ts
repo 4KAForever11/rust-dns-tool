@@ -2,6 +2,7 @@ import type {
   AdapterInfo,
   BenchmarkScenario,
   DnsPreset,
+  HostsMatchInfo,
   LookupResult,
   RecordType,
 } from "../types/dns";
@@ -243,8 +244,18 @@ export function generateSanitizedDiagnosticMarkdown(opts: {
   singleResult: LookupResult | null;
   compareResults: LookupResult[];
   consensus: ConsensusEvaluation;
+  hostsTakeover?: HostsMatchInfo | null;
 }): string {
-  const { domain, recordType, ecs, adapter, singleResult, compareResults, consensus } = opts;
+  const {
+    domain,
+    recordType,
+    ecs,
+    adapter,
+    singleResult,
+    compareResults,
+    consensus,
+    hostsTakeover,
+  } = opts;
   const now = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
 
   const verdictLabel =
@@ -263,6 +274,12 @@ export function generateSanitizedDiagnosticMarkdown(opts: {
     `- **EDNS Client Subnet (ECS)**: \`${ecs.trim() || "未指定"}\``,
     `- **诊断时间**: ${now}`,
   ];
+
+  if (hostsTakeover) {
+    lines.push(
+      `- **本地 Hosts 接管**: 已命中 \`[${hostsTakeover.groupName}]\` -> \`${redactSensitiveText(hostsTakeover.ip)}\` (第 ${hostsTakeover.line} 行)`
+    );
+  }
 
   if (adapter) {
     const dnsMode = adapter.ipv4DnsMode === "static" ? "静态" : "DHCP";

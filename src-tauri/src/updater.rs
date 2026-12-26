@@ -1,20 +1,68 @@
-use crate::models::{
+pub use rustdns_core::mirror::{
+    format_mirror_download_url, normalize_mirror_base, DEFAULT_MIRROR_URL,
+};
+use rustdns_core::models::{
     DownloadedUpdateInfo, OperationOutcome, UpdateCheckResult, UpdateDownloadProgressEvent,
     UpdateNetworkProfile,
 };
-use crate::windows_net;
+use rustdns_win::windows_net;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_MIRROR_URL: &str = "https://gh-proxy.gdpicp.top/";
 pub const GITHUB_OWNER: &str = "4KAForever11";
 pub const GITHUB_REPO: &str = "rust-dns-tool";
+pub const OFFICIAL_LATEST_JSON_URL: &str =
+    "https://github.com/4KAForever11/rust-dns-tool/releases/latest/download/latest.json";
+
+/// Official Tauri `tauri-plugin-updater` static manifest (`latest.json`) schema.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TauriLatestManifest {
+    pub version: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub pub_date: Option<String>,
+    #[serde(default)]
+    pub platforms: HashMap<String, TauriPlatformArtifact>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TauriPlatformArtifact {
+    pub signature: String,
+    pub url: String,
+    #[serde(default)]
+    pub portable_url: Option<String>,
+    #[serde(default)]
+    pub portable_sha256: Option<String>,
+    #[serde(default)]
+    pub portable_size: Option<u64>,
+}
+
+/// Builds prioritized `latest.json` endpoint list for `tauri-plugin-updater`
+/// so China / mirror users fetch the static manifest through `gh-proxy.gdpicp.top`
+/// while Proxy / TUN / overseas users hit GitHub Releases directly with mirror fallback.
+pub fn build_tauri_updater_endpoints(route: &str, mirror_url: &str) -> Vec<String> {
+    let mirrored = format_mirror_download_url(mirror_url, OFFICIAL_LATEST_JSON_URL);
+    if route == "mirror" {
+        vec![mirrored, OFFICIAL_LATEST_JSON_URL.to_string()]
+    } else {
+        vec![OFFICIAL_LATEST_JSON_URL.to_string(), mirrored]
+    }
+}
+
+pub fn parse_tauri_latest_manifest(json_text: &str) -> Result<TauriLatestManifest, String> {
+    let manifest: TauriLatestManifest = serde_json::from_str(json_text)
+        .map_err(|e| format!("解析 latest.json 更新清单失败: {}", e))?;
+    version(&manifest.version)?;
+    Ok(manifest)
+}
 
 /// Removes leftover `<exe>.old` created during a previous self-update replacement.
 pub fn cleanup_old_update_artifacts() {
@@ -24,27 +72,6 @@ pub fn cleanup_old_update_artifacts() {
             let _ = fs::remove_file(old_path);
         }
     }
-}
-
-pub fn normalize_mirror_base(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return DEFAULT_MIRROR_URL.trim_end_matches('/').to_string();
-    }
-    let with_scheme = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{}", trimmed)
-    };
-    with_scheme.trim_end_matches('/').to_string()
-}
-
-/// Formats a GitHub asset/release URL through `gh-proxy` / `gh-proxy-next`:
-/// e.g. `https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/...`
-pub fn format_mirror_download_url(mirror_base: &str, github_url: &str) -> String {
-    let base = normalize_mirror_base(mirror_base);
-    let target = github_url.trim().trim_start_matches('/');
-    format!("{}/{}", base, target)
 }
 
 fn version(raw: &str) -> Result<semver::Version, String> {
@@ -315,26 +342,104 @@ async fn official_release(profile: &UpdateNetworkProfile) -> Result<GithubReleas
     Ok(release)
 }
 
+async fn fetch_static_latest_manifest(
+    profile: &UpdateNetworkProfile,
+) -> Result<TauriLatestManifest, String> {
+    let client = build_http_client_for_profile(profile, 15)?;
+    let mut last_err = String::from("未能拉取 latest.json 更新清单");
+    for endpoint in build_tauri_updater_endpoints(&profile.chosen_route, &profile.mirror_url) {
+        match client.get(&endpoint).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(text) = resp.text().await {
+                    if let Ok(manifest) = parse_tauri_latest_manifest(&text) {
+                        return Ok(manifest);
+                    }
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("{} 返回状态 {}", endpoint, resp.status());
+            }
+            Err(e) => {
+                last_err = format!("{} 请求失败: {}", endpoint, e);
+            }
+        }
+    }
+    Err(last_err)
+}
+
 pub async fn check_for_updates(
     route_mode: &str,
     mirror_url: &str,
 ) -> Result<UpdateCheckResult, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let profile = detect_update_network_profile(route_mode, mirror_url).await;
-    let release = official_release(&profile).await?;
-    let latest_clean = release
-        .tag_name
+
+    // Prefer official GitHub Releases API (provides exact portable EXE SHA-256 digest).
+    // When GitHub API is unreachable or rate-limited (e.g. China IP), fall back to the
+    // static Tauri `latest.json` manifest accelerated via `gh-proxy.gdpicp.top`.
+    if let Ok(release) = official_release(&profile).await {
+        let latest_clean = release
+            .tag_name
+            .trim()
+            .trim_start_matches(['v', 'V'])
+            .to_string();
+        let has_update = is_newer_version(&current_version, &latest_clean);
+        let best_asset = portable_asset(&release);
+        if has_update && best_asset.is_none() {
+            return Err(
+                "新版本未提供可校验的 Windows x64 便携包，请查看 GitHub Releases".into(),
+            );
+        }
+        let best_asset = best_asset.filter(|_| has_update);
+
+        let github_download_url = best_asset.map(|a| a.browser_download_url.clone());
+        let resolved_download_url = github_download_url.as_ref().map(|gh_url| {
+            if profile.chosen_route == "mirror" {
+                format_mirror_download_url(&profile.mirror_url, gh_url)
+            } else {
+                gh_url.clone()
+            }
+        });
+
+        return Ok(UpdateCheckResult {
+            current_version,
+            latest_version: latest_clean,
+            has_update,
+            release_name: release
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("RustDNS {}", release.tag_name)),
+            release_notes: release
+                .body
+                .clone()
+                .unwrap_or_else(|| "暂无详细发行说明。".to_string()),
+            published_at: release.published_at.clone(),
+            html_url: release.html_url.clone(),
+            asset_name: best_asset.map(|a| a.name.clone()),
+            asset_size: best_asset.and_then(|a| if a.size > 0 { Some(a.size) } else { None }),
+            github_download_url,
+            resolved_download_url,
+            network: profile,
+        });
+    }
+
+    let manifest = fetch_static_latest_manifest(&profile).await?;
+    let latest_clean = manifest
+        .version
         .trim()
         .trim_start_matches(['v', 'V'])
         .to_string();
     let has_update = is_newer_version(&current_version, &latest_clean);
-    let best_asset = portable_asset(&release);
-    if has_update && best_asset.is_none() {
-        return Err("新版本未提供可校验的 Windows x64 便携包，请查看 GitHub Releases".into());
-    }
-    let best_asset = best_asset.filter(|_| has_update);
+    let win_platform = manifest
+        .platforms
+        .get("windows-x86_64")
+        .or_else(|| manifest.platforms.get("windows-x86_64-nsis"));
 
-    let github_download_url = best_asset.map(|a| a.browser_download_url.clone());
+    let github_download_url = if has_update {
+        win_platform.and_then(|p| p.portable_url.clone().or_else(|| Some(p.url.clone())))
+    } else {
+        None
+    };
     let resolved_download_url = github_download_url.as_ref().map(|gh_url| {
         if profile.chosen_route == "mirror" {
             format_mirror_download_url(&profile.mirror_url, gh_url)
@@ -345,20 +450,18 @@ pub async fn check_for_updates(
 
     Ok(UpdateCheckResult {
         current_version,
-        latest_version: latest_clean,
+        latest_version: latest_clean.clone(),
         has_update,
-        release_name: release
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("RustDNS {}", release.tag_name)),
-        release_notes: release
-            .body
-            .clone()
-            .unwrap_or_else(|| "暂无详细发行说明。".to_string()),
-        published_at: release.published_at.clone(),
-        html_url: release.html_url.clone(),
-        asset_name: best_asset.map(|a| a.name.clone()),
-        asset_size: best_asset.and_then(|a| if a.size > 0 { Some(a.size) } else { None }),
+        release_name: format!("RustDNS v{}", latest_clean),
+        release_notes: manifest
+            .notes
+            .unwrap_or_else(|| "通过静态 latest.json 清单获取最新版本信息。".to_string()),
+        published_at: manifest.pub_date,
+        html_url: format!(
+            "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/v{latest_clean}"
+        ),
+        asset_name: Some(format!("RustDNS-v{latest_clean}-windows-x64-portable.exe")),
+        asset_size: win_platform.and_then(|p| p.portable_size),
         github_download_url,
         resolved_download_url,
         network: profile,
@@ -648,5 +751,34 @@ mod tests {
             "https://gh-proxy.gdpicp.top/",
         );
         assert_eq!(r5, "mirror");
+    }
+
+    #[test]
+    fn builds_prioritized_latest_json_endpoints_and_parses_tauri_manifest() {
+        let cn_endpoints = build_tauri_updater_endpoints("mirror", DEFAULT_MIRROR_URL);
+        assert_eq!(
+            cn_endpoints[0],
+            "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/latest/download/latest.json"
+        );
+        assert_eq!(cn_endpoints[1], OFFICIAL_LATEST_JSON_URL);
+
+        let direct_endpoints = build_tauri_updater_endpoints("direct_github", DEFAULT_MIRROR_URL);
+        assert_eq!(direct_endpoints[0], OFFICIAL_LATEST_JSON_URL);
+        assert_eq!(direct_endpoints[1], cn_endpoints[0]);
+
+        let sample = r#"{
+            "version": "2.3.0",
+            "notes": "Cargo Workspace + CLI + Tauri Updater",
+            "pub_date": "2026-12-26T12:00:00Z",
+            "platforms": {
+                "windows-x86_64": {
+                    "signature": "dW50cnVzdGVkIGNvbW1lbnQ6...",
+                    "url": "https://github.com/4KAForever11/rust-dns-tool/releases/download/v2.3.0/RustDNS_2.3.0_x64-setup.nsis.zip"
+                }
+            }
+        }"#;
+        let parsed = parse_tauri_latest_manifest(sample).unwrap();
+        assert_eq!(parsed.version, "2.3.0");
+        assert!(parsed.platforms.contains_key("windows-x86_64"));
     }
 }
