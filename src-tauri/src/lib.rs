@@ -2,26 +2,39 @@ pub mod benchmark;
 pub mod diagnostics;
 pub mod dns_protocol;
 pub mod models;
+pub mod net_watcher;
 pub mod presets;
+pub mod single_instance;
+pub mod updater;
 pub mod windows_net;
 
 use chrono::Utc;
 use models::{
-    AdapterInfo, AppSettings, ApplyDnsRequest, BenchmarkConfig, BenchmarkProgressEvent,
-    BenchmarkResult, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, LookupResult, OperationOutcome,
-    RecordType, SystemEnvInfo,
+    AdapterInfo, AppSettings, ApplyDnsRequest, AutomationEventLog, BenchmarkConfig,
+    BenchmarkProgressEvent, BenchmarkResult, ConnectivityCheckResult, DnsMode, DnsPreset,
+    DnsProtocol, DnsSnapshot, DownloadedUpdateInfo, LookupResult, NetworkContextSnapshot,
+    NetworkRule, OperationOutcome, RecordType, SystemEnvInfo, UpdateCheckResult,
+    UpdateNetworkProfile,
 };
 use presets::AppStore;
+use single_instance::SingleInstanceGuard;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::window::{Effect, EffectsBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, Theme, WindowEvent};
+use tokio::sync::Notify;
+
+const TRAY_ID: &str = "rustdns-main-tray";
 
 pub struct AppState {
     pub store: AppStore,
     pub cancel_token: Mutex<Arc<AtomicBool>>,
+    pub selected_adapter: Mutex<Option<String>>,
+    pub automation_dedup: Arc<Mutex<Option<String>>>,
+    pub watcher_notify: Arc<Notify>,
 }
 
 impl AppState {
@@ -29,28 +42,409 @@ impl AppState {
         Self {
             store: AppStore::new(AppStore::default_app_dir()),
             cancel_token: Mutex::new(Arc::new(AtomicBool::new(false))),
+            selected_adapter: Mutex::new(None),
+            automation_dedup: Arc::new(Mutex::new(None)),
+            watcher_notify: Arc::new(Notify::new()),
         }
     }
 }
 
-fn snapshot_adapter(store: &AppStore, adapter_name: &str, reason: String) -> Result<Vec<DnsSnapshot>, String> {
+pub struct TrayStrings {
+    pub tooltip: &'static str,
+    pub adapter_prefix: &'static str,
+    pub no_adapter: &'static str,
+    pub mode_dhcp: &'static str,
+    pub mode_static: &'static str,
+    pub reset_dhcp: &'static str,
+    pub show: &'static str,
+    pub flush: &'static str,
+    pub quit: &'static str,
+}
+
+pub fn tray_strings_for_lang(lang: &str) -> TrayStrings {
+    if lang.eq_ignore_ascii_case("en") {
+        TrayStrings {
+            tooltip: "RustDNS — Windows DNS Benchmark & Utility",
+            adapter_prefix: "Adapter",
+            no_adapter: "No active adapter detected",
+            mode_dhcp: "DHCP",
+            mode_static: "Static",
+            reset_dhcp: "Restore Auto (DHCP)",
+            show: "Show RustDNS",
+            flush: "Flush System DNS Cache",
+            quit: "Quit RustDNS",
+        }
+    } else {
+        TrayStrings {
+            tooltip: "RustDNS — Windows DNS 测速与配置工具",
+            adapter_prefix: "网卡",
+            no_adapter: "未检测到活动网卡",
+            mode_dhcp: "DHCP",
+            mode_static: "静态",
+            reset_dhcp: "恢复自动获取 (DHCP)",
+            show: "显示 RustDNS 主窗口",
+            flush: "刷新系统 DNS 缓存",
+            quit: "退出 RustDNS",
+        }
+    }
+}
+
+fn pick_active_adapter<'a>(
+    adapters: &'a [AdapterInfo],
+    preferred_name: Option<&str>,
+) -> Option<&'a AdapterInfo> {
+    if let Some(pref) = preferred_name {
+        if let Some(found) = adapters.iter().find(|a| a.name == pref) {
+            return Some(found);
+        }
+    }
+    adapters
+        .iter()
+        .find(|a| a.connected && !a.adapter_type.eq_ignore_ascii_case("Virtual"))
+        .or_else(|| adapters.iter().find(|a| a.connected))
+        .or_else(|| adapters.first())
+}
+
+fn format_tray_status_line(adapter: Option<&AdapterInfo>, labels: &TrayStrings) -> String {
+    let Some(a) = adapter else {
+        return labels.no_adapter.to_string();
+    };
+    let dns_summary = if let Some(first_v4) = a.ipv4_dns.first() {
+        first_v4.clone()
+    } else if let Some(first_v6) = a.ipv6_dns.first() {
+        first_v6.clone()
+    } else {
+        labels.mode_dhcp.to_string()
+    };
+    let mode_tag = if a.ipv4_dns_mode == DnsMode::Static || a.ipv6_dns_mode == DnsMode::Static {
+        labels.mode_static
+    } else {
+        labels.mode_dhcp
+    };
+    let doh_tag = if a.doh_enabled { " · DoH" } else { "" };
+    format!(
+        "{}: {} · {} ({}{})",
+        labels.adapter_prefix, a.name, dns_summary, mode_tag, doh_tag
+    )
+}
+
+fn is_preset_active_on_adapter(preset: &DnsPreset, adapter: &AdapterInfo) -> bool {
+    if preset.protocol == DnsProtocol::Dot || preset.protocol == DnsProtocol::Doq {
+        return false;
+    }
+    let target_v4 = preset
+        .primary
+        .trim()
+        .parse::<std::net::Ipv4Addr>()
+        .ok()
+        .map(|ip| ip.to_string());
+    let target_v6 = preset
+        .ipv6_primary
+        .as_deref()
+        .or_else(|| {
+            if preset.primary.contains(':') {
+                Some(preset.primary.as_str())
+            } else {
+                None
+            }
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let primary_match = if let Some(v4) = target_v4 {
+        adapter.ipv4_dns.first().map(|s| s.as_str()) == Some(v4.as_str())
+    } else if let Some(v6) = target_v6 {
+        adapter.ipv6_dns.first().map(|s| s.as_str()) == Some(v6)
+    } else {
+        false
+    };
+
+    if !primary_match {
+        return false;
+    }
+    if preset.protocol == DnsProtocol::Doh {
+        adapter.doh_enabled
+    } else {
+        true
+    }
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    store: &AppStore,
+    preferred_adapter: Option<&str>,
+) -> tauri::Result<(Menu<tauri::Wry>, &'static str)> {
+    let settings = store.load_settings();
+    let labels = tray_strings_for_lang(&settings.language);
+    let adapters = windows_net::list_adapters().unwrap_or_default();
+    let active = pick_active_adapter(&adapters, preferred_adapter);
+
+    let menu = Menu::new(app)?;
+
+    let status_text = format_tray_status_line(active, &labels);
+    let status_item = MenuItem::with_id(app, "status", status_text, false, None::<&str>)?;
+    menu.append(&status_item)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+
+    // Up to 5 favorite presets for one-click switching without opening the main window
+    let all_presets = store.list_all_presets();
+    let mut fav_added = 0usize;
+    for fav_id in settings.favorite_ids.iter().take(5) {
+        if let Some(preset) = all_presets.iter().find(|p| &p.id == fav_id) {
+            let is_active = active
+                .map(|a| is_preset_active_on_adapter(preset, a))
+                .unwrap_or(false);
+            let marker = if is_active { "✓" } else { "★" };
+            let proto_suffix = match preset.protocol {
+                DnsProtocol::Doh => "DoH",
+                DnsProtocol::Dot => "DoT",
+                DnsProtocol::Doq => "DoQ",
+                _ => preset.primary.as_str(),
+            };
+            let label = format!("{} {} ({})", marker, preset.name, proto_suffix);
+            let id = format!("fav:{}", preset.id);
+            let item = MenuItem::with_id(app, id, label, true, None::<&str>)?;
+            menu.append(&item)?;
+            fav_added += 1;
+        }
+    }
+    if fav_added > 0 {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+
+    let reset_item = MenuItem::with_id(app, "reset_dhcp", labels.reset_dhcp, true, None::<&str>)?;
+    let flush_item = MenuItem::with_id(app, "flush", labels.flush, true, None::<&str>)?;
+    menu.append(&reset_item)?;
+    menu.append(&flush_item)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+
+    let show_item = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
+    menu.append(&show_item)?;
+    menu.append(&quit_item)?;
+
+    Ok((menu, labels.tooltip))
+}
+
+fn refresh_tray_menu_async(app: AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let preferred = state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let store = state.store.clone();
+        if let Ok((menu, tooltip)) = build_tray_menu(&app, &store, preferred.as_deref()) {
+            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                let _ = tray.set_menu(Some(menu));
+                let _ = tray.set_tooltip(Some(tooltip));
+            }
+        }
+    });
+}
+
+fn build_apply_request_from_preset(
+    adapter_name: String,
+    preset: &DnsPreset,
+    doh_allow_fallback: bool,
+) -> ApplyDnsRequest {
+    let is_v6_only = preset.primary.contains(':');
+    let ipv4_primary = if is_v6_only {
+        None
+    } else {
+        Some(preset.primary.clone())
+    };
+    let ipv4_secondary = if is_v6_only {
+        None
+    } else {
+        preset.secondary.clone()
+    };
+    let ipv6_primary = if is_v6_only {
+        Some(preset.primary.clone())
+    } else {
+        preset.ipv6_primary.clone()
+    };
+    let ipv6_secondary = if is_v6_only {
+        preset.secondary.clone()
+    } else {
+        preset.ipv6_secondary.clone()
+    };
+    let doh_url = if preset.protocol == DnsProtocol::Doh {
+        preset.doh_url.clone()
+    } else {
+        None
+    };
+
+    ApplyDnsRequest {
+        adapter_name,
+        ipv4_primary,
+        ipv4_secondary,
+        ipv6_primary: ipv6_primary.clone(),
+        ipv6_secondary,
+        ipv4_reset_dhcp: false,
+        ipv6_reset_dhcp: !is_v6_only && ipv6_primary.is_none(),
+        doh_url,
+        doh_allow_fallback: Some(doh_allow_fallback),
+        clear_doh_ips: Vec::new(),
+        label: preset.name.clone(),
+    }
+}
+
+fn handle_tray_quick_action(app: AppHandle, action_id: String) {
+    std::thread::spawn(move || {
+        if !windows_net::is_admin() {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            let _ = app.emit("tray-action-result", serde_json::json!({
+                "ok": false,
+                "needsAdmin": true,
+                "message": "托盘快捷切换 DNS 需要管理员权限，请点击提权重启"
+            }));
+            return;
+        }
+
+        let state = app.state::<AppState>();
+        let store = state.store.clone();
+        let settings = store.load_settings();
+        let preferred = state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
+        let adapters = match windows_net::list_adapters() {
+            Ok(a) => a,
+            Err(_) => return,
+        };
+        let Some(adapter) = pick_active_adapter(&adapters, preferred.as_deref()) else {
+            return;
+        };
+        let adapter_name = adapter.name.clone();
+
+        if action_id == "reset_dhcp" {
+            if settings.auto_backup_before_apply {
+                let _ = snapshot_adapter(
+                    &store,
+                    &adapter_name,
+                    "托盘快捷恢复 DHCP".to_string(),
+                    Some("DHCP 自动获取".to_string()),
+                );
+            }
+            if let Ok(outcome) = windows_net::reset_dns(&adapter_name) {
+                if outcome.ok && settings.auto_flush_cache {
+                    let _ = windows_net::flush_dns_cache();
+                }
+                let _ = app.emit("adapter-updated", serde_json::json!({
+                    "ok": outcome.ok,
+                    "message": outcome.message
+                }));
+            }
+            refresh_tray_menu_async(app);
+            return;
+        }
+
+        if let Some(preset_id) = action_id.strip_prefix("fav:") {
+            let presets = store.list_all_presets();
+            let Some(preset) = presets.into_iter().find(|p| p.id == preset_id) else {
+                return;
+            };
+            if settings.auto_backup_before_apply {
+                let _ = snapshot_adapter(
+                    &store,
+                    &adapter_name,
+                    format!("托盘切换至 {}", preset.name),
+                    Some(preset.primary.clone()),
+                );
+            }
+            let req = build_apply_request_from_preset(
+                adapter_name,
+                &preset,
+                settings.doh_allow_fallback,
+            );
+            if let Ok(outcome) = windows_net::apply_dns(&req) {
+                if outcome.ok && settings.auto_flush_cache {
+                    let _ = windows_net::flush_dns_cache();
+                }
+                let _ = app.emit("adapter-updated", serde_json::json!({
+                    "ok": outcome.ok,
+                    "message": outcome.message
+                }));
+            }
+            refresh_tray_menu_async(app);
+        }
+    });
+}
+
+fn snapshot_adapter(
+    store: &AppStore,
+    adapter_name: &str,
+    reason: String,
+    target_summary: Option<String>,
+) -> Result<(DnsSnapshot, Vec<DnsSnapshot>), String> {
     let adapters = windows_net::list_adapters()?;
     let target = adapters
         .into_iter()
         .find(|a| a.name == adapter_name)
         .ok_or_else(|| format!("未找到名为「{}」的网络适配器", adapter_name))?;
 
+    let (doh_enabled, doh_url) =
+        windows_net::detect_adapter_doh_state(&target.guid, &target.ipv4_dns, &target.ipv6_dns);
+    let (native_v4, native_v6) = windows_net::capture_native_interface_backup(&target.guid);
+
     let snap = DnsSnapshot {
         id: format!("snap-{:08x}", rand::random::<u32>()),
         created_at: Utc::now().to_rfc3339(),
         adapter_name: target.name,
+        adapter_guid: Some(target.guid),
         reason,
         ipv4_mode: target.ipv4_dns_mode,
         ipv4_dns: target.ipv4_dns,
         ipv6_mode: target.ipv6_dns_mode,
         ipv6_dns: target.ipv6_dns,
+        doh_enabled,
+        doh_url,
+        target_summary,
+        native_v4,
+        native_v6,
     };
-    store.add_snapshot(snap)
+    let all = store.add_snapshot(snap.clone())?;
+    Ok((snap, all))
+}
+
+fn apply_native_window_appearance(window: &tauri::WebviewWindow, resolved_theme: &str) {
+    let is_dark = resolved_theme == "dark";
+    let theme = if is_dark { Theme::Dark } else { Theme::Light };
+    let _ = window.set_theme(Some(theme));
+
+    #[cfg(windows)]
+    {
+        let env = windows_net::get_system_env();
+        if env.backdrop_material == "mica" {
+            let effect = if is_dark {
+                Effect::MicaDark
+            } else {
+                Effect::MicaLight
+            };
+            let _ = window.set_effects(EffectsBuilder::new().effect(effect).build());
+        }
+    }
+}
+
+#[tauri::command]
+fn sync_window_appearance(app: AppHandle, resolved_theme: String) {
+    if let Some(win) = app.get_webview_window("main") {
+        apply_native_window_appearance(&win, &resolved_theme);
+    }
+}
+
+#[tauri::command]
+fn show_main_window(window: tauri::WebviewWindow) {
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 #[tauri::command]
@@ -136,51 +530,133 @@ fn cancel_benchmark(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_active_adapter(app: AppHandle, state: State<'_, AppState>, adapter_name: String) {
+    if let Ok(mut guard) = state.selected_adapter.lock() {
+        *guard = Some(adapter_name);
+    }
+    refresh_tray_menu_async(app);
+}
+
+#[tauri::command]
+async fn verify_dns_connectivity(
+    target_ip: Option<String>,
+    doh_url: Option<String>,
+    domains: Vec<String>,
+) -> ConnectivityCheckResult {
+    benchmark::verify_connectivity(target_ip, doh_url, domains).await
+}
+
+#[tauri::command]
 async fn apply_dns(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: ApplyDnsRequest,
 ) -> Result<OperationOutcome, String> {
     let settings = state.store.load_settings();
     let store = state.store.clone();
-    let req_clone = request.clone();
+    if let Ok(mut guard) = state.selected_adapter.lock() {
+        *guard = Some(request.adapter_name.clone());
+    }
+    let mut req_clone = request.clone();
+    if req_clone.doh_allow_fallback.is_none() {
+        req_clone.doh_allow_fallback = Some(settings.doh_allow_fallback);
+    }
 
-    tokio::task::spawn_blocking(move || {
+    let outcome = tokio::task::spawn_blocking(move || {
+        let mut created_snap_id: Option<String> = None;
         if windows_net::is_admin() && settings.auto_backup_before_apply {
-            let reason = format!("切换至 {} 前自动备份", req_clone.label);
-            let _ = snapshot_adapter(&store, &req_clone.adapter_name, reason);
+            let reason = format!("切换至 {}", req_clone.label);
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(p4) = req_clone
+                .ipv4_primary
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                parts.push(p4.trim().to_string());
+            }
+            if let Some(s4) = req_clone
+                .ipv4_secondary
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                parts.push(s4.trim().to_string());
+            }
+            if parts.is_empty() {
+                if let Some(p6) = req_clone
+                    .ipv6_primary
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    parts.push(p6.trim().to_string());
+                }
+            }
+            let target_summary = if parts.is_empty() {
+                Some(req_clone.label.clone())
+            } else {
+                Some(parts.join(", "))
+            };
+            if let Ok((snap, _)) =
+                snapshot_adapter(&store, &req_clone.adapter_name, reason, target_summary)
+            {
+                created_snap_id = Some(snap.id);
+            }
         }
         let mut outcome = windows_net::apply_dns(&req_clone)?;
-        if outcome.ok && settings.auto_flush_cache {
-            let _ = windows_net::flush_dns_cache();
-            outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
+        if outcome.ok {
+            outcome.snapshot_id = created_snap_id;
+            if settings.auto_flush_cache {
+                let _ = windows_net::flush_dns_cache();
+                outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
+            }
         }
-        Ok(outcome)
+        Ok::<OperationOutcome, String>(outcome)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    refresh_tray_menu_async(app);
+    Ok(outcome)
 }
 
 #[tauri::command]
 async fn reset_dns(
+    app: AppHandle,
     state: State<'_, AppState>,
     adapter_name: String,
 ) -> Result<OperationOutcome, String> {
     let settings = state.store.load_settings();
     let store = state.store.clone();
+    if let Ok(mut guard) = state.selected_adapter.lock() {
+        *guard = Some(adapter_name.clone());
+    }
 
-    tokio::task::spawn_blocking(move || {
+    let outcome = tokio::task::spawn_blocking(move || {
+        let mut created_snap_id: Option<String> = None;
         if windows_net::is_admin() && settings.auto_backup_before_apply {
-            let _ = snapshot_adapter(&store, &adapter_name, "恢复 DHCP 前自动备份".to_string());
+            if let Ok((snap, _)) = snapshot_adapter(
+                &store,
+                &adapter_name,
+                "恢复 DHCP 自动获取".to_string(),
+                Some("DHCP 自动获取".to_string()),
+            ) {
+                created_snap_id = Some(snap.id);
+            }
         }
         let mut outcome = windows_net::reset_dns(&adapter_name)?;
-        if outcome.ok && settings.auto_flush_cache {
-            let _ = windows_net::flush_dns_cache();
-            outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
+        if outcome.ok {
+            outcome.snapshot_id = created_snap_id;
+            if settings.auto_flush_cache {
+                let _ = windows_net::flush_dns_cache();
+                outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
+            }
         }
-        Ok(outcome)
+        Ok::<OperationOutcome, String>(outcome)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    refresh_tray_menu_async(app);
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -248,7 +724,8 @@ async fn create_manual_snapshot(
 ) -> Result<Vec<DnsSnapshot>, String> {
     let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        snapshot_adapter(&store, &adapter_name, "手动创建快照".to_string())
+        snapshot_adapter(&store, &adapter_name, "手动创建快照".to_string(), None)
+            .map(|(_, all)| all)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -256,63 +733,100 @@ async fn create_manual_snapshot(
 
 #[tauri::command]
 async fn rollback_snapshot(
+    app: AppHandle,
     state: State<'_, AppState>,
     snapshot_id: String,
 ) -> Result<OperationOutcome, String> {
     let store = state.store.clone();
-    tokio::task::spawn_blocking(move || {
+    let settings = state.store.load_settings();
+    let outcome = tokio::task::spawn_blocking(move || {
         let snaps = store.load_snapshots();
         let snap = snaps
             .into_iter()
             .find(|s| s.id == snapshot_id)
             .ok_or_else(|| "未找到对应的配置快照".to_string())?;
 
-        if snap.ipv4_mode == DnsMode::Dhcp && snap.ipv6_mode == DnsMode::Dhcp {
-            let outcome = windows_net::reset_dns(&snap.adapter_name)?;
-            if outcome.ok {
-                let _ = windows_net::flush_dns_cache();
+        // v2.0 Primary rollback path: restore raw Win32 DNS_INTERFACE_SETTINGS3 directly if captured
+        if snap.native_v4.is_some() || snap.native_v6.is_some() {
+            let guid = snap.adapter_guid.clone().or_else(|| {
+                windows_net::list_adapters()
+                    .ok()
+                    .and_then(|list| list.into_iter().find(|a| a.name == snap.adapter_name))
+                    .map(|a| a.guid)
+            });
+            if let Some(guid_str) = guid.filter(|g| !g.trim().is_empty()) {
+                let native_outcome = windows_net::restore_native_interface_backup(
+                    &snap.adapter_name,
+                    &guid_str,
+                    snap.native_v4.as_ref(),
+                    snap.native_v6.as_ref(),
+                )?;
+                if native_outcome.ok {
+                    let _ = windows_net::flush_dns_cache();
+                }
+                return Ok(native_outcome);
             }
-            return Ok(outcome);
         }
+
+        // Legacy fallback for pre-v2.0 snapshots or older Windows 10 builds
+        let current_ips: Vec<String> = windows_net::list_adapters()
+            .ok()
+            .and_then(|list| list.into_iter().find(|a| a.name == snap.adapter_name))
+            .map(|a| a.ipv4_dns.into_iter().chain(a.ipv6_dns).collect())
+            .unwrap_or_default();
+
+        let ipv4_is_static = snap.ipv4_mode == DnsMode::Static && !snap.ipv4_dns.is_empty();
+        let ipv6_is_static = snap.ipv6_mode == DnsMode::Static && !snap.ipv6_dns.is_empty();
 
         let req = ApplyDnsRequest {
             adapter_name: snap.adapter_name.clone(),
-            ipv4_primary: if snap.ipv4_mode == DnsMode::Static {
+            ipv4_primary: if ipv4_is_static {
                 snap.ipv4_dns.first().cloned()
             } else {
                 None
             },
-            ipv4_secondary: if snap.ipv4_mode == DnsMode::Static {
+            ipv4_secondary: if ipv4_is_static {
                 snap.ipv4_dns.get(1).cloned()
             } else {
                 None
             },
-            ipv6_primary: if snap.ipv6_mode == DnsMode::Static {
+            ipv6_primary: if ipv6_is_static {
                 snap.ipv6_dns.first().cloned()
             } else {
                 None
             },
-            ipv6_secondary: if snap.ipv6_mode == DnsMode::Static {
+            ipv6_secondary: if ipv6_is_static {
                 snap.ipv6_dns.get(1).cloned()
             } else {
                 None
             },
-            doh_url: None,
+            ipv4_reset_dhcp: !ipv4_is_static,
+            ipv6_reset_dhcp: !ipv6_is_static,
+            doh_url: if snap.doh_enabled {
+                snap.doh_url.clone()
+            } else {
+                None
+            },
+            doh_allow_fallback: Some(settings.doh_allow_fallback),
+            clear_doh_ips: if !snap.doh_enabled {
+                current_ips
+            } else {
+                Vec::new()
+            },
             label: format!("快照 ({})", snap.reason),
         };
 
-        let outcome = if req.ipv4_primary.is_some() || req.ipv6_primary.is_some() {
-            windows_net::apply_dns(&req)?
-        } else {
-            windows_net::reset_dns(&snap.adapter_name)?
-        };
+        let outcome = windows_net::apply_dns(&req)?;
         if outcome.ok {
             let _ = windows_net::flush_dns_cache();
         }
-        Ok(outcome)
+        Ok::<OperationOutcome, String>(outcome)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    refresh_tray_menu_async(app);
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -330,8 +844,20 @@ async fn run_dns_lookup(
     server: String,
     server_label: String,
     protocol: DnsProtocol,
+    tls_server_name: Option<String>,
+    ecs: Option<String>,
 ) -> LookupResult {
-    diagnostics::lookup_domain(&domain, record_type, &server, &server_label, protocol, 3000).await
+    diagnostics::lookup_domain(
+        &domain,
+        record_type,
+        &server,
+        &server_label,
+        protocol,
+        tls_server_name.as_deref(),
+        ecs.as_deref(),
+        3500,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -339,6 +865,7 @@ async fn compare_dns_resolvers(
     domain: String,
     record_type: RecordType,
     adapter_name: Option<String>,
+    ecs: Option<String>,
 ) -> Vec<LookupResult> {
     let sys_ip = tokio::task::spawn_blocking(move || {
         let adapters = windows_net::list_adapters().ok()?;
@@ -357,7 +884,7 @@ async fn compare_dns_resolvers(
     .ok()
     .flatten();
 
-    diagnostics::compare_resolvers(&domain, record_type, sys_ip, 3000).await
+    diagnostics::compare_resolvers(&domain, record_type, sys_ip, ecs, 3500).await
 }
 
 #[tauri::command]
@@ -367,10 +894,17 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 
 #[tauri::command]
 fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    state.store.save_settings(&settings)
+    let was_enabled = state.store.load_settings().automation_enabled;
+    let saved = state.store.save_settings(&settings)?;
+    if saved.automation_enabled != was_enabled {
+        state.watcher_notify.notify_one();
+    }
+    refresh_tray_menu_async(app);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -378,36 +912,273 @@ fn clear_benchmark_cache(state: State<'_, AppState>) -> Result<(), String> {
     state.store.clear_cache()
 }
 
+// ── v2.0 Auto-Profile Network Sensing & Rules Commands ──
+
+#[tauri::command]
+async fn get_network_context(state: State<'_, AppState>) -> Result<NetworkContextSnapshot, String> {
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || net_watcher::inspect_network_context(&store, true))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_network_rules(state: State<'_, AppState>) -> Vec<NetworkRule> {
+    state.store.load_rules()
+}
+
+#[tauri::command]
+fn save_network_rule(
+    state: State<'_, AppState>,
+    rule: NetworkRule,
+) -> Result<Vec<NetworkRule>, String> {
+    let updated = state.store.save_rule(rule)?;
+    state.watcher_notify.notify_one();
+    Ok(updated)
+}
+
+#[tauri::command]
+fn delete_network_rule(
+    state: State<'_, AppState>,
+    rule_id: String,
+) -> Result<Vec<NetworkRule>, String> {
+    let rules = state.store.delete_rule(&rule_id)?;
+    state.watcher_notify.notify_one();
+    Ok(rules)
+}
+
+#[tauri::command]
+async fn evaluate_network_rules_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(NetworkContextSnapshot, Option<AutomationEventLog>), String> {
+    let store = state.store.clone();
+    let dedup = state.automation_dedup.clone();
+    let (ctx, evt) = tokio::task::spawn_blocking(move || {
+        net_watcher::evaluate_and_execute_rules(&store, true, &dedup)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(ref e) = evt {
+        if e.status == "applied" {
+            refresh_tray_menu_async(app.clone());
+        }
+        let _ = app.emit("automation-triggered", e);
+    }
+    Ok((ctx, evt))
+}
+
+#[tauri::command]
+fn list_automation_logs(state: State<'_, AppState>) -> Vec<AutomationEventLog> {
+    state.store.load_automation_logs()
+}
+
+#[tauri::command]
+fn clear_automation_logs(state: State<'_, AppState>) -> Result<(), String> {
+    state.store.clear_automation_logs()
+}
+
+// ── v2.0 Smart In-App Updater & External Browser Commands ──
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || windows_net::open_external_url(&url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn detect_update_route(
+    state: State<'_, AppState>,
+    route_mode: Option<String>,
+    mirror_url: Option<String>,
+) -> Result<UpdateNetworkProfile, String> {
+    let settings = state.store.load_settings();
+    let mode = route_mode.unwrap_or(settings.update_route_mode);
+    let mirror = mirror_url.unwrap_or(settings.update_mirror_url);
+    Ok(updater::detect_update_network_profile(&mode, &mirror).await)
+}
+
+#[tauri::command]
+async fn check_app_update(
+    state: State<'_, AppState>,
+    route_mode: Option<String>,
+    mirror_url: Option<String>,
+) -> Result<UpdateCheckResult, String> {
+    let settings = state.store.load_settings();
+    let mode = route_mode.unwrap_or(settings.update_route_mode);
+    let mirror = mirror_url.unwrap_or(settings.update_mirror_url);
+    updater::check_for_updates(&mode, &mirror).await
+}
+
+#[tauri::command]
+async fn download_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    github_download_url: String,
+    version: String,
+    route_mode: Option<String>,
+    mirror_url: Option<String>,
+) -> Result<DownloadedUpdateInfo, String> {
+    let settings = state.store.load_settings();
+    let mode = route_mode.unwrap_or(settings.update_route_mode);
+    let mirror = mirror_url.unwrap_or(settings.update_mirror_url);
+    let app_for_emit = app.clone();
+
+    updater::download_update_binary(
+        &github_download_url,
+        &version,
+        &mode,
+        &mirror,
+        move |prog| {
+            let _ = app_for_emit.emit("update-download-progress", prog);
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    downloaded_path: String,
+) -> Result<OperationOutcome, String> {
+    let outcome = tokio::task::spawn_blocking(move || {
+        updater::apply_downloaded_update_and_spawn(&downloaded_path)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if outcome.ok {
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            app_clone.exit(0);
+        });
+    }
+    Ok(outcome)
+}
+
 pub fn run() {
+    // Enforce single-instance on Windows: if already running (even hidden in tray),
+    // wake the existing window and exit cleanly.
+    let Some(instance_guard) = SingleInstanceGuard::try_acquire_or_wake() else {
+        return;
+    };
+    updater::cleanup_old_update_artifacts();
+
     let state = AppState::new();
+    let watcher_notify = state.watcher_notify.clone();
+    let watcher_dedup = state.automation_dedup.clone();
+    let initial_settings = state.store.load_settings();
+    let initial_theme = initial_settings.theme.clone();
+
     tauri::Builder::default()
         .manage(state)
-        .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "显示 RustDNS 主窗口", true, None::<&str>)?;
-            let flush_item = MenuItem::with_id(app, "flush", "刷新系统 DNS 缓存", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 RustDNS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &flush_item, &quit_item])?;
+        .setup(move |app| {
+            // Wake primary window when a second EXE launch signals the Win32 event
+            let app_for_wake = app.handle().clone();
+            instance_guard.spawn_wake_listener(move || {
+                if let Some(win) = app_for_wake.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+            });
+            // Keep mutex/event handles alive for the entire process lifetime
+            app.manage(instance_guard);
 
-            let mut builder = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("RustDNS — Windows DNS 测速与配置工具")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
+            // Register zero-polling Win32 IP/Route/WLAN callbacks + 1500ms debounced Auto-Profile engine
+            net_watcher::register_os_network_callbacks(watcher_notify.clone());
+            let app_for_watcher = app.handle().clone();
+            let store_for_watcher = app.state::<AppState>().store.clone();
+            tauri::async_runtime::spawn(async move {
+                // Initial evaluation shortly after startup
+                tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+                watcher_notify.notify_one();
+
+                loop {
+                    watcher_notify.notified().await;
+                    // 1500ms debounce loop to coalesce rapid Windows Wi-Fi/adapter/resume event bursts
+                    loop {
+                        tokio::select! {
+                            _ = watcher_notify.notified() => {
+                                continue;
+                            }
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(net_watcher::DEBOUNCE_MS)) => {
+                                break;
+                            }
                         }
                     }
-                    "flush" => {
-                        std::thread::spawn(|| {
-                            let _ = windows_net::flush_dns_cache();
-                        });
+
+                    let st = store_for_watcher.clone();
+                    let dd = watcher_dedup.clone();
+                    if let Ok((ctx, evt)) = tokio::task::spawn_blocking(move || {
+                        net_watcher::evaluate_and_execute_rules(&st, false, &dd)
+                    })
+                    .await
+                    {
+                        let _ = app_for_watcher.emit("network-context-updated", &ctx);
+                        if let Some(entry) = evt {
+                            if entry.status == "applied" {
+                                let _ = app_for_watcher.emit(
+                                    "adapter-updated",
+                                    serde_json::json!({
+                                        "ok": true,
+                                        "message": entry.message.clone()
+                                    }),
+                                );
+                                refresh_tray_menu_async(app_for_watcher.clone());
+                            }
+                            if matches!(entry.status.as_str(), "needs_admin" | "skipped_vpn" | "error") {
+                                if let Some(tray) = app_for_watcher.tray_by_id(TRAY_ID) {
+                                    let _ = tray.set_tooltip(Some(&entry.message));
+                                }
+                                #[cfg(windows)]
+                                if let Some(win) = app_for_watcher.get_webview_window("main") {
+                                    if let Ok(hwnd) = win.hwnd() {
+                                        windows_net::notify_automation(hwnd.0 as usize, &entry.message);
+                                    }
+                                }
+                            }
+                            let _ = app_for_watcher.emit("automation-triggered", &entry);
+                        }
                     }
-                    "quit" => {
-                        app.exit(0);
+                }
+            });
+
+            let store = app.state::<AppState>().store.clone();
+            let (menu, tooltip) = build_tray_menu(app.handle(), &store, None)?;
+
+            let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+                .menu(&menu)
+                .tooltip(tooltip)
+                .on_menu_event(|app, event| {
+                    let id = event.id.as_ref();
+                    match id {
+                        "show" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.unminimize();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "flush" => {
+                            std::thread::spawn(|| {
+                                let _ = windows_net::flush_dns_cache();
+                            });
+                        }
+                        "reset_dhcp" => {
+                            handle_tray_quick_action(app.clone(), id.to_string());
+                        }
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        other if other.starts_with("fav:") => {
+                            handle_tray_quick_action(app.clone(), other.to_string());
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -428,6 +1199,29 @@ pub fn run() {
                 builder = builder.icon(icon.clone());
             }
             let _ = builder.build(app);
+
+            if let Some(win) = app.get_webview_window("main") {
+                if initial_theme == "dark" || initial_theme == "light" {
+                    apply_native_window_appearance(&win, &initial_theme);
+                } else {
+                    #[cfg(windows)]
+                    {
+                        let env = windows_net::get_system_env();
+                        if env.backdrop_material == "mica" {
+                            let _ = win.set_effects(
+                                EffectsBuilder::new().effect(Effect::Mica).build(),
+                            );
+                        }
+                    }
+                }
+                let win_fallback = win.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+                    if !win_fallback.is_visible().unwrap_or(true) {
+                        let _ = win_fallback.show();
+                    }
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -441,12 +1235,16 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            sync_window_appearance,
+            show_main_window,
+            set_active_adapter,
             get_system_env,
             list_adapters,
             list_presets,
             get_benchmark_cache,
             start_benchmark,
             cancel_benchmark,
+            verify_dns_connectivity,
             apply_dns,
             reset_dns,
             flush_dns_cache,
@@ -464,7 +1262,67 @@ pub fn run() {
             get_settings,
             save_settings,
             clear_benchmark_cache,
+            get_network_context,
+            list_network_rules,
+            save_network_rule,
+            delete_network_rule,
+            evaluate_network_rules_now,
+            list_automation_logs,
+            clear_automation_logs,
+            open_external_url,
+            detect_update_route,
+            check_app_update,
+            download_app_update,
+            install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RustDNS application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_strings_switch_between_chinese_and_english() {
+        let zh = tray_strings_for_lang("zh");
+        assert!(zh.show.contains("显示"));
+        assert!(zh.reset_dhcp.contains("DHCP"));
+        assert!(zh.quit.contains("退出"));
+
+        let en = tray_strings_for_lang("en");
+        assert!(en.show.contains("Show"));
+        assert!(en.reset_dhcp.contains("DHCP"));
+        assert!(en.quit.contains("Quit"));
+    }
+
+    #[test]
+    fn tray_status_line_formats_adapter_and_doh_state() {
+        let adapter = AdapterInfo {
+            name: "以太网".to_string(),
+            description: "Realtek".to_string(),
+            guid: "{TEST}".to_string(),
+            if_index: 1,
+            adapter_type: "Ethernet".to_string(),
+            connected: true,
+            mac_address: "AA-BB-CC-DD-EE-FF".to_string(),
+            ipv4_addresses: vec!["192.168.1.2".to_string()],
+            ipv6_addresses: vec![],
+            ipv4_dns_mode: DnsMode::Static,
+            ipv4_dns: vec!["223.5.5.5".to_string()],
+            ipv6_dns_mode: DnsMode::Dhcp,
+            ipv6_dns: vec![],
+            doh_enabled: true,
+            dns_suffix: None,
+            gateway_ip: None,
+            gateway_mac: None,
+            wifi_ssid: None,
+            wifi_bssid: None,
+        };
+        let zh = tray_strings_for_lang("zh");
+        let line = format_tray_status_line(Some(&adapter), &zh);
+        assert!(line.contains("以太网"));
+        assert!(line.contains("223.5.5.5"));
+        assert!(line.contains("DoH"));
+    }
 }

@@ -1,5 +1,19 @@
-import { GitCompareArrows, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardCopy,
+  GitCompareArrows,
+  Search,
+  ShieldAlert,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ECS_PRESETS,
+  evaluateConsensus,
+  formatTtl,
+  generateSanitizedDiagnosticMarkdown,
+} from "../lib/format";
 import type { Dict } from "../lib/i18n";
 import type {
   AdapterInfo,
@@ -8,49 +22,82 @@ import type {
   LookupResult,
   RecordType,
 } from "../types/dns";
+import { Copyable } from "./Copyable";
+import { DetailDrawer } from "./DetailDrawer";
 
 interface DiagnosticsViewProps {
   dict: Dict;
   adapter: AdapterInfo | null;
   presets: DnsPreset[];
+  initialServerId?: string | null;
   onRunLookup: (
     domain: string,
     recordType: RecordType,
     server: string,
     serverLabel: string,
-    protocol: DnsProtocol
+    protocol: DnsProtocol,
+    tlsServerName?: string | null,
+    ecs?: string | null
   ) => Promise<LookupResult>;
   onCompareResolvers: (
     domain: string,
-    recordType: RecordType
+    recordType: RecordType,
+    ecs?: string | null
   ) => Promise<LookupResult[]>;
+  onCopied: (val: string) => void;
 }
 
-const RECORD_TYPES: RecordType[] = ["A", "AAAA", "CNAME", "MX", "TXT", "NS"];
+const RECORD_TYPES: RecordType[] = [
+  "A",
+  "AAAA",
+  "CNAME",
+  "MX",
+  "TXT",
+  "NS",
+  "PTR",
+  "SOA",
+  "SRV",
+  "CAA",
+  "HTTPS",
+];
 
 export function DiagnosticsView({
   dict,
   adapter,
   presets,
+  initialServerId,
   onRunLookup,
   onCompareResolvers,
+  onCopied,
 }: DiagnosticsViewProps) {
   const [domain, setDomain] = useState("www.baidu.com");
   const [recordType, setRecordType] = useState<RecordType>("A");
-  const [selectedServer, setSelectedServer] = useState<string>("SYSTEM");
+  const [selectedServer, setSelectedServer] = useState<string>(
+    initialServerId || "SYSTEM"
+  );
+  const [ecsSubnet, setEcsSubnet] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [singleResult, setSingleResult] = useState<LookupResult | null>(null);
   const [compareResults, setCompareResults] = useState<LookupResult[]>([]);
+  const [drawerLookup, setDrawerLookup] = useState<LookupResult | null>(null);
+
+  useEffect(() => {
+    if (initialServerId) {
+      setSelectedServer(initialServerId);
+    }
+  }, [initialServerId]);
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!domain.trim()) return;
     setLoading(true);
     setCompareResults([]);
+    setDrawerLookup(null);
     try {
       let srv = adapter?.ipv4Dns[0] ?? "223.5.5.5";
       let label = `${dict.diagSystemDefault} (${srv})`;
       let proto: DnsProtocol = "udp";
+      let sni: string | null = null;
 
       if (selectedServer !== "SYSTEM") {
         const preset = presets.find((p) => p.id === selectedServer);
@@ -61,9 +108,18 @@ export function DiagnosticsView({
               ? preset.dohUrl
               : preset.primary;
           label = preset.name;
+          sni = preset.tlsServerName ?? null;
         }
       }
-      const res = await onRunLookup(domain.trim(), recordType, srv, label, proto);
+      const res = await onRunLookup(
+        domain.trim(),
+        recordType,
+        srv,
+        label,
+        proto,
+        sni,
+        ecsSubnet.trim() || null
+      );
       setSingleResult(res);
     } finally {
       setLoading(false);
@@ -74,30 +130,48 @@ export function DiagnosticsView({
     if (!domain.trim()) return;
     setLoading(true);
     setSingleResult(null);
+    setDrawerLookup(null);
     try {
-      const list = await onCompareResolvers(domain.trim(), recordType);
+      const list = await onCompareResolvers(
+        domain.trim(),
+        recordType,
+        ecsSubnet.trim() || null
+      );
       setCompareResults(list);
     } finally {
       setLoading(false);
     }
   };
 
-  const compareConsensus = useMemo(() => {
-    if (compareResults.length < 2) return null;
-    const ipSets = compareResults
-      .filter((r) => !r.error && r.records.length > 0)
-      .map((r) =>
-        r.records
-          .filter((rec) => rec.recordType === recordType)
-          .map((rec) => rec.value)
-          .sort()
-          .join(",")
-      )
-      .filter(Boolean);
-    if (ipSets.length < 2) return null;
-    const unique = new Set(ipSets);
-    return unique.size === 1 ? "consistent" : "divergent";
-  }, [compareResults, recordType]);
+  const consensus = useMemo(
+    () => evaluateConsensus(compareResults, recordType),
+    [compareResults, recordType]
+  );
+
+  const handleCopySanitizedReport = async () => {
+    const md = generateSanitizedDiagnosticMarkdown({
+      domain: domain.trim(),
+      recordType,
+      ecs: ecsSubnet,
+      adapter,
+      singleResult,
+      compareResults,
+      consensus,
+    });
+    try {
+      await navigator.clipboard.writeText(md);
+      onCopied("脱敏 Markdown 诊断报告");
+    } catch {
+      // Fallback textarea copy
+      const ta = document.createElement("textarea");
+      ta.value = md;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      onCopied("脱敏 Markdown 诊断报告");
+    }
+  };
 
   return (
     <div className="sheet-inner">
@@ -105,28 +179,40 @@ export function DiagnosticsView({
         <div className="page-title-block">
           <h1 className="page-title">{dict.pageTitleDiagnostics}</h1>
           <p className="page-subtitle">
-            直接构造 RFC 1035 / DoH 报文查询指定节点，验证解析记录、TTL 与劫持差异
+            支持 DoH / DoT / DoQ、EDNS Client Subnet (ECS) 模拟、中文域名 (IDN) 与 PTR 反查
           </p>
         </div>
+        {(singleResult || compareResults.length > 0) && (
+          <div className="page-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={handleCopySanitizedReport}
+              title="自动隐藏本机内网 IP 和 MAC 地址，生成可发群或提 Issue 的 Markdown 报告"
+            >
+              <ClipboardCopy size={14} />
+              <span>复制脱敏诊断报告</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <form className="panel" onSubmit={handleLookup}>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(180px, 1.4fr) 120px minmax(180px, 1fr) auto auto",
-            gap: 12,
-            alignItems: "end",
-          }}
-        >
+        <div className="diag-form-grid">
           <div className="field">
-            <label htmlFor="diag-domain">{dict.diagDomainLabel}</label>
+            <label htmlFor="diag-domain">
+              {recordType === "PTR" ? "反查 IP 或 PTR 域名" : dict.diagDomainLabel}
+            </label>
             <input
               id="diag-domain"
               className="mono"
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
-              placeholder="github.com"
+              placeholder={
+                recordType === "PTR"
+                  ? "例如 223.5.5.5 或 1.1.1.1"
+                  : "例如 github.com 或 中国.cn"
+              }
             />
           </div>
 
@@ -157,7 +243,15 @@ export function DiagnosticsView({
               </option>
               {presets.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.protocol === "doh" ? "DoH" : p.primary})
+                  {p.name} (
+                  {p.protocol === "doh"
+                    ? "DoH"
+                    : p.protocol === "dot"
+                    ? "DoT"
+                    : p.protocol === "doq"
+                    ? "DoQ"
+                    : p.primary}
+                  )
                 </option>
               ))}
             </select>
@@ -184,6 +278,50 @@ export function DiagnosticsView({
             <span>{dict.diagCompareHijack}</span>
           </button>
         </div>
+
+        {/* ECS (RFC 7871) Subnet Simulation Row */}
+        <div className="ecs-row">
+          <div className="field" style={{ minWidth: 230 }}>
+            <label htmlFor="diag-ecs-preset">
+              EDNS Client Subnet (ECS 地域模拟)
+            </label>
+            <select
+              id="diag-ecs-preset"
+              value={
+                ECS_PRESETS.some((p) => p.value === ecsSubnet)
+                  ? ecsSubnet
+                  : "__custom__"
+              }
+              onChange={(e) => {
+                if (e.target.value !== "__custom__") {
+                  setEcsSubnet(e.target.value);
+                }
+              }}
+            >
+              {ECS_PRESETS.map((p) => (
+                <option key={p.value || "none"} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+              {!ECS_PRESETS.some((p) => p.value === ecsSubnet) && (
+                <option value="__custom__">自定义网段 ({ecsSubnet})</option>
+              )}
+            </select>
+          </div>
+
+          <div className="field" style={{ flex: 1 }}>
+            <label htmlFor="diag-ecs-input">
+              自定义子网 CIDR（可选，如 202.96.128.0/24 或 2400:3200::/56）
+            </label>
+            <input
+              id="diag-ecs-input"
+              className="mono"
+              value={ecsSubnet}
+              onChange={(e) => setEcsSubnet(e.target.value)}
+              placeholder="留空不携带 ECS；填入子网以排查 CDN 分省/分运营商调度异常"
+            />
+          </div>
+        </div>
       </form>
 
       {!singleResult && compareResults.length === 0 && (
@@ -197,7 +335,13 @@ export function DiagnosticsView({
               <h2 className="panel-title">
                 {singleResult.serverLabel} · {singleResult.domain} ({singleResult.queryType})
               </h2>
-              <div className="panel-sub mono">{singleResult.server}</div>
+              <div className="panel-sub mono">
+                <Copyable
+                  value={singleResult.server}
+                  onCopied={onCopied}
+                  titlePrefix={dict.clickToCopy}
+                />
+              </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
@@ -210,7 +354,7 @@ export function DiagnosticsView({
                 {singleResult.rcode}
               </span>
               {singleResult.latencyMs !== null && (
-                <span className="pill pill-neutral num">
+                <span className="pill pill-neutral num mono">
                   {singleResult.latencyMs.toFixed(1)} ms
                 </span>
               )}
@@ -235,12 +379,24 @@ export function DiagnosticsView({
                 <tbody>
                   {singleResult.records.map((rec, i) => (
                     <tr key={`${rec.name}-${rec.value}-${i}`}>
-                      <td className="mono">{rec.name}</td>
+                      <td className="mono">
+                        <Copyable
+                          value={rec.name}
+                          onCopied={onCopied}
+                          titlePrefix={dict.clickToCopy}
+                        />
+                      </td>
                       <td>
                         <span className="pill pill-neutral">{rec.recordType}</span>
                       </td>
-                      <td className="num mono">{rec.ttl} s</td>
-                      <td className="mono">{rec.value}</td>
+                      <td className="num mono">{formatTtl(rec.ttl)}</td>
+                      <td className="mono">
+                        <Copyable
+                          value={rec.value}
+                          onCopied={onCopied}
+                          titlePrefix={dict.clickToCopy}
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -252,81 +408,217 @@ export function DiagnosticsView({
 
       {compareResults.length > 0 && (
         <>
-          {compareConsensus && (
+          {consensus.overall !== "insufficient" && (
             <div
               className={`notice-bar ${
-                compareConsensus === "consistent" ? "positive" : "warning"
+                consensus.overall === "consistent"
+                  ? "positive"
+                  : consensus.overall === "anomaly"
+                  ? "danger"
+                  : "warning"
               }`}
             >
-              <span>
-                {compareConsensus === "consistent"
-                  ? dict.diagConsistent
-                  : dict.diagDivergent}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                {consensus.overall === "consistent" ? (
+                  <CheckCircle2 size={15} />
+                ) : consensus.overall === "anomaly" ? (
+                  <ShieldAlert size={15} />
+                ) : (
+                  <AlertTriangle size={15} />
+                )}
+                <span>
+                  {consensus.overall === "consistent"
+                    ? "各解析节点结果与加密 DoH 对照一致，未检测到劫持特征。"
+                    : consensus.overall === "anomaly"
+                    ? "检测到异常返回（环回/保留 IP 或查询失败），疑似存在 DNS 污染或本地拦截。"
+                    : "部分节点返回了不同网段 IP（可能为 CDN 就近调度，或存在非加密 DNS 劫持）。"}
+                </span>
               </span>
+              <span className="panel-sub">点击任意行查看完整记录抽屉</span>
             </div>
           )}
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>解析节点</th>
-                  <th>协议</th>
-                  <th>状态</th>
-                  <th className="num">{dict.diagLatency}</th>
-                  <th>解析结果</th>
-                </tr>
-              </thead>
-              <tbody>
-                {compareResults.map((item) => (
-                  <tr key={`${item.server}-${item.protocol}`}>
-                    <td>
-                      <div className="resolver-name">{item.serverLabel}</div>
-                      <div className="resolver-sub mono">{item.server}</div>
-                    </td>
-                    <td>
+          <div className="consensus-cards">
+            {compareResults.map((item) => {
+              const key = `${item.server}|${item.protocol}`;
+              const verdict = consensus.perServer.get(key) ?? {
+                status: "neutral" as const,
+                note: item.rcode,
+              };
+              const primaryRecords = item.records.slice(0, 2);
+              const extraCount = Math.max(0, item.records.length - 2);
+
+              return (
+                <div
+                  key={key}
+                  className={`consensus-row status-${verdict.status}`}
+                  onClick={() => setDrawerLookup(item)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDrawerLookup(item);
+                    }
+                  }}
+                >
+                  <div className="consensus-left">
+                    <div className="resolver-name">
+                      <span>{item.serverLabel}</span>
                       <span
                         className={`pill ${
-                          item.protocol === "doh"
-                            ? "pill-accent"
-                            : "pill-neutral"
+                          item.protocol === "doh" ? "pill-accent" : "pill-neutral"
                         }`}
                       >
                         {item.protocol.toUpperCase()}
                       </span>
-                    </td>
-                    <td>
-                      <span
-                        className={`pill ${
-                          item.rcode === "NOERROR"
-                            ? "pill-positive"
-                            : "pill-negative"
-                        }`}
-                      >
-                        {item.rcode}
-                      </span>
-                    </td>
-                    <td className="num mono">
+                    </div>
+                    <div className="resolver-sub mono">{item.server}</div>
+                  </div>
+
+                  <div className="consensus-mid mono">
+                    {item.error ? (
+                      <span style={{ color: "var(--negative)" }}>{item.error}</span>
+                    ) : primaryRecords.length > 0 ? (
+                      <div className="consensus-records">
+                        {primaryRecords.map((r, idx) => (
+                          <span key={`${r.value}-${idx}`} className="consensus-rec-chip">
+                            <Copyable
+                              value={r.value}
+                              display={`${r.recordType} ${r.value}`}
+                              onCopied={onCopied}
+                              titlePrefix={dict.clickToCopy}
+                            />
+                            <span className="consensus-ttl">{formatTtl(r.ttl)}</span>
+                          </span>
+                        ))}
+                        {extraCount > 0 && (
+                          <span className="pill pill-neutral">
+                            +{extraCount} 条
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="dash">无记录</span>
+                    )}
+                  </div>
+
+                  <div className="consensus-right">
+                    <span
+                      className={`pill ${
+                        verdict.status === "consensus"
+                          ? "pill-positive"
+                          : verdict.status === "anomaly"
+                          ? "pill-negative"
+                          : verdict.status === "divergent"
+                          ? "pill-warning"
+                          : "pill-neutral"
+                      }`}
+                    >
+                      {verdict.note}
+                    </span>
+                    <span className="consensus-latency mono num">
                       {item.latencyMs !== null
                         ? `${item.latencyMs.toFixed(1)} ms`
                         : "—"}
-                    </td>
-                    <td className="mono">
-                      {item.error
-                        ? item.error
-                        : item.records.length > 0
-                        ? item.records
-                            .map((r) => `${r.recordType}: ${r.value} (${r.ttl}s)`)
-                            .join(" · ")
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </span>
+                    <ChevronRight size={14} className="row-chevron" aria-hidden="true" />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </>
       )}
+
+      {/* Right-Sliding Lookup Detail Drawer (Item 5) */}
+      <DetailDrawer
+        open={Boolean(drawerLookup)}
+        title={drawerLookup?.serverLabel ?? ""}
+        subtitle={
+          drawerLookup
+            ? `${drawerLookup.domain} (${drawerLookup.queryType}) · ${drawerLookup.server}`
+            : undefined
+        }
+        badge={
+          drawerLookup && (
+            <span
+              className={`pill ${
+                drawerLookup.rcode === "NOERROR" ? "pill-positive" : "pill-negative"
+              }`}
+            >
+              {drawerLookup.rcode}
+            </span>
+          )
+        }
+        onClose={() => setDrawerLookup(null)}
+      >
+        {drawerLookup && (
+          <div className="drawer-sections">
+            <div className="drawer-card">
+              <div className="drawer-card-title">响应摘要</div>
+              <div className="kv-list">
+                <div className="kv-row">
+                  <span className="kv-key">目标服务器</span>
+                  <span className="kv-val">
+                    <Copyable
+                      value={drawerLookup.server}
+                      onCopied={onCopied}
+                      titlePrefix={dict.clickToCopy}
+                    />
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-key">传输协议</span>
+                  <span className="kv-val">{drawerLookup.protocol.toUpperCase()}</span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-key">解析耗时</span>
+                  <span className="kv-val mono">
+                    {drawerLookup.latencyMs !== null
+                      ? `${drawerLookup.latencyMs.toFixed(1)} ms`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-key">返回记录数</span>
+                  <span className="kv-val mono">{drawerLookup.records.length} 条</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="drawer-card">
+              <div className="drawer-card-title">完整解析记录（点击即复制）</div>
+              {drawerLookup.error ? (
+                <div className="notice-bar warning">{drawerLookup.error}</div>
+              ) : drawerLookup.records.length === 0 ? (
+                <div className="panel-sub">未返回任何解析记录。</div>
+              ) : (
+                <div className="drawer-records-list">
+                  {drawerLookup.records.map((rec, idx) => (
+                    <div key={`${rec.name}-${rec.value}-${idx}`} className="drawer-record-item">
+                      <div className="drawer-record-top">
+                        <span className="pill pill-neutral">{rec.recordType}</span>
+                        <span className="mono panel-sub">{formatTtl(rec.ttl)}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 13.5, marginTop: 4 }}>
+                        <Copyable
+                          value={rec.value}
+                          onCopied={onCopied}
+                          titlePrefix={dict.clickToCopy}
+                        />
+                      </div>
+                      <div className="mono panel-sub" style={{ marginTop: 2 }}>
+                        {rec.name}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </DetailDrawer>
     </div>
   );
 }

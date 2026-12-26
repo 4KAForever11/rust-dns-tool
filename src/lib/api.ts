@@ -2,15 +2,25 @@ import type {
   AdapterInfo,
   ApplyDnsRequest,
   AppSettings,
+  AutomationEventLog,
   BenchmarkConfig,
   BenchmarkProgressEvent,
   BenchmarkResult,
+  ConnectivityCheckResult,
   DnsPreset,
+  DnsProtocol,
   DnsSnapshot,
+  DownloadedUpdateInfo,
   LookupResult,
+  NetworkContextSnapshot,
+  NetworkRule,
   OperationOutcome,
   RecordType,
   SystemEnvInfo,
+  UpdateCheckResult,
+  UpdateDownloadProgressEvent,
+  UpdateNetworkProfile,
+  UpdateRouteMode,
 } from "../types/dns";
 
 function isTauriRuntime(): boolean {
@@ -39,6 +49,11 @@ const PREVIEW_ADAPTERS: AdapterInfo[] = [
     ipv6DnsMode: "dhcp",
     ipv6Dns: ["2400:3200::1"],
     dohEnabled: false,
+    dnsSuffix: "lan",
+    gatewayIp: "192.168.31.1",
+    gatewayMac: "8C-53-C3-91-04-B2",
+    wifiSsid: null,
+    wifiBssid: null,
   },
   {
     name: "WLAN",
@@ -213,6 +228,36 @@ const PREVIEW_PRESETS: DnsPreset[] = [
     isBuiltin: true,
     tags: ["DoH", "防劫持"],
   },
+  {
+    id: "builtin-dot-ali",
+    group: "加密 DNS (DoT / DoQ)",
+    name: "阿里 AliDNS DoT",
+    primary: "223.5.5.5",
+    secondary: "223.6.6.6",
+    ipv6Primary: "2400:3200::1",
+    ipv6Secondary: null,
+    dohUrl: "https://dns.alidns.com/dns-query",
+    tlsServerName: "dns.alidns.com",
+    protocol: "dot",
+    note: "RFC 7858 TLS:853 加密解析",
+    isBuiltin: true,
+    tags: ["DoT", "TLS"],
+  },
+  {
+    id: "builtin-doq-ali",
+    group: "加密 DNS (DoT / DoQ)",
+    name: "阿里 AliDNS DoQ",
+    primary: "223.5.5.5",
+    secondary: "223.6.6.6",
+    ipv6Primary: "2400:3200::1",
+    ipv6Secondary: null,
+    dohUrl: "https://dns.alidns.com/dns-query",
+    tlsServerName: "dns.alidns.com",
+    protocol: "doq",
+    note: "RFC 9250 QUIC:853 零队头阻塞加密解析",
+    isBuiltin: true,
+    tags: ["DoQ", "QUIC"],
+  },
 ];
 
 const PREVIEW_RESULTS: Record<string, BenchmarkResult> = {
@@ -317,9 +362,53 @@ const PREVIEW_RESULTS: Record<string, BenchmarkResult> = {
     target: "https://dns.alidns.com/dns-query",
     protocol: "doh",
     avgMs: 36.2,
-    minMs: 32.0,
-    maxMs: 41.8,
+    minMs: 14.2,
+    maxMs: 78.8,
     jitterMs: 4.5,
+    firstMs: 78.8,
+    warmAvgMs: 14.9,
+    cdnTcpMs: 19.4,
+    suspectedPollution: false,
+    successCount: 3,
+    totalCount: 3,
+    lossPercent: 0,
+    resolvedIps: ["183.2.172.177"],
+    rcode: "NOERROR",
+    error: null,
+    testedAt: "2026-12-26T00:55:00Z",
+  },
+  "builtin-dot-ali": {
+    presetId: "builtin-dot-ali",
+    target: "223.5.5.5 (dns.alidns.com)",
+    protocol: "dot",
+    avgMs: 28.4,
+    minMs: 12.6,
+    maxMs: 58.2,
+    jitterMs: 3.1,
+    firstMs: 58.2,
+    warmAvgMs: 13.5,
+    cdnTcpMs: 18.9,
+    suspectedPollution: false,
+    successCount: 3,
+    totalCount: 3,
+    lossPercent: 0,
+    resolvedIps: ["183.2.172.177"],
+    rcode: "NOERROR",
+    error: null,
+    testedAt: "2026-12-26T00:55:00Z",
+  },
+  "builtin-doq-ali": {
+    presetId: "builtin-doq-ali",
+    target: "223.5.5.5 (dns.alidns.com)",
+    protocol: "doq",
+    avgMs: 24.6,
+    minMs: 11.8,
+    maxMs: 49.0,
+    jitterMs: 2.8,
+    firstMs: 49.0,
+    warmAvgMs: 12.4,
+    cdnTcpMs: 19.1,
+    suspectedPollution: false,
     successCount: 3,
     totalCount: 3,
     lossPercent: 0,
@@ -397,21 +486,36 @@ const PREVIEW_RESULTS: Record<string, BenchmarkResult> = {
 const PREVIEW_SNAPSHOTS: DnsSnapshot[] = [
   {
     id: "snap-1",
-    createdAt: "2026-12-26T00:42:10Z",
+    createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     adapterName: "以太网",
-    reason: "切换至 阿里 AliDNS 前自动备份",
+    reason: "切换至 阿里 AliDNS",
     ipv4Mode: "dhcp",
     ipv4Dns: ["192.168.31.1"],
     ipv6Mode: "dhcp",
     ipv6Dns: [],
+    targetSummary: "223.5.5.5, 223.6.6.6",
+  },
+  {
+    id: "snap-2",
+    createdAt: new Date(Date.now() - 48 * 60 * 1000).toISOString(),
+    adapterName: "以太网",
+    reason: "切换至 腾讯 DNSPod",
+    ipv4Mode: "static",
+    ipv4Dns: ["114.114.114.114", "114.114.115.115"],
+    ipv6Mode: "dhcp",
+    ipv6Dns: [],
+    targetSummary: "119.29.29.29, 119.28.28.28",
   },
 ];
 
 let previewSettings: AppSettings = {
-  theme: "light",
+  theme: "system",
   language: "zh",
   benchmark: {
     testDomain: "www.baidu.com",
+    scenario: "cn",
+    antiCache: false,
+    checkCdnTcp443: false,
     rounds: 3,
     timeoutMs: 1500,
     concurrency: 24,
@@ -420,19 +524,116 @@ let previewSettings: AppSettings = {
   minimizeToTray: false,
   autoFlushCache: true,
   autoBackupBeforeApply: true,
+  dohAllowFallback: true,
+  safeApplyEnabled: true,
+  favoriteIds: [
+    "builtin-ali",
+    "builtin-dnspod",
+    "builtin-cloudflare",
+    "builtin-doh-ali",
+  ],
+  automationEnabled: true,
+  updateRouteMode: "auto",
+  updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
 };
+
+let previewRules: NetworkRule[] = [
+  {
+    id: "rule-home",
+    name: "家里光纤宽带",
+    enabled: true,
+    priority: 10,
+    targetAdapter: null,
+    matcher: { kind: "gatewayMac", value: "8C-53-C3-91-04-B2" },
+    action: { kind: "applyPreset", presetId: "builtin-doh-ali" },
+    skipIfVpnActive: true,
+  },
+  {
+    id: "rule-office",
+    name: "公司内网办公",
+    enabled: true,
+    priority: 20,
+    targetAdapter: null,
+    matcher: { kind: "dnsSuffix", value: "corp.internal" },
+    action: { kind: "resetDhcp", presetId: null },
+    skipIfVpnActive: true,
+  },
+];
+
+let previewAutoLogs: AutomationEventLog[] = [
+  {
+    id: "auto-1",
+    timestamp: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+    ruleId: "rule-home",
+    ruleName: "家里光纤宽带",
+    adapterName: "以太网",
+    status: "applied",
+    message: "自动规则「家里光纤宽带」已生效：已将「以太网」DNS 切换为 阿里 DoH",
+  },
+];
 
 let previewCustomPresets: DnsPreset[] = [];
 
 export const api = {
+  isDesktop(): boolean {
+    return isTauriRuntime();
+  },
+
+  async syncWindowAppearance(resolvedTheme: "light" | "dark"): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("sync_window_appearance", { resolvedTheme });
+    }
+  },
+
+  async showMainWindow(): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("show_main_window");
+    }
+  },
+
+  async windowMinimize(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().minimize();
+  },
+
+  async windowToggleMaximize(): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    return win.isMaximized();
+  },
+
+  async windowIsMaximized(): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    return getCurrentWindow().isMaximized();
+  },
+
+  async windowClose(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().close();
+  },
+
+  async onWindowResized(cb: () => void): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    return getCurrentWindow().onResized(() => cb());
+  },
+
   async getSystemEnv(): Promise<SystemEnvInfo> {
     if (isTauriRuntime()) return tauriInvoke("get_system_env");
     return {
       isAdmin: true,
-      windowsVersion: "Windows 10 Pro 22H2",
-      windowsBuild: 19045,
-      dohSupported: false,
-      appVersion: "1.0.0",
+      windowsVersion: "Windows 11 Pro 24H2",
+      windowsBuild: 26100,
+      dohSupported: true,
+      nativeDnsApiSupported: true,
+      backdropMaterial: "mica",
+      appVersion: "2.0.0",
+      repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
 
@@ -485,6 +686,7 @@ export const api = {
       ok: true,
       message: `预览模式：已模拟将「${request.adapterName}」DNS 切换为 ${request.label}`,
       detail: null,
+      snapshotId: "snap-1",
     };
   },
 
@@ -494,6 +696,7 @@ export const api = {
       ok: true,
       message: `预览模式：已模拟恢复「${adapterName}」为 DHCP 自动获取`,
       detail: null,
+      snapshotId: "snap-1",
     };
   },
 
@@ -554,12 +757,66 @@ export const api = {
     return PREVIEW_SNAPSHOTS.filter((s) => s.id !== snapshotId);
   },
 
+  async setActiveAdapter(adapterName: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("set_active_adapter", { adapterName });
+    }
+  },
+
+  async verifyDnsConnectivity(
+    targetIp: string | null,
+    dohUrl: string | null,
+    domains: string[] = []
+  ): Promise<ConnectivityCheckResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("verify_dns_connectivity", {
+        targetIp,
+        dohUrl,
+        domains,
+      });
+    }
+    return {
+      ok: true,
+      passed: 3,
+      total: 3,
+      avgMs: 14.2,
+      probes: [
+        { domain: "www.baidu.com", ok: true, latencyMs: 11.4, resolvedIp: "183.2.172.177", error: null },
+        { domain: "www.qq.com", ok: true, latencyMs: 13.8, resolvedIp: "183.47.126.15", error: null },
+        { domain: "www.bing.com", ok: true, latencyMs: 17.4, resolvedIp: "202.89.233.100", error: null },
+      ],
+    };
+  },
+
+  async onAdapterUpdated(
+    cb: (payload: { ok: boolean; message: string }) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<{ ok: boolean; message: string }>("adapter-updated", (e) =>
+      cb(e.payload)
+    );
+  },
+
+  async onTrayActionResult(
+    cb: (payload: { ok: boolean; needsAdmin?: boolean; message: string }) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<{ ok: boolean; needsAdmin?: boolean; message: string }>(
+      "tray-action-result",
+      (e) => cb(e.payload)
+    );
+  },
+
   async runDnsLookup(
     domain: string,
     recordType: RecordType,
     server: string,
     serverLabel: string,
-    protocol: "udp" | "tcp" | "doh"
+    protocol: DnsProtocol,
+    tlsServerName?: string | null,
+    ecs?: string | null
   ): Promise<LookupResult> {
     if (isTauriRuntime()) {
       return tauriInvoke("run_dns_lookup", {
@@ -568,6 +825,8 @@ export const api = {
         server,
         serverLabel,
         protocol,
+        tlsServerName: tlsServerName ?? null,
+        ecs: ecs ?? null,
       });
     }
     return {
@@ -590,13 +849,15 @@ export const api = {
   async compareDnsResolvers(
     domain: string,
     recordType: RecordType,
-    adapterName: string | null
+    adapterName: string | null,
+    ecs?: string | null
   ): Promise<LookupResult[]> {
     if (isTauriRuntime()) {
       return tauriInvoke("compare_dns_resolvers", {
         domain,
         recordType,
         adapterName,
+        ecs: ecs ?? null,
       });
     }
     return [
@@ -660,5 +921,214 @@ export const api = {
 
   async clearBenchmarkCache(): Promise<void> {
     if (isTauriRuntime()) return tauriInvoke("clear_benchmark_cache");
+  },
+
+  // ── v2.0 Auto-Profile Network Sensing & Rules ──
+
+  async getNetworkContext(): Promise<NetworkContextSnapshot> {
+    if (isTauriRuntime()) return tauriInvoke("get_network_context");
+    return {
+      capturedAt: new Date().toISOString(),
+      vpnActive: false,
+      vpnAdapters: [],
+      systemProxy: null,
+      primaryInterface: {
+        adapterName: "以太网",
+        adapterGuid: "{A8F32B19-74C1-4E2A-9D41-3C8E71B409F2}",
+        adapterType: "Ethernet",
+        ipv4Addresses: ["192.168.31.108"],
+        dnsSuffix: "lan",
+        gatewayIp: "192.168.31.1",
+        gatewayMac: "8C-53-C3-91-04-B2",
+        wifiSsid: null,
+        wifiBssid: null,
+      },
+      interfaces: [
+        {
+          adapterName: "以太网",
+          adapterGuid: "{A8F32B19-74C1-4E2A-9D41-3C8E71B409F2}",
+          adapterType: "Ethernet",
+          ipv4Addresses: ["192.168.31.108"],
+          dnsSuffix: "lan",
+          gatewayIp: "192.168.31.1",
+          gatewayMac: "8C-53-C3-91-04-B2",
+          wifiSsid: null,
+          wifiBssid: null,
+        },
+      ],
+      matchedRuleId: "rule-home",
+      matchedRuleName: "家里光纤宽带",
+    };
+  },
+
+  async listNetworkRules(): Promise<NetworkRule[]> {
+    if (isTauriRuntime()) return tauriInvoke("list_network_rules");
+    return [...previewRules];
+  },
+
+  async saveNetworkRule(rule: NetworkRule): Promise<NetworkRule[]> {
+    if (isTauriRuntime()) return tauriInvoke("save_network_rule", { rule });
+    const id = rule.id || `rule-${Math.random().toString(16).slice(2, 8)}`;
+    const next = { ...rule, id };
+    previewRules = [
+      ...previewRules.filter((r) => r.id !== id),
+      next,
+    ].sort((a, b) => a.priority - b.priority);
+    return [...previewRules];
+  },
+
+  async deleteNetworkRule(ruleId: string): Promise<NetworkRule[]> {
+    if (isTauriRuntime()) return tauriInvoke("delete_network_rule", { ruleId });
+    previewRules = previewRules.filter((r) => r.id !== ruleId);
+    return [...previewRules];
+  },
+
+  async evaluateNetworkRulesNow(): Promise<
+    [NetworkContextSnapshot, AutomationEventLog | null]
+  > {
+    if (isTauriRuntime()) return tauriInvoke("evaluate_network_rules_now");
+    const ctx = await this.getNetworkContext();
+    return [ctx, previewAutoLogs[0] ?? null];
+  },
+
+  async listAutomationLogs(): Promise<AutomationEventLog[]> {
+    if (isTauriRuntime()) return tauriInvoke("list_automation_logs");
+    return [...previewAutoLogs];
+  },
+
+  async clearAutomationLogs(): Promise<void> {
+    if (isTauriRuntime()) return tauriInvoke("clear_automation_logs");
+    previewAutoLogs = [];
+  },
+
+  async onNetworkContextUpdated(
+    cb: (ctx: NetworkContextSnapshot) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<NetworkContextSnapshot>("network-context-updated", (e) =>
+      cb(e.payload)
+    );
+  },
+
+  async onAutomationTriggered(
+    cb: (entry: AutomationEventLog) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<AutomationEventLog>("automation-triggered", (e) =>
+      cb(e.payload)
+    );
+  },
+
+  // ── v2.0 Smart In-App Updater & External Browser ──
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("open_external_url", { url });
+    } else if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
+
+  async detectUpdateRoute(
+    routeMode?: UpdateRouteMode,
+    mirrorUrl?: string
+  ): Promise<UpdateNetworkProfile> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("detect_update_route", {
+        routeMode: routeMode ?? null,
+        mirrorUrl: mirrorUrl ?? null,
+      });
+    }
+    const mirror = mirrorUrl || "https://gh-proxy.gdpicp.top/";
+    return {
+      systemProxy: null,
+      tunActive: false,
+      tunAdapters: [],
+      countryCode: "CN",
+      isChinaIp: true,
+      chosenRoute: routeMode === "direct" ? "direct_github" : "mirror",
+      chosenRouteLabel:
+        routeMode === "direct"
+          ? "强制 GitHub 官方直连"
+          : "检测到中国大陆 IP · 自动使用加速站 (gh-proxy.gdpicp.top)",
+      mirrorUrl: mirror,
+    };
+  },
+
+  async checkAppUpdate(
+    routeMode?: UpdateRouteMode,
+    mirrorUrl?: string
+  ): Promise<UpdateCheckResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("check_app_update", {
+        routeMode: routeMode ?? null,
+        mirrorUrl: mirrorUrl ?? null,
+      });
+    }
+    const network = await this.detectUpdateRoute(routeMode, mirrorUrl);
+    return {
+      currentVersion: "2.0.0",
+      latestVersion: "2.0.0",
+      hasUpdate: false,
+      releaseName: "RustDNS v2.0.0",
+      releaseNotes:
+        "- 原生 Win32 SetInterfaceDnsSettings 零黑窗原子写入与快照回滚\n- 网络环境感知与规则自动切换 (Auto-Profile)\n- 智能路由在线更新中心（支持系统代理 / TUN / gh-proxy 加速站）",
+      publishedAt: new Date().toISOString(),
+      htmlUrl: "https://github.com/4KAForever11/rust-dns-tool/releases",
+      assetName: "RustDNS-v2.0.0-windows-x64-portable.exe",
+      assetSize: 8011776,
+      githubDownloadUrl:
+        "https://github.com/4KAForever11/rust-dns-tool/releases/download/v2.0.0/RustDNS-v2.0.0-windows-x64-portable.exe",
+      resolvedDownloadUrl:
+        "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/v2.0.0/RustDNS-v2.0.0-windows-x64-portable.exe",
+      network,
+    };
+  },
+
+  async downloadAppUpdate(
+    githubDownloadUrl: string,
+    version: string,
+    routeMode?: UpdateRouteMode,
+    mirrorUrl?: string
+  ): Promise<DownloadedUpdateInfo> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("download_app_update", {
+        githubDownloadUrl,
+        version,
+        routeMode: routeMode ?? null,
+        mirrorUrl: mirrorUrl ?? null,
+      });
+    }
+    return {
+      version,
+      filePath: `C:\\Temp\\RustDNS-v${version}-windows-x64-portable.exe`,
+      fileSize: 8011776,
+      sha256OrNote: "PE 签名校验通过 (7.64 MB)",
+      routeUsed: "检测到中国大陆 IP · 自动使用加速站 (gh-proxy.gdpicp.top)",
+    };
+  },
+
+  async installAppUpdate(downloadedPath: string): Promise<OperationOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("install_app_update", { downloadedPath });
+    }
+    return {
+      ok: true,
+      message: "预览模式：已模拟替换并重启新版 RustDNS",
+      detail: downloadedPath,
+    };
+  },
+
+  async onUpdateDownloadProgress(
+    cb: (evt: UpdateDownloadProgressEvent) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<UpdateDownloadProgressEvent>(
+      "update-download-progress",
+      (e) => cb(e.payload)
+    );
   },
 };

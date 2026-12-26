@@ -1,6 +1,6 @@
 [package]
 name = "rust-dns-tool"
-version = "1.0.0"
+version = "2.0.0"
 description = "Modern, high-performance Windows DNS benchmark, switcher, and diagnostics utility written in Rust."
 authors = ["4KAForever11"]
 license = "MIT"
@@ -19,27 +19,37 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sha2 = "0.11"
+semver = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "process"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2", "stream", "socks"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 rand = "0.8"
 dirs = "6"
+idna = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
     "Win32_NetworkManagement_Dns",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_SystemInformation",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_Globalization",
 ] }
 winreg = "0.55"

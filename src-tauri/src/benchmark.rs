@@ -1,10 +1,16 @@
-use crate::dns_protocol::{query_doh, query_tcp, query_udp};
-use crate::models::{BenchmarkConfig, BenchmarkResult, DnsPreset, DnsProtocol};
+use crate::dns_protocol::{
+    is_polluted_or_bogon_ip, query_doh, query_doq_rounds, query_dot_rounds, query_tcp, query_udp,
+};
+use crate::models::{
+    BenchmarkConfig, BenchmarkResult, ConnectivityCheckResult, ConnectivityProbeItem, DnsPreset,
+    DnsProtocol, RecordType,
+};
 use chrono::Utc;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +19,8 @@ pub struct LatencyStats {
     pub min_ms: Option<f64>,
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
+    pub first_ms: Option<f64>,
+    pub warm_avg_ms: Option<f64>,
     pub success_count: u8,
     pub total_count: u8,
     pub loss_percent: f64,
@@ -20,6 +28,47 @@ pub struct LatencyStats {
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+pub fn scenario_domains(scenario: &str, custom_domain: &str) -> Vec<String> {
+    let fallback = if custom_domain.trim().is_empty() {
+        "www.baidu.com"
+    } else {
+        custom_domain.trim()
+    };
+    match scenario {
+        "domestic" => vec![
+            "www.baidu.com".to_string(),
+            "www.qq.com".to_string(),
+            "www.taobao.com".to_string(),
+        ],
+        "dev" => vec![
+            "github.com".to_string(),
+            "api.github.com".to_string(),
+            "registry.npmjs.org".to_string(),
+        ],
+        "gaming" => vec![
+            "store.steampowered.com".to_string(),
+            "api.steampowered.com".to_string(),
+            "steamcommunity.com".to_string(),
+        ],
+        "streaming" => vec![
+            "www.bilibili.com".to_string(),
+            "www.youtube.com".to_string(),
+            "www.netflix.com".to_string(),
+        ],
+        "antipollution" => vec![
+            "www.google.com".to_string(),
+            "github.com".to_string(),
+            "cloudflare.com".to_string(),
+        ],
+        _ => vec![fallback.to_string()],
+    }
+}
+
+pub fn make_anti_cache_domain(base: &str) -> String {
+    let nonce: u32 = rand::random();
+    format!("nc{:06x}.{}", nonce & 0x00ff_ffff, base.trim().trim_end_matches('.'))
 }
 
 pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
@@ -33,22 +82,26 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
             min_ms: None,
             max_ms: None,
             jitter_ms: None,
+            first_ms: None,
+            warm_avg_ms: None,
             success_count: 0,
             total_count: total,
             loss_percent: 100.0,
         };
     }
 
+    let first_ms = Some(round1(samples_ms[0]));
+    let warm_avg_ms = if samples_ms.len() >= 2 {
+        let warm = &samples_ms[1..];
+        Some(round1(warm.iter().sum::<f64>() / (warm.len() as f64)))
+    } else {
+        None
+    };
+
     let sum: f64 = samples_ms.iter().sum();
     let avg = sum / (samples_ms.len() as f64);
-    let min = samples_ms
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min);
-    let max = samples_ms
-        .iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, f64::max);
+    let min = samples_ms.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = samples_ms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
     let jitter = if samples_ms.len() < 2 {
         0.0
@@ -62,6 +115,8 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
         min_ms: Some(round1(min)),
         max_ms: Some(round1(max)),
         jitter_ms: Some(round1(jitter)),
+        first_ms,
+        warm_avg_ms,
         success_count: success,
         total_count: total,
         loss_percent,
@@ -77,6 +132,16 @@ pub fn build_doh_http_client(timeout_ms: u64) -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+async fn probe_cdn_tcp443(ip_str: &str, timeout: Duration) -> Option<f64> {
+    let ip: IpAddr = ip_str.trim().parse().ok()?;
+    let target = SocketAddr::new(ip, 443);
+    let started = Instant::now();
+    match tokio::time::timeout(timeout, TcpStream::connect(target)).await {
+        Ok(Ok(_stream)) => Some(round1(started.elapsed().as_secs_f64() * 1000.0)),
+        _ => None,
+    }
+}
+
 pub async fn probe_preset(
     preset: &DnsPreset,
     config: &BenchmarkConfig,
@@ -84,17 +149,30 @@ pub async fn probe_preset(
 ) -> BenchmarkResult {
     let rounds = config.rounds.clamp(1, 10);
     let base_timeout = Duration::from_millis(config.timeout_ms.clamp(300, 10_000));
-    let fast_first_timeout = Duration::from_millis(config.timeout_ms.clamp(300, 1100));
-    let domain = if config.test_domain.trim().is_empty() {
-        "www.baidu.com"
-    } else {
-        config.test_domain.trim()
-    };
+    let fast_first_timeout = Duration::from_millis(config.timeout_ms.clamp(300, 1400));
+
+    let base_domains = scenario_domains(&config.scenario, &config.test_domain);
+    let round_domains: Vec<String> = (0..rounds as usize)
+        .map(|i| {
+            let base = &base_domains[i % base_domains.len()];
+            if config.anti_cache && i > 0 {
+                // Keep Round 0 clean so we still capture real resolved CDN IPs!
+                make_anti_cache_domain(base)
+            } else {
+                base.clone()
+            }
+        })
+        .collect();
 
     let target = match preset.protocol {
         DnsProtocol::Doh => preset
             .doh_url
             .clone()
+            .unwrap_or_else(|| preset.primary.clone()),
+        DnsProtocol::Dot | DnsProtocol::Doq => preset
+            .tls_server_name
+            .clone()
+            .map(|h| format!("{} ({})", preset.primary, h))
             .unwrap_or_else(|| preset.primary.clone()),
         _ => preset.primary.clone(),
     };
@@ -104,77 +182,166 @@ pub async fn probe_preset(
     let mut last_rcode: Option<String> = None;
     let mut last_err: Option<String> = None;
 
-    for round_idx in 0..rounds {
-        let timeout = if round_idx == 0 {
-            fast_first_timeout
-        } else {
-            base_timeout
-        };
-
-        let attempt = match preset.protocol {
-            DnsProtocol::Doh => {
-                if let Some(url) = &preset.doh_url {
-                    query_doh(http_client, url, domain, config.query_type, timeout).await
+    match preset.protocol {
+        DnsProtocol::Dot | DnsProtocol::Doq => match preset.primary.trim().parse::<IpAddr>() {
+            Ok(ip) => {
+                let sni = preset.tls_server_name.as_deref();
+                let res = if preset.protocol == DnsProtocol::Dot {
+                    query_dot_rounds(
+                        ip,
+                        853,
+                        sni,
+                        &round_domains,
+                        config.query_type,
+                        None,
+                        base_timeout,
+                    )
+                    .await
                 } else {
-                    Err(crate::dns_protocol::DnsProtoError::Network(
-                        "未配置 DoH URL".to_string(),
-                    ))
-                }
-            }
-            DnsProtocol::Tcp => match preset.primary.trim().parse::<IpAddr>() {
-                Ok(ip) => query_tcp(ip, 53, domain, config.query_type, timeout).await,
-                Err(_) => Err(crate::dns_protocol::DnsProtoError::Network(format!(
-                    "无效 IP: {}",
-                    preset.primary
-                ))),
-            },
-            DnsProtocol::Udp => match preset.primary.trim().parse::<IpAddr>() {
-                Ok(ip) => {
-                    let udp_res = query_udp(ip, 53, domain, config.query_type, timeout).await;
-                    match udp_res {
-                        Ok((parsed, ms)) if !parsed.truncated => Ok((parsed, ms)),
-                        // Fallback to TCP if truncated or UDP blocked on first probe
-                        _ => query_tcp(ip, 53, domain, config.query_type, timeout).await,
+                    query_doq_rounds(
+                        ip,
+                        853,
+                        sni,
+                        &round_domains,
+                        config.query_type,
+                        None,
+                        base_timeout,
+                    )
+                    .await
+                };
+                match res {
+                    Ok(pairs) => {
+                        for (idx, (parsed, ms)) in pairs.into_iter().enumerate() {
+                            last_rcode = Some(parsed.rcode_name);
+                            let valid_rcode = parsed.rcode == 0
+                                || (config.anti_cache && idx > 0 && parsed.rcode == 3);
+                            if valid_rcode {
+                                samples.push(ms);
+                                if resolved_ips.is_empty() {
+                                    resolved_ips = parsed
+                                        .records
+                                        .into_iter()
+                                        .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
+                                        .map(|r| r.value)
+                                        .take(4)
+                                        .collect();
+                                }
+                            } else {
+                                last_err = Some(format!(
+                                    "DNS RCODE: {}",
+                                    last_rcode.as_deref().unwrap_or("ERR")
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        last_err = Some(e.to_string());
                     }
                 }
-                Err(_) => Err(crate::dns_protocol::DnsProtoError::Network(format!(
-                    "无效 IP: {}",
-                    preset.primary
-                ))),
-            },
-        };
-
-        match attempt {
-            Ok((parsed, ms)) => {
-                last_rcode = Some(parsed.rcode_name);
-                if parsed.rcode == 0 {
-                    samples.push(ms);
-                    if resolved_ips.is_empty() {
-                        resolved_ips = parsed
-                            .records
-                            .into_iter()
-                            .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
-                            .map(|r| r.value)
-                            .take(4)
-                            .collect();
-                    }
-                } else {
-                    last_err = Some(format!("DNS RCODE: {}", last_rcode.as_deref().unwrap_or("ERR")));
-                }
             }
-            Err(e) => {
-                last_err = Some(e.to_string());
-                // Fast-fail clearly unreachable resolver on round 0 after 1 retry check if >1 round
-                if round_idx == 0 && rounds >= 3 {
-                    // Try one more time with full timeout before giving up completely
-                    continue;
-                }
-                if round_idx == 1 && samples.is_empty() {
-                    break;
+            Err(_) => {
+                last_err = Some(format!("无效 IP: {}", preset.primary));
+            }
+        },
+        _ => {
+            // For DoH, build a fresh client per preset only if we want accurate cold-start measurement
+            // on Round 0 while reusing HTTP/2 on Rounds 1..N!
+            let doh_client = if preset.protocol == DnsProtocol::Doh {
+                Some(build_doh_http_client(config.timeout_ms))
+            } else {
+                None
+            };
+            let active_http = doh_client.as_ref().unwrap_or(http_client);
+
+            for (round_idx, domain) in round_domains.iter().enumerate() {
+                let timeout = if round_idx == 0 {
+                    fast_first_timeout
+                } else {
+                    base_timeout
+                };
+
+                let attempt = match preset.protocol {
+                    DnsProtocol::Doh => {
+                        if let Some(url) = &preset.doh_url {
+                            query_doh(active_http, url, domain, config.query_type, timeout).await
+                        } else {
+                            Err(crate::dns_protocol::DnsProtoError::Network(
+                                "未配置 DoH URL".to_string(),
+                            ))
+                        }
+                    }
+                    DnsProtocol::Tcp => match preset.primary.trim().parse::<IpAddr>() {
+                        Ok(ip) => query_tcp(ip, 53, domain, config.query_type, timeout).await,
+                        Err(_) => Err(crate::dns_protocol::DnsProtoError::Network(format!(
+                            "无效 IP: {}",
+                            preset.primary
+                        ))),
+                    },
+                    DnsProtocol::Udp => match preset.primary.trim().parse::<IpAddr>() {
+                        Ok(ip) => {
+                            let udp_res =
+                                query_udp(ip, 53, domain, config.query_type, timeout).await;
+                            match udp_res {
+                                Ok(ok) => Ok(ok),
+                                Err(_) => {
+                                    query_tcp(ip, 53, domain, config.query_type, timeout).await
+                                }
+                            }
+                        }
+                        Err(_) => Err(crate::dns_protocol::DnsProtoError::Network(format!(
+                            "无效 IP: {}",
+                            preset.primary
+                        ))),
+                    },
+                    DnsProtocol::Dot | DnsProtocol::Doq => unreachable!(),
+                };
+
+                match attempt {
+                    Ok((parsed, ms)) => {
+                        last_rcode = Some(parsed.rcode_name);
+                        let valid_rcode = parsed.rcode == 0
+                            || (config.anti_cache && round_idx > 0 && parsed.rcode == 3);
+                        if valid_rcode {
+                            samples.push(ms);
+                            if resolved_ips.is_empty() {
+                                resolved_ips = parsed
+                                    .records
+                                    .into_iter()
+                                    .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
+                                    .map(|r| r.value)
+                                    .take(4)
+                                    .collect();
+                            }
+                        } else {
+                            last_err = Some(format!(
+                                "DNS RCODE: {}",
+                                last_rcode.as_deref().unwrap_or("ERR")
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        last_err = Some(e.to_string());
+                        if round_idx == 1 && samples.is_empty() {
+                            break;
+                        }
+                    }
                 }
             }
         }
     }
+
+    let suspected_pollution = resolved_ips.iter().any(|ip| is_polluted_or_bogon_ip(ip));
+
+    // Optional CDN scheduling quality check: real TCP:443 connect time to the first clean resolved IP
+    let cdn_tcp_ms = if config.check_cdn_tcp443 && !suspected_pollution {
+        if let Some(first_ip) = resolved_ips.first() {
+            probe_cdn_tcp443(first_ip, Duration::from_millis(1500)).await
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     let stats = compute_stats(&samples, rounds);
     BenchmarkResult {
@@ -185,6 +352,10 @@ pub async fn probe_preset(
         min_ms: stats.min_ms,
         max_ms: stats.max_ms,
         jitter_ms: stats.jitter_ms,
+        first_ms: stats.first_ms,
+        warm_avg_ms: stats.warm_avg_ms,
+        cdn_tcp_ms,
+        suspected_pollution,
         success_count: stats.success_count,
         total_count: stats.total_count,
         loss_percent: stats.loss_percent,
@@ -260,20 +431,138 @@ where
     results
 }
 
+/// Safe Apply connectivity probe: verifies 3 baseline domains against the newly applied DNS
+/// (via DoH if configured, else UDP/TCP:53).
+pub async fn verify_connectivity(
+    target_ip: Option<String>,
+    doh_url: Option<String>,
+    domains: Vec<String>,
+) -> ConnectivityCheckResult {
+    let check_domains = if domains.is_empty() {
+        vec![
+            "www.baidu.com".to_string(),
+            "www.qq.com".to_string(),
+            "www.bing.com".to_string(),
+        ]
+    } else {
+        domains
+    };
+
+    let timeout = Duration::from_millis(2200);
+    let http_client = Arc::new(build_doh_http_client(2200));
+    let mut handles = Vec::with_capacity(check_domains.len());
+
+    for domain in check_domains {
+        let ip_opt = target_ip.clone();
+        let doh_opt = doh_url.clone();
+        let client = http_client.clone();
+
+        handles.push(tokio::spawn(async move {
+            let res = if let Some(url) = doh_opt.as_deref().filter(|s| !s.trim().is_empty()) {
+                query_doh(&client, url, &domain, RecordType::A, timeout).await
+            } else if let Some(ip_s) = ip_opt.as_deref().filter(|s| !s.trim().is_empty()) {
+                match ip_s.trim().parse::<IpAddr>() {
+                    Ok(ip) => query_udp(ip, 53, &domain, RecordType::A, timeout).await,
+                    Err(_) => Err(crate::dns_protocol::DnsProtoError::Network(format!(
+                        "无效目标 IP: {}",
+                        ip_s
+                    ))),
+                }
+            } else {
+                Err(crate::dns_protocol::DnsProtoError::Network(
+                    "无可用探活目标".to_string(),
+                ))
+            };
+
+            match res {
+                Ok((parsed, ms)) if parsed.rcode == 0 && !parsed.records.is_empty() => {
+                    let first_ip = parsed
+                        .records
+                        .into_iter()
+                        .find(|r| r.record_type == "A" || r.record_type == "AAAA")
+                        .map(|r| r.value);
+                    ConnectivityProbeItem {
+                        domain,
+                        ok: true,
+                        latency_ms: Some(round1(ms)),
+                        resolved_ip: first_ip,
+                        error: None,
+                    }
+                }
+                Ok((parsed, ms)) => ConnectivityProbeItem {
+                    domain,
+                    ok: false,
+                    latency_ms: Some(round1(ms)),
+                    resolved_ip: None,
+                    error: Some(format!("异常响应: {}", parsed.rcode_name)),
+                },
+                Err(e) => ConnectivityProbeItem {
+                    domain,
+                    ok: false,
+                    latency_ms: None,
+                    resolved_ip: None,
+                    error: Some(e.to_string()),
+                },
+            }
+        }));
+    }
+
+    let mut probes = Vec::with_capacity(handles.len());
+    for h in handles {
+        if let Ok(item) = h.await {
+            probes.push(item);
+        }
+    }
+
+    let total = probes.len();
+    let passed = probes.iter().filter(|p| p.ok).count();
+    let ok_latencies: Vec<f64> = probes
+        .iter()
+        .filter(|p| p.ok)
+        .filter_map(|p| p.latency_ms)
+        .collect();
+    let avg_ms = if ok_latencies.is_empty() {
+        None
+    } else {
+        Some(round1(
+            ok_latencies.iter().sum::<f64>() / (ok_latencies.len() as f64),
+        ))
+    };
+
+    ConnectivityCheckResult {
+        ok: passed > 0,
+        passed,
+        total,
+        avg_ms,
+        probes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn computes_stats_for_valid_samples() {
-        let stats = compute_stats(&[10.0, 20.0, 15.0], 3);
+    fn computes_stats_including_cold_start_and_warm_reuse() {
+        let stats = compute_stats(&[60.0, 12.0, 14.0], 3);
         assert_eq!(stats.success_count, 3);
         assert_eq!(stats.total_count, 3);
         assert_eq!(stats.loss_percent, 0.0);
-        assert!((stats.avg_ms.unwrap() - 15.0).abs() < 0.001);
-        assert!((stats.min_ms.unwrap() - 10.0).abs() < 0.001);
-        assert!((stats.max_ms.unwrap() - 20.0).abs() < 0.001);
-        assert!((stats.jitter_ms.unwrap() - 7.5).abs() < 0.001);
+        assert_eq!(stats.first_ms, Some(60.0));
+        assert_eq!(stats.warm_avg_ms, Some(13.0));
+        assert!((stats.min_ms.unwrap() - 12.0).abs() < 0.001);
+        assert!((stats.max_ms.unwrap() - 60.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn resolves_scenario_domain_packs_and_anti_cache_subdomain() {
+        assert_eq!(scenario_domains("dev", "").len(), 3);
+        assert!(scenario_domains("gaming", "")[0].contains("steampowered"));
+        assert_eq!(scenario_domains("custom", "example.org"), vec!["example.org"]);
+
+        let cold = make_anti_cache_domain("www.baidu.com");
+        assert!(cold.starts_with("nc"));
+        assert!(cold.ends_with(".www.baidu.com"));
     }
 
     #[test]
@@ -282,11 +571,12 @@ mod tests {
         assert_eq!(partial.success_count, 1);
         assert!((partial.loss_percent - 75.0).abs() < 0.001);
         assert_eq!(partial.jitter_ms, Some(0.0));
+        assert_eq!(partial.warm_avg_ms, None);
 
         let empty = compute_stats(&[], 3);
         assert_eq!(empty.success_count, 0);
         assert_eq!(empty.avg_ms, None);
-        assert_eq!(empty.jitter_ms, None);
+        assert_eq!(empty.first_ms, None);
         assert!((empty.loss_percent - 100.0).abs() < 0.001);
     }
 

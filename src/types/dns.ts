@@ -1,6 +1,25 @@
-export type DnsProtocol = "udp" | "tcp" | "doh";
+export type DnsProtocol = "udp" | "tcp" | "doh" | "dot" | "doq";
 export type DnsMode = "dhcp" | "static" | "unknown";
-export type RecordType = "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS";
+export type BenchmarkScenario =
+  | "cn"
+  | "dev"
+  | "gaming"
+  | "streaming"
+  | "pollution"
+  | "custom";
+
+export type RecordType =
+  | "A"
+  | "AAAA"
+  | "CNAME"
+  | "MX"
+  | "TXT"
+  | "NS"
+  | "PTR"
+  | "SOA"
+  | "SRV"
+  | "CAA"
+  | "HTTPS";
 
 export interface DnsPreset {
   id: string;
@@ -11,6 +30,7 @@ export interface DnsPreset {
   ipv6Primary: string | null;
   ipv6Secondary: string | null;
   dohUrl: string | null;
+  tlsServerName?: string | null;
   protocol: DnsProtocol;
   note: string;
   isBuiltin: boolean;
@@ -19,6 +39,9 @@ export interface DnsPreset {
 
 export interface BenchmarkConfig {
   testDomain: string;
+  scenario: BenchmarkScenario;
+  antiCache: boolean;
+  checkCdnTcp443: boolean;
   rounds: number;
   timeoutMs: number;
   concurrency: number;
@@ -33,6 +56,10 @@ export interface BenchmarkResult {
   minMs: number | null;
   maxMs: number | null;
   jitterMs: number | null;
+  firstMs?: number | null;
+  warmAvgMs?: number | null;
+  cdnTcpMs?: number | null;
+  suspectedPollution?: boolean;
   successCount: number;
   totalCount: number;
   lossPercent: number;
@@ -46,6 +73,22 @@ export interface BenchmarkProgressEvent {
   done: number;
   total: number;
   result: BenchmarkResult;
+}
+
+export interface ConnectivityProbeItem {
+  domain: string;
+  ok: boolean;
+  latencyMs: number | null;
+  resolvedIp: string | null;
+  error: string | null;
+}
+
+export interface ConnectivityCheckResult {
+  ok: boolean;
+  passed: number;
+  total: number;
+  avgMs: number | null;
+  probes: ConnectivityProbeItem[];
 }
 
 export interface AdapterInfo {
@@ -63,17 +106,26 @@ export interface AdapterInfo {
   ipv6DnsMode: DnsMode;
   ipv6Dns: string[];
   dohEnabled: boolean;
+  dnsSuffix?: string | null;
+  gatewayIp?: string | null;
+  gatewayMac?: string | null;
+  wifiSsid?: string | null;
+  wifiBssid?: string | null;
 }
 
 export interface DnsSnapshot {
   id: string;
   createdAt: string;
   adapterName: string;
+  adapterGuid?: string | null;
   reason: string;
   ipv4Mode: DnsMode;
   ipv4Dns: string[];
   ipv6Mode: DnsMode;
   ipv6Dns: string[];
+  dohEnabled?: boolean;
+  dohUrl?: string | null;
+  targetSummary?: string | null;
 }
 
 export interface DnsRecordItem {
@@ -95,13 +147,23 @@ export interface LookupResult {
   error: string | null;
 }
 
+export type ThemeMode = "system" | "light" | "dark";
+
+export type UpdateRouteMode = "auto" | "direct" | "mirror";
+
 export interface AppSettings {
-  theme: "light" | "dark";
+  theme: ThemeMode;
   language: "zh" | "en";
   benchmark: BenchmarkConfig;
   minimizeToTray: boolean;
   autoFlushCache: boolean;
   autoBackupBeforeApply: boolean;
+  dohAllowFallback: boolean;
+  safeApplyEnabled: boolean;
+  favoriteIds: string[];
+  automationEnabled: boolean;
+  updateRouteMode: UpdateRouteMode;
+  updateMirrorUrl: string;
 }
 
 export interface SystemEnvInfo {
@@ -109,7 +171,119 @@ export interface SystemEnvInfo {
   windowsVersion: string;
   windowsBuild: number;
   dohSupported: boolean;
+  nativeDnsApiSupported?: boolean;
+  backdropMaterial: "mica" | "solid" | string;
   appVersion: string;
+  repoUrl?: string;
+}
+
+// ── v2.0 Auto-Profile Network Sensing & Rules ──
+
+export type MatcherKind =
+  | "ssid"
+  | "bssid"
+  | "gatewayMac"
+  | "dnsSuffix"
+  | "adapterName";
+
+export interface NetworkMatcher {
+  kind: MatcherKind;
+  value: string;
+}
+
+export type ActionKind = "applyPreset" | "resetDhcp" | "enableLocalProxy";
+
+export interface ProfileAction {
+  kind: ActionKind;
+  presetId?: string | null;
+}
+
+export interface NetworkRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  targetAdapter?: string | null;
+  matcher: NetworkMatcher;
+  action: ProfileAction;
+  skipIfVpnActive: boolean;
+}
+
+export interface ObservedNetworkInterface {
+  adapterName: string;
+  adapterGuid: string;
+  adapterType: string;
+  ipv4Addresses: string[];
+  dnsSuffix: string | null;
+  gatewayIp: string | null;
+  gatewayMac: string | null;
+  wifiSsid: string | null;
+  wifiBssid: string | null;
+}
+
+export interface NetworkContextSnapshot {
+  capturedAt: string;
+  vpnActive: boolean;
+  vpnAdapters: string[];
+  systemProxy: string | null;
+  primaryInterface: ObservedNetworkInterface | null;
+  interfaces: ObservedNetworkInterface[];
+  matchedRuleId: string | null;
+  matchedRuleName: string | null;
+}
+
+export interface AutomationEventLog {
+  id: string;
+  timestamp: string;
+  ruleId: string | null;
+  ruleName: string;
+  adapterName: string;
+  status: "applied" | "skipped_vpn" | "needs_admin" | "already_active" | "error" | string;
+  message: string;
+}
+
+// ── v2.0 Smart In-App Updater ──
+
+export interface UpdateNetworkProfile {
+  systemProxy: string | null;
+  tunActive: boolean;
+  tunAdapters: string[];
+  countryCode: string | null;
+  isChinaIp: boolean;
+  chosenRoute: "proxy_github" | "tun_github" | "mirror" | "direct_github" | string;
+  chosenRouteLabel: string;
+  mirrorUrl: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  htmlUrl: string;
+  assetName: string | null;
+  assetSize: number | null;
+  githubDownloadUrl: string | null;
+  resolvedDownloadUrl: string | null;
+  network: UpdateNetworkProfile;
+}
+
+export interface UpdateDownloadProgressEvent {
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  routeUsed: string;
+  stage: "downloading" | "verifying" | "ready" | string;
+}
+
+export interface DownloadedUpdateInfo {
+  version: string;
+  filePath: string;
+  fileSize: number;
+  sha256OrNote: string;
+  routeUsed: string;
 }
 
 export interface ApplyDnsRequest {
@@ -118,7 +292,11 @@ export interface ApplyDnsRequest {
   ipv4Secondary: string | null;
   ipv6Primary: string | null;
   ipv6Secondary: string | null;
+  ipv4ResetDhcp?: boolean;
+  ipv6ResetDhcp?: boolean;
   dohUrl: string | null;
+  dohAllowFallback?: boolean;
+  clearDohIps?: string[];
   label: string;
 }
 
@@ -126,4 +304,5 @@ export interface OperationOutcome {
   ok: boolean;
   message: string;
   detail: string | null;
+  snapshotId?: string | null;
 }

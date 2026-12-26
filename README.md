@@ -6,7 +6,7 @@
 
 *从 [`dgdns`](https://github.com/4KAForever11/dgdns) 全面重构：Rust + Tokio 异步内核 · 原生 Win32 网卡读写 · IPv4 / IPv6 / DoH · 现代桌面界面*
 
-[![Version](https://img.shields.io/badge/version-1.0.0-1b6c80.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.0.0-1b6c80.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-blue.svg)](#安装与使用)
 [![Rust](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](#从源码构建)
@@ -55,7 +55,14 @@
 
 ### 方式 1：直接下载绿色单文件 EXE（推荐）
 
-前往 [Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载 `RustDNS-v1.0.0-windows-x64-portable.exe`，双击即可运行，无需安装 Python 或其他运行库（依赖 Windows 10/11 系统自带的 WebView2）。
+前往 [Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载 `RustDNS-v<版本号>-windows-x64-portable.exe`，双击即可运行，无需安装 Python 或其他运行库（依赖 Windows 10/11 系统自带的 WebView2）。
+
+### v2.0 使用说明
+
+- **关于 → 检查更新** 获取 GitHub 最新正式版。自动模式优先走 Windows 系统代理，其次沿用 TUN 的系统路由。两者都未启用时，通过 Cloudflare Trace 或 IPinfo 查询出口地区，CN 使用 [gh-proxy-next](https://gh-proxy.gdpicp.top/)，其他地区或未知地区先直连。也可手动选择 GitHub 或指定 HTTPS 加速站。
+- 加速站只负责传输文件。检查和下载时都需要访问 GitHub API 获取官方版本和 SHA-256。发布时使用标签 `v2.0.1` 对应文件名 `RustDNS-v2.0.1-windows-x64-portable.exe` 的格式。安装需要程序目录写权限。
+- **自动化** 按网络特征匹配规则，数字较小的优先级先执行。管理员模式可以自动切换，普通模式只提示。选择本地代理需要已运行的 IPv4 DNS 服务，程序会先向 `127.0.0.1:53` 查询 `example.com`，成功才切换 IPv4，IPv6 保持原样。
+- Windows 10 Build 19041 起使用原生 DNS 接口。双栈分两次写入，第二次失败会尝试恢复 IPv4。更早的版本保留隐藏的 netsh 兼容路径。
 
 ### 方式 2：从源码构建
 

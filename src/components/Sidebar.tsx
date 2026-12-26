@@ -1,16 +1,24 @@
 import {
   Activity,
   BookmarkCheck,
+  Info,
   Radar,
-  ShieldAlert,
-  ShieldCheck,
+  RotateCcw,
+  Shield,
   SlidersHorizontal,
+  Trash2,
+  Workflow,
 } from "lucide-react";
 import type { Dict } from "../lib/i18n";
 import type { SystemEnvInfo } from "../types/dns";
-import { BrandMark } from "./BrandMark";
 
-export type NavTab = "benchmark" | "presets" | "diagnostics" | "settings";
+export type NavTab =
+  | "benchmark"
+  | "presets"
+  | "diagnostics"
+  | "automation"
+  | "settings"
+  | "about";
 
 interface SidebarProps {
   active: NavTab;
@@ -18,7 +26,11 @@ interface SidebarProps {
   dict: Dict;
   env: SystemEnvInfo | null;
   snapshotCount: number;
-  onElevate: () => void;
+  ruleCount?: number;
+  hasUpdateBadge?: boolean;
+  hasAdapter: boolean;
+  onFlushCache: () => void;
+  onResetDhcp: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -29,7 +41,11 @@ export function Sidebar({
   dict,
   env,
   snapshotCount,
-  onElevate,
+  ruleCount = 0,
+  hasUpdateBadge = false,
+  hasAdapter,
+  onFlushCache,
+  onResetDhcp,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -49,15 +65,7 @@ export function Sidebar({
         className={`sidebar${mobileOpen ? " open" : ""}`}
         aria-label="Primary navigation"
       >
-        <div className="brand">
-          <BrandMark className="brand-mark" />
-          <div className="brand-text">
-            <div className="brand-name">{dict.appName}</div>
-            <div className="brand-scope">{dict.appScope}</div>
-          </div>
-        </div>
-
-        <nav className="nav-group" aria-label={dict.navGroupWork}>
+        <nav className="nav-group first" aria-label={dict.navGroupWork}>
           <div className="nav-group-label">{dict.navGroupWork}</div>
           <div className="nav-list">
             <button
@@ -90,6 +98,16 @@ export function Sidebar({
               <Radar />
               <span>{dict.navDiagnostics}</span>
             </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "automation" ? "page" : undefined}
+              onClick={() => choose("automation")}
+            >
+              <Workflow />
+              <span>{dict.navAutomation}</span>
+              {ruleCount > 0 && <span className="nav-count">{ruleCount}</span>}
+            </button>
           </div>
         </nav>
 
@@ -105,40 +123,58 @@ export function Sidebar({
               <SlidersHorizontal />
               <span>{dict.navSettings}</span>
             </button>
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "about" ? "page" : undefined}
+              onClick={() => choose("about")}
+            >
+              <Info />
+              <span>{dict.navAbout}</span>
+              {hasUpdateBadge && (
+                <span
+                  className="active-mini-dot"
+                  style={{ marginLeft: "auto" }}
+                  title="发现新版本"
+                />
+              )}
+            </button>
           </div>
         </nav>
 
         <div className="sidebar-footer">
-          <div className="priv-box">
-            <div className="priv-row">
-              <span className="priv-label">
-                <span
-                  className={`priv-dot ${env?.isAdmin ? "ok" : "warn"}`}
-                  aria-hidden="true"
-                />
-                {env?.isAdmin ? dict.adminBadge : dict.readOnlyBadge}
-              </span>
-              {env?.isAdmin ? (
-                <ShieldCheck size={14} color="var(--positive)" />
-              ) : (
-                <ShieldAlert size={14} color="var(--warning)" />
-              )}
-            </div>
-            <div className="priv-sub">
-              {env
-                ? `${env.windowsVersion.split("(")[0].trim()} · v${env.appVersion}`
-                : "Windows x64"}
-            </div>
-            {env && !env.isAdmin && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onElevate}
-                style={{ width: "100%" }}
-              >
-                {dict.elevateAction}
-              </button>
-            )}
+          <div className="nav-group-label" style={{ paddingLeft: 6 }}>
+            {dict.quickToolsLabel}
+          </div>
+          <button
+            type="button"
+            className="sidebar-action"
+            onClick={onFlushCache}
+            title="Ctrl+F"
+          >
+            <Trash2 size={14} />
+            <span>{dict.flushCache}</span>
+            <span className="kbd">^F</span>
+          </button>
+          <button
+            type="button"
+            className="sidebar-action"
+            onClick={onResetDhcp}
+            disabled={!hasAdapter}
+            title="Ctrl+R"
+          >
+            <RotateCcw size={14} />
+            <span>{dict.restoreDhcp}</span>
+            {env && !env.isAdmin && <Shield size={11} className="uac-shield" />}
+            <span className="kbd">^R</span>
+          </button>
+
+          <div className="sidebar-env-foot">
+            {env
+              ? `${env.windowsVersion.split("(")[0].trim()}${
+                  env.backdropMaterial === "mica" ? " · Mica" : ""
+                }`
+              : "Windows x64"}
           </div>
         </div>
       </aside>

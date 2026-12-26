@@ -1,28 +1,66 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AboutView } from "./components/AboutView";
+import { AutomationView } from "./components/AutomationView";
 import { BenchmarkView } from "./components/BenchmarkView";
+import { CommandPalette } from "./components/CommandPalette";
 import { DiagnosticsView } from "./components/DiagnosticsView";
 import { PresetsView } from "./components/PresetsView";
+import { SafeApplyBar, type SafeApplySession } from "./components/SafeApplyBar";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type NavTab } from "./components/Sidebar";
-import { ToastStack, type ToastMessage } from "./components/Toast";
-import { TopBar } from "./components/TopBar";
+import { TitleBar } from "./components/TitleBar";
+import {
+  ToastStack,
+  type ToastAction,
+  type ToastMessage,
+} from "./components/Toast";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
 import type {
   AdapterInfo,
   ApplyDnsRequest,
   AppSettings,
+  AutomationEventLog,
+  BenchmarkConfig,
   BenchmarkResult,
   DnsPreset,
   DnsSnapshot,
+  NetworkContextSnapshot,
+  NetworkRule,
   SystemEnvInfo,
+  ThemeMode,
 } from "./types/dns";
 
+function readCachedTheme(): ThemeMode {
+  try {
+    const v = localStorage.getItem("rustdns-theme");
+    if (v === "light" || v === "dark" || v === "system") return v;
+  } catch {
+    // ignore
+  }
+  return "system";
+}
+
+function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "light" || mode === "dark") return mode;
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: "light",
+  theme: readCachedTheme(),
   language: "zh",
   benchmark: {
     testDomain: "www.baidu.com",
+    scenario: "cn",
+    antiCache: false,
+    checkCdnTcp443: false,
     rounds: 3,
     timeoutMs: 1500,
     concurrency: 24,
@@ -31,11 +69,43 @@ const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: false,
   autoFlushCache: true,
   autoBackupBeforeApply: true,
+  dohAllowFallback: true,
+  safeApplyEnabled: true,
+  favoriteIds: [
+    "builtin-ali",
+    "builtin-dnspod",
+    "builtin-cloudflare",
+    "builtin-doh-ali",
+  ],
+  automationEnabled: true,
+  updateRouteMode: "auto",
+  updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
 };
 
+function initialTabFromHash(): NavTab {
+  if (typeof window === "undefined") return "benchmark";
+  const h = window.location.hash.replace(/^#/, "");
+  if (
+    h === "benchmark" ||
+    h === "presets" ||
+    h === "diagnostics" ||
+    h === "automation" ||
+    h === "settings" ||
+    h === "about"
+  ) {
+    return h;
+  }
+  return "benchmark";
+}
+
 export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>("benchmark");
+  const [activeTab, setActiveTab] = useState<NavTab>(initialTabFromHash);
+  const [aboutOpened, setAboutOpened] = useState(false);
+  useEffect(() => { if (activeTab === "about") setAboutOpened(true); }, [activeTab]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const [diagServerId, setDiagServerId] = useState<string | null>(null);
 
   const [env, setEnv] = useState<SystemEnvInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -46,6 +116,11 @@ export function App() {
   const [presets, setPresets] = useState<DnsPreset[]>([]);
   const [results, setResults] = useState<Record<string, BenchmarkResult>>({});
   const [snapshots, setSnapshots] = useState<DnsSnapshot[]>([]);
+  const [networkContext, setNetworkContext] =
+    useState<NetworkContextSnapshot | null>(null);
+  const [networkRules, setNetworkRules] = useState<NetworkRule[]>([]);
+  const [automationLogs, setAutomationLogs] = useState<AutomationEventLog[]>([]);
+  const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
@@ -53,29 +128,85 @@ export function App() {
   const [benchmarking, setBenchmarking] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [applying, setApplying] = useState(false);
+  const [safeApplySession, setSafeApplySession] =
+    useState<SafeApplySession | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const toastSeq = useRef(1);
-
   const dict = useMemo(() => getDict(settings.language), [settings.language]);
 
-  const pushToast = useCallback((kind: ToastMessage["kind"], text: string) => {
-    const id = toastSeq.current++;
-    setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
-  }, []);
+  const pushToast = useCallback(
+    (kind: ToastMessage["kind"], text: string, action?: ToastAction) => {
+      const id = toastSeq.current++;
+      setToasts((prev) => [...prev.slice(-3), { id, kind, text, action }]);
+      const ttl = action ? 6800 : 3200;
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, ttl);
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply light/dark theme to document root
+  const handleCopied = useCallback(
+    (value: string) => {
+      pushToast("info", `${dict.copiedPrefix} ${value}`);
+    },
+    [dict.copiedPrefix, pushToast]
+  );
+
+  // Sync theme (including live OS system preference tracking) & native Win11 Mica polarity
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", settings.theme);
+    const applyResolved = () => {
+      const resolved = resolveTheme(settings.theme);
+      const root = document.documentElement;
+      root.setAttribute("data-theme", resolved);
+      root.style.colorScheme = resolved;
+      root.style.backgroundColor = "";
+      try {
+        localStorage.setItem("rustdns-theme", settings.theme);
+      } catch {
+        // ignore
+      }
+      void api.syncWindowAppearance(resolved);
+    };
+
+    applyResolved();
+
+    if (settings.theme !== "system" || !window.matchMedia) return;
+    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyResolved();
+    mql.addEventListener("change", listener);
+    return () => mql.removeEventListener("change", listener);
   }, [settings.theme]);
+
+  useEffect(() => {
+    const mat =
+      api.isDesktop() && env?.backdropMaterial === "mica" ? "mica" : "solid";
+    document.documentElement.setAttribute("data-material", mat);
+  }, [env?.backdropMaterial]);
+
+  useEffect(() => {
+    let unlistenResize: (() => void) | null = null;
+    const syncMax = () => {
+      void api.windowIsMaximized().then(setMaximized);
+    };
+    syncMax();
+    void api.onWindowResized(syncMax).then((fn) => {
+      unlistenResize = fn;
+    });
+
+    const raf = requestAnimationFrame(() => {
+      void api.showMainWindow();
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (unlistenResize) unlistenResize();
+    };
+  }, []);
 
   const loadAdapters = useCallback(async () => {
     setLoadingAdapters(true);
@@ -93,25 +224,38 @@ export function App() {
     }
   }, [pushToast]);
 
-  // Initial hydration
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [sysEnv, appSettings, presetList, cacheMap, snapList] =
-          await Promise.all([
-            api.getSystemEnv(),
-            api.getSettings(),
-            api.listPresets(),
-            api.getBenchmarkCache(),
-            api.listSnapshots(),
-          ]);
+        const [
+          sysEnv,
+          appSettings,
+          presetList,
+          cacheMap,
+          snapList,
+          netCtx,
+          ruleList,
+          autoLogs,
+        ] = await Promise.all([
+          api.getSystemEnv(),
+          api.getSettings(),
+          api.listPresets(),
+          api.getBenchmarkCache(),
+          api.listSnapshots(),
+          api.getNetworkContext(),
+          api.listNetworkRules(),
+          api.listAutomationLogs(),
+        ]);
         if (!active) return;
         setEnv(sysEnv);
         setSettings(appSettings);
         setPresets(presetList);
         setResults(cacheMap);
         setSnapshots(snapList);
+        setNetworkContext(netCtx);
+        setNetworkRules(ruleList);
+        setAutomationLogs(autoLogs);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
       }
@@ -124,7 +268,6 @@ export function App() {
     };
   }, [loadAdapters, pushToast]);
 
-  // Subscribe to streaming benchmark progress events from Rust backend
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     api
@@ -148,6 +291,108 @@ export function App() {
     [adapters, selectedAdapter]
   );
 
+  // Sync active adapter selection to the Windows System Tray Quick Console
+  useEffect(() => {
+    if (selectedAdapter) {
+      void api.setActiveAdapter(selectedAdapter);
+    }
+  }, [selectedAdapter]);
+
+  const handleElevate = useCallback(async () => {
+    try {
+      const outcome = await api.relaunchAsAdmin();
+      pushToast(outcome.ok ? "info" : "err", outcome.message);
+    } catch (e) {
+      pushToast("err", `提权失败：${String(e)}`);
+    }
+  }, [pushToast]);
+
+  // Listen to System Tray quick switches & Auto-Profile OS network events
+  useEffect(() => {
+    let unlistenAdapter: (() => void) | null = null;
+    let unlistenTray: (() => void) | null = null;
+    let unlistenNetCtx: (() => void) | null = null;
+    let unlistenAutoEvt: (() => void) | null = null;
+
+    api
+      .onAdapterUpdated((payload) => {
+        void loadAdapters();
+        void api.listSnapshots().then(setSnapshots);
+        pushToast(payload.ok ? "ok" : "err", payload.message);
+      })
+      .then((fn) => {
+        unlistenAdapter = fn;
+      });
+
+    api
+      .onTrayActionResult((payload) => {
+        if (payload.needsAdmin) {
+          pushToast("info", payload.message, {
+            label: "立即提权重启",
+            onClick: () => void handleElevate(),
+          });
+        } else {
+          pushToast(payload.ok ? "ok" : "err", payload.message);
+        }
+      })
+      .then((fn) => {
+        unlistenTray = fn;
+      });
+
+    api
+      .onNetworkContextUpdated((ctx) => {
+        setNetworkContext(ctx);
+      })
+      .then((fn) => {
+        unlistenNetCtx = fn;
+      });
+
+    api
+      .onAutomationTriggered((entry) => {
+        void api.listAutomationLogs().then(setAutomationLogs);
+        if (entry.status === "needs_admin") {
+          pushToast("info", entry.message, {
+            label: "立即提权重启",
+            onClick: () => void handleElevate(),
+          });
+        } else if (entry.status === "skipped_vpn") {
+          pushToast("info", entry.message);
+        } else if (entry.status === "error") {
+          pushToast("err", entry.message);
+        }
+      })
+      .then((fn) => {
+        unlistenAutoEvt = fn;
+      });
+
+    return () => {
+      if (unlistenAdapter) unlistenAdapter();
+      if (unlistenTray) unlistenTray();
+      if (unlistenNetCtx) unlistenNetCtx();
+      if (unlistenAutoEvt) unlistenAutoEvt();
+    };
+  }, [loadAdapters, pushToast, handleElevate]);
+
+  const handleRollbackSnapshot = useCallback(
+    async (id: string) => {
+      if (env && !env.isAdmin) {
+        pushToast("info", "回滚网卡 DNS 需要管理员权限", {
+          label: "立即提权重启",
+          onClick: () => void handleElevate(),
+        });
+        return;
+      }
+      try {
+        const outcome = await api.rollbackSnapshot(id);
+        pushToast(outcome.ok ? "ok" : "err", outcome.message);
+        if (outcome.ok) await loadAdapters();
+      } catch (e) {
+        pushToast("err", String(e));
+      }
+    },
+    [env, handleElevate, loadAdapters, pushToast]
+  );
+
   const handleStartBenchmark = useCallback(
     async (presetIds: string[]) => {
       if (benchmarking || presetIds.length === 0) return;
@@ -161,7 +406,14 @@ export function App() {
           return next;
         });
         const okCount = list.filter((r) => r.avgMs !== null).length;
-        pushToast("ok", `测速完成：${okCount}/${list.length} 组 DNS 可达`);
+        pushToast(
+          "ok",
+          list.length === 1
+            ? `单节点重测完成：${
+                list[0].avgMs !== null ? `${list[0].avgMs.toFixed(1)} ms` : "超时"
+              }`
+            : `测速完成：${okCount}/${list.length} 组 DNS 可达`
+        );
       } catch (e) {
         pushToast("err", `测速失败：${String(e)}`);
       } finally {
@@ -181,14 +433,44 @@ export function App() {
 
   const handleApplyRequest = useCallback(
     async (req: ApplyDnsRequest) => {
+      if (env && !env.isAdmin) {
+        pushToast("info", "当前为只读模式，修改网卡 DNS 需管理员权限", {
+          label: "立即提权重启",
+          onClick: () => void handleElevate(),
+        });
+        return;
+      }
       setApplying(true);
       try {
         const outcome = await api.applyDns(req);
-        pushToast(outcome.ok ? "ok" : "err", outcome.message);
         if (outcome.ok) {
           await loadAdapters();
           const snaps = await api.listSnapshots();
           setSnapshots(snaps);
+          const undoId = outcome.snapshotId ?? snaps[0]?.id ?? null;
+
+          if (settings.safeApplyEnabled && undoId) {
+            setSafeApplySession({
+              label: req.label,
+              adapterName: req.adapterName,
+              snapshotId: undoId,
+              targetIp: req.ipv4Primary ?? req.ipv6Primary,
+              dohUrl: req.dohUrl,
+            });
+          } else {
+            pushToast(
+              "ok",
+              outcome.message,
+              undoId
+                ? {
+                    label: "撤销回滚",
+                    onClick: () => void handleRollbackSnapshot(undoId),
+                  }
+                : undefined
+            );
+          }
+        } else {
+          pushToast("err", outcome.message);
         }
       } catch (e) {
         pushToast("err", `应用 DNS 失败：${String(e)}`);
@@ -196,43 +478,171 @@ export function App() {
         setApplying(false);
       }
     },
-    [loadAdapters, pushToast]
+    [
+      env,
+      handleElevate,
+      handleRollbackSnapshot,
+      loadAdapters,
+      pushToast,
+      settings.safeApplyEnabled,
+    ]
+  );
+
+  const handleVerifySafeApply = useCallback(
+    (targetIp: string | null, dohUrl: string | null) =>
+      api.verifyDnsConnectivity(targetIp, dohUrl, []),
+    []
+  );
+
+  const handleKeepSafeApply = useCallback(() => {
+    if (safeApplySession) {
+      pushToast("ok", `已确认保留「${safeApplySession.label}」DNS 配置`);
+    }
+    setSafeApplySession(null);
+  }, [safeApplySession, pushToast]);
+
+  const handleRollbackSafeApply = useCallback(
+    async (reason: "user" | "timeout" | "probe_failed") => {
+      const current = safeApplySession;
+      setSafeApplySession(null);
+      if (!current) return;
+      try {
+        const outcome = await api.rollbackSnapshot(current.snapshotId);
+        if (outcome.ok) {
+          await loadAdapters();
+        }
+        const reasonMsg =
+          reason === "probe_failed"
+            ? `新 DNS「${current.label}」连通性探活失败，已自动回滚至切换前配置`
+            : reason === "timeout"
+            ? `15 秒未确认保留，已自动回滚至切换前配置`
+            : `已手动回滚至切换前配置`;
+        pushToast(reason === "probe_failed" ? "err" : "info", reasonMsg);
+      } catch (e) {
+        pushToast("err", `自动回滚失败：${String(e)}`);
+      }
+    },
+    [safeApplySession, loadAdapters, pushToast]
+  );
+
+  const handleToggleFavorite = useCallback(
+    (presetId: string) => {
+      const exists = settings.favoriteIds.includes(presetId);
+      const nextFavs = exists
+        ? settings.favoriteIds.filter((id) => id !== presetId)
+        : [presetId, ...settings.favoriteIds].slice(0, 5);
+      const next: AppSettings = { ...settings, favoriteIds: nextFavs };
+      setSettings(next);
+      void api.saveSettings(next);
+      pushToast(
+        "info",
+        exists
+          ? "已从系统托盘快捷菜单移除"
+          : "已收藏至系统托盘快捷菜单（最多 5 组）"
+      );
+    },
+    [settings, pushToast]
+  );
+
+  const handleUpdateBenchmarkConfig = useCallback(
+    (patch: Partial<BenchmarkConfig>) => {
+      const next: AppSettings = {
+        ...settings,
+        benchmark: { ...settings.benchmark, ...patch },
+      };
+      setSettings(next);
+      void api.saveSettings(next);
+    },
+    [settings]
   );
 
   const handleApplyPreset = useCallback(
     (preset: DnsPreset) => {
       if (!currentAdapter) return;
       const isPureIpv6 = preset.primary.includes(":");
+      const hasIpv6Target = isPureIpv6 || Boolean(preset.ipv6Primary);
+      const isDoh = preset.protocol === "doh" && Boolean(preset.dohUrl);
       const req: ApplyDnsRequest = {
         adapterName: currentAdapter.name,
         ipv4Primary: isPureIpv6 ? null : preset.primary || null,
         ipv4Secondary: isPureIpv6 ? null : preset.secondary,
         ipv6Primary: isPureIpv6 ? preset.primary : preset.ipv6Primary,
         ipv6Secondary: isPureIpv6 ? preset.secondary : preset.ipv6Secondary,
-        dohUrl: preset.protocol === "doh" ? preset.dohUrl : null,
+        // Clear stale static IPv6 DNS when switching to an IPv4-only preset
+        ipv4ResetDhcp: false,
+        ipv6ResetDhcp: !hasIpv6Target && currentAdapter.ipv6DnsMode === "static",
+        dohUrl: isDoh ? preset.dohUrl : null,
+        dohAllowFallback: settings.dohAllowFallback,
+        clearDohIps:
+          !isDoh && currentAdapter.dohEnabled
+            ? [...currentAdapter.ipv4Dns, ...currentAdapter.ipv6Dns]
+            : [],
         label: preset.name,
       };
       void handleApplyRequest(req);
     },
-    [currentAdapter, handleApplyRequest]
+    [currentAdapter, handleApplyRequest, settings.dohAllowFallback]
   );
+
+  const handleApplyFastest = useCallback(() => {
+    const best = presets
+      .filter(
+        (p) =>
+          results[p.id]?.avgMs !== null && results[p.id]?.avgMs !== undefined
+      )
+      .sort(
+        (a, b) => (results[a.id].avgMs ?? 9999) - (results[b.id].avgMs ?? 9999)
+      )[0];
+    if (best) {
+      handleApplyPreset(best);
+    } else {
+      pushToast("info", "请先运行测速，再应用最优 DNS");
+    }
+  }, [presets, results, handleApplyPreset, pushToast]);
 
   const handleResetDhcp = useCallback(async () => {
     if (!currentAdapter) return;
+    if (env && !env.isAdmin) {
+      pushToast("info", "恢复 DHCP 需要管理员权限", {
+        label: "立即提权重启",
+        onClick: () => void handleElevate(),
+      });
+      return;
+    }
     setApplying(true);
     try {
       const outcome = await api.resetDns(currentAdapter.name);
-      pushToast(outcome.ok ? "ok" : "err", outcome.message);
       if (outcome.ok) {
         await loadAdapters();
-        setSnapshots(await api.listSnapshots());
+        const snaps = await api.listSnapshots();
+        setSnapshots(snaps);
+        const undoId = outcome.snapshotId ?? snaps[0]?.id ?? null;
+        pushToast(
+          "ok",
+          outcome.message,
+          undoId
+            ? {
+                label: "撤销回滚",
+                onClick: () => void handleRollbackSnapshot(undoId),
+              }
+            : undefined
+        );
+      } else {
+        pushToast("err", outcome.message);
       }
     } catch (e) {
       pushToast("err", `恢复 DHCP 失败：${String(e)}`);
     } finally {
       setApplying(false);
     }
-  }, [currentAdapter, loadAdapters, pushToast]);
+  }, [
+    currentAdapter,
+    env,
+    handleElevate,
+    handleRollbackSnapshot,
+    loadAdapters,
+    pushToast,
+  ]);
 
   const handleFlushCache = useCallback(async () => {
     try {
@@ -240,15 +650,6 @@ export function App() {
       pushToast(outcome.ok ? "ok" : "err", outcome.message);
     } catch (e) {
       pushToast("err", `刷新缓存失败：${String(e)}`);
-    }
-  }, [pushToast]);
-
-  const handleElevate = useCallback(async () => {
-    try {
-      const outcome = await api.relaunchAsAdmin();
-      pushToast(outcome.ok ? "info" : "err", outcome.message);
-    } catch (e) {
-      pushToast("err", `提权失败：${String(e)}`);
     }
   }, [pushToast]);
 
@@ -265,18 +666,41 @@ export function App() {
     [pushToast]
   );
 
-  const handleToggleTheme = useCallback(() => {
+  const handleSetTheme = useCallback(
+    (mode: ThemeMode) => {
+      const next: AppSettings = { ...settings, theme: mode };
+      setSettings(next);
+      void api.saveSettings(next);
+    },
+    [settings]
+  );
+
+  const handleCycleTheme = useCallback(() => {
+    const order: ThemeMode[] = ["system", "light", "dark"];
+    const nextMode = order[(order.indexOf(settings.theme) + 1) % order.length];
+    handleSetTheme(nextMode);
+  }, [settings.theme, handleSetTheme]);
+
+  const handleToggleLanguage = useCallback(() => {
     const next: AppSettings = {
       ...settings,
-      theme: settings.theme === "light" ? "dark" : "light",
+      language: settings.language === "zh" ? "en" : "zh",
     };
     setSettings(next);
     void api.saveSettings(next);
   }, [settings]);
 
-  // Global keyboard shortcuts matching dgdns muscle memory + Ctrl+K search
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
+      if (paletteOpen) return;
+
       const tag = (e.target as HTMLElement | null)?.tagName;
       const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
@@ -284,11 +708,6 @@ export function App() {
         e.preventDefault();
         setActiveTab("benchmark");
         void handleStartBenchmark(presets.map((p) => p.id));
-        return;
-      }
-      if (e.ctrlKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        searchInputRef.current?.focus();
         return;
       }
       if (inInput) return;
@@ -304,10 +723,7 @@ export function App() {
         void handleFlushCache();
       } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        const best = presets
-          .filter((p) => results[p.id]?.avgMs !== null && results[p.id]?.avgMs !== undefined)
-          .sort((a, b) => (results[a.id].avgMs ?? 9999) - (results[b.id].avgMs ?? 9999))[0];
-        if (best) handleApplyPreset(best);
+        handleApplyFastest();
       } else if (e.ctrlKey && e.key === "Enter" && selectedPresetId) {
         const chosen = presets.find((p) => p.id === selectedPresetId);
         if (chosen) handleApplyPreset(chosen);
@@ -316,57 +732,69 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    paletteOpen,
     presets,
-    results,
     selectedPresetId,
     handleStartBenchmark,
     loadAdapters,
     handleResetDhcp,
     handleFlushCache,
+    handleApplyFastest,
     handleApplyPreset,
   ]);
 
   return (
-    <div className="shell">
+    <div className={`shell${maximized ? " maximized" : ""}`}>
+      <TitleBar
+        dict={dict}
+        env={env}
+        adapters={adapters}
+        selectedAdapter={selectedAdapter}
+        onSelectAdapter={setSelectedAdapter}
+        onRefreshAdapters={loadAdapters}
+        loadingAdapters={loadingAdapters}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onElevate={handleElevate}
+        themeMode={settings.theme}
+        onCycleTheme={handleCycleTheme}
+        onOpenMobileNav={() => setMobileNavOpen(true)}
+        maximized={maximized}
+        onMinimize={() => void api.windowMinimize()}
+        onToggleMaximize={() =>
+          void api.windowToggleMaximize().then(setMaximized)
+        }
+        onClose={() => void api.windowClose()}
+      />
+
       <Sidebar
         active={activeTab}
         onSelect={setActiveTab}
         dict={dict}
         env={env}
         snapshotCount={snapshots.length}
-        onElevate={handleElevate}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-      />
-
-      <TopBar
-        dict={dict}
-        adapters={adapters}
-        selectedAdapter={selectedAdapter}
-        onSelectAdapter={setSelectedAdapter}
-        onRefreshAdapters={loadAdapters}
+        ruleCount={networkRules.filter((r) => r.enabled).length}
+        hasUpdateBadge={hasUpdateBadge}
+        hasAdapter={Boolean(currentAdapter)}
         onFlushCache={handleFlushCache}
         onResetDhcp={handleResetDhcp}
-        searchQuery={searchQuery}
-        onSearchChange={(q) => {
-          setSearchQuery(q);
-          if (q && activeTab !== "benchmark") setActiveTab("benchmark");
-        }}
-        searchInputRef={searchInputRef}
-        theme={settings.theme}
-        onToggleTheme={handleToggleTheme}
-        onOpenMobileNav={() => setMobileNavOpen(true)}
-        loadingAdapters={loadingAdapters}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
 
       <main className="sheet">
         {activeTab === "benchmark" && (
           <BenchmarkView
             dict={dict}
+            env={env}
             adapter={currentAdapter}
             presets={presets}
             results={results}
+            benchmarkConfig={settings.benchmark}
+            favoriteIds={settings.favoriteIds}
+            onToggleFavorite={handleToggleFavorite}
+            onUpdateBenchmarkConfig={handleUpdateBenchmarkConfig}
             searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
             selectedPresetId={selectedPresetId}
             onSelectPreset={setSelectedPresetId}
             benchmarking={benchmarking}
@@ -375,6 +803,11 @@ export function App() {
             onCancelBenchmark={handleCancelBenchmark}
             onApplyPreset={handleApplyPreset}
             onApplyCustom={handleApplyRequest}
+            onInspectInDiagnostics={(preset) => {
+              setDiagServerId(preset.id);
+              setActiveTab("diagnostics");
+            }}
+            onCopied={handleCopied}
             applying={applying}
           />
         )}
@@ -382,6 +815,8 @@ export function App() {
         {activeTab === "presets" && (
           <PresetsView
             dict={dict}
+            lang={settings.language}
+            isAdmin={env?.isAdmin ?? true}
             presets={presets}
             snapshots={snapshots}
             selectedAdapter={selectedAdapter}
@@ -420,15 +855,7 @@ export function App() {
                 pushToast("err", String(e));
               }
             }}
-            onRollbackSnapshot={async (id) => {
-              try {
-                const outcome = await api.rollbackSnapshot(id);
-                pushToast(outcome.ok ? "ok" : "err", outcome.message);
-                if (outcome.ok) await loadAdapters();
-              } catch (e) {
-                pushToast("err", String(e));
-              }
-            }}
+            onRollbackSnapshot={handleRollbackSnapshot}
             onDeleteSnapshot={async (id) => {
               try {
                 setSnapshots(await api.deleteSnapshot(id));
@@ -438,6 +865,7 @@ export function App() {
               }
             }}
             onApplyPreset={handleApplyPreset}
+            onCopied={handleCopied}
           />
         )}
 
@@ -446,12 +874,89 @@ export function App() {
             dict={dict}
             adapter={currentAdapter}
             presets={presets}
-            onRunLookup={(domain, rtype, srv, label, proto) =>
-              api.runDnsLookup(domain, rtype, srv, label, proto)
+            initialServerId={diagServerId}
+            onRunLookup={(domain, rtype, srv, label, proto, sni, ecs) =>
+              api.runDnsLookup(domain, rtype, srv, label, proto, sni, ecs)
             }
-            onCompareResolvers={(domain, rtype) =>
-              api.compareDnsResolvers(domain, rtype, selectedAdapter || null)
+            onCompareResolvers={(domain, rtype, ecs) =>
+              api.compareDnsResolvers(domain, rtype, selectedAdapter || null, ecs)
             }
+            onCopied={handleCopied}
+          />
+        )}
+
+        {activeTab === "automation" && (
+          <AutomationView
+            dict={dict}
+            lang={settings.language}
+            env={env}
+            adapters={adapters}
+            presets={presets}
+            automationEnabled={settings.automationEnabled}
+            onToggleAutomationEnabled={(enabled) => {
+              const next: AppSettings = {
+                ...settings,
+                automationEnabled: enabled,
+              };
+              setSettings(next);
+              void api.saveSettings(next);
+              pushToast(
+                "info",
+                enabled ? "已开启网络环境自动切换" : "已暂停网络环境自动切换"
+              );
+            }}
+            context={networkContext}
+            rules={networkRules}
+            logs={automationLogs}
+            onRefreshContext={async () => {
+              setNetworkContext(await api.getNetworkContext());
+            }}
+            onEvaluateNow={async () => {
+              const [ctx, evt] = await api.evaluateNetworkRulesNow();
+              setNetworkContext(ctx);
+              setAutomationLogs(await api.listAutomationLogs());
+              if (evt) {
+                if (evt.status === "applied") {
+                  await loadAdapters();
+                  setSnapshots(await api.listSnapshots());
+                  pushToast("ok", evt.message);
+                } else if (evt.status === "needs_admin") {
+                  pushToast("info", evt.message, {
+                    label: "立即提权重启",
+                    onClick: () => void handleElevate(),
+                  });
+                } else {
+                  pushToast("info", evt.message);
+                }
+              } else {
+                pushToast("info", "当前网络未命中任何启用的场景规则");
+              }
+            }}
+            onSaveRule={async (rule) => {
+              try {
+                const updated = await api.saveNetworkRule(rule);
+                setNetworkRules(updated);
+                setNetworkContext(await api.getNetworkContext());
+                pushToast("ok", `已保存场景规则「${rule.name}」`);
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onDeleteRule={async (ruleId) => {
+              try {
+                setNetworkRules(await api.deleteNetworkRule(ruleId));
+                setNetworkContext(await api.getNetworkContext());
+                pushToast("info", "已删除场景规则");
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
+            onClearLogs={async () => {
+              await api.clearAutomationLogs();
+              setAutomationLogs([]);
+            }}
+            onElevate={handleElevate}
+            onCopied={handleCopied}
           />
         )}
 
@@ -469,7 +974,54 @@ export function App() {
             onElevate={handleElevate}
           />
         )}
+
+        {(aboutOpened || activeTab === "about") && (
+          <div hidden={activeTab !== "about"}><AboutView
+            dict={dict}
+            env={env}
+            settings={settings}
+            onUpdateSettings={(patch) => {
+              const next: AppSettings = { ...settings, ...patch };
+              setSettings(next);
+              void api.saveSettings(next);
+            }}
+            onUpdateFound={setHasUpdateBadge}
+            onToast={(kind, text) => pushToast(kind, text)}
+            onCopied={handleCopied}
+          /></div>
+        )}
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        dict={dict}
+        isAdmin={env?.isAdmin ?? true}
+        adapters={adapters}
+        selectedAdapter={selectedAdapter}
+        presets={presets}
+        results={results}
+        onSelectAdapter={setSelectedAdapter}
+        onNavigate={setActiveTab}
+        onStartBenchmark={() =>
+          void handleStartBenchmark(presets.map((p) => p.id))
+        }
+        onApplyBest={handleApplyFastest}
+        onApplyPreset={handleApplyPreset}
+        onFlushCache={handleFlushCache}
+        onResetDhcp={handleResetDhcp}
+        onRefreshAdapters={loadAdapters}
+        onSetTheme={handleSetTheme}
+        onToggleLanguage={handleToggleLanguage}
+        onElevate={handleElevate}
+      />
+
+      <SafeApplyBar
+        session={safeApplySession}
+        onVerify={handleVerifySafeApply}
+        onKeep={handleKeepSafeApply}
+        onRollback={handleRollbackSafeApply}
+      />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>

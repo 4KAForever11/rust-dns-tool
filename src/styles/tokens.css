@@ -6,6 +6,7 @@
 
 :root {
   --ground: #f3f6f8;
+  --frame-bg: #f3f6f8;
   --surface: #ffffff;
   --raised: #f7f9fa;
   --active: #e7ecef;
@@ -15,6 +16,8 @@
   --text: #131416;
   --muted: #555a60;
   --faint: #63686e;
+  --scrollbar-thumb: rgba(19, 20, 22, 0.18);
+  --scrollbar-thumb-hover: rgba(19, 20, 22, 0.34);
 
   --primary: #181a1c;
   --primary-ink: #ffffff;
@@ -24,6 +27,11 @@
   --positive: #1c7349;
   --negative: #bd2328;
   --warning: #8f4109;
+
+  --tier-fast: #1c7349;
+  --tier-mid: #945105;
+  --tier-slow: #bd2328;
+  --active-row-bg: rgba(28, 115, 73, 0.055);
 
   --chart-1: #1b6c80;
   --chart-2: #2f70bb;
@@ -46,7 +54,7 @@
 
   --sheet-inset: 8px;
   --sidebar-width: 224px;
-  --topbar-height: 48px;
+  --topbar-height: 44px;
   --gap: 20px;
   --pad: 24px;
   --control-height: 32px;
@@ -64,6 +72,7 @@
 
 :root[data-theme="dark"] {
   --ground: #0c0d0e;
+  --frame-bg: #0c0d0e;
   --surface: #141517;
   --raised: #1b1c1f;
   --active: #232529;
@@ -73,6 +82,8 @@
   --text: #f3f4f6;
   --muted: #b4b8be;
   --faint: #92979f;
+  --scrollbar-thumb: rgba(243, 244, 246, 0.16);
+  --scrollbar-thumb-hover: rgba(243, 244, 246, 0.32);
 
   --primary: #f3f4f6;
   --primary-ink: #111214;
@@ -82,6 +93,11 @@
   --positive: #3fc07a;
   --negative: #e86178;
   --warning: #e0a040;
+
+  --tier-fast: #3fc07a;
+  --tier-mid: #e0a040;
+  --tier-slow: #e86178;
+  --active-row-bg: rgba(63, 192, 122, 0.085);
 
   --chart-1: #4fb3c8;
   --chart-2: #5b9be6;
@@ -96,4 +112,13 @@
   --pill-warning-ink: #e8b058;
   --pill-neutral-bg: #222428;
   --pill-neutral-ink: #c6cacf;
+}
+
+/* Windows 11 hardware Mica translucency for the outer L-frame only */
+:root[data-material="mica"] {
+  --frame-bg: rgba(243, 246, 248, 0.72);
+}
+
+:root[data-theme="dark"][data-material="mica"] {
+  --frame-bg: rgba(14, 15, 18, 0.72);
 }

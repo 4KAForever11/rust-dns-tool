@@ -1,7 +1,13 @@
 import { Save, ShieldAlert, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { BENCHMARK_SCENARIOS } from "../lib/format";
 import type { Dict } from "../lib/i18n";
-import type { AppSettings, SystemEnvInfo } from "../types/dns";
+import type {
+  AppSettings,
+  BenchmarkScenario,
+  SystemEnvInfo,
+  ThemeMode,
+} from "../types/dns";
 
 interface SettingsViewProps {
   dict: Dict;
@@ -22,6 +28,10 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +81,28 @@ export function SettingsView({
           </div>
           <div className="settings-panel">
             <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="set-scenario">默认测速场景包</label>
+                <select
+                  id="set-scenario"
+                  value={draft.benchmark.scenario}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      benchmark: {
+                        ...draft.benchmark,
+                        scenario: e.target.value as BenchmarkScenario,
+                      },
+                    })
+                  }
+                >
+                  {BENCHMARK_SCENARIOS.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.label} ({sc.domainsLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="field">
                 <label htmlFor="set-domain">{dict.testDomainLabel}</label>
                 <input
@@ -147,6 +179,46 @@ export function SettingsView({
                 />
               </div>
             </div>
+            <div className="switch-row">
+              <span className="switch-label">
+                防缓存冷测（附带随机子域，绕过递归 DNS 内存缓存）
+              </span>
+              <button
+                type="button"
+                role="switch"
+                className="toggle"
+                aria-checked={draft.benchmark.antiCache}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    benchmark: {
+                      ...draft.benchmark,
+                      antiCache: !draft.benchmark.antiCache,
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="switch-row">
+              <span className="switch-label">
+                CDN 调度质量校验（对解析 IP 并发测试 TCP:443 建连延迟与污染判定）
+              </span>
+              <button
+                type="button"
+                role="switch"
+                className="toggle"
+                aria-checked={draft.benchmark.checkCdnTcp443}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    benchmark: {
+                      ...draft.benchmark,
+                      checkCdnTcp443: !draft.benchmark.checkCdnTcp443,
+                    },
+                  })
+                }
+              />
+            </div>
           </div>
         </section>
 
@@ -156,6 +228,40 @@ export function SettingsView({
             <p>{dict.sectionBehaviorDesc}</p>
           </div>
           <div className="settings-panel">
+            <div className="switch-row">
+              <span className="switch-label">
+                Auto-Profile 场景自动切换（按 Wi-Fi SSID / 网关 MAC / 内网后缀自动切 DNS）
+              </span>
+              <button
+                type="button"
+                role="switch"
+                className="toggle"
+                aria-checked={draft.automationEnabled}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    automationEnabled: !draft.automationEnabled,
+                  })
+                }
+              />
+            </div>
+            <div className="switch-row">
+              <span className="switch-label">
+                Safe Apply 安全切换（应用后立即探活连通性，15 秒未确认或失败自动回滚）
+              </span>
+              <button
+                type="button"
+                role="switch"
+                className="toggle"
+                aria-checked={draft.safeApplyEnabled}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    safeApplyEnabled: !draft.safeApplyEnabled,
+                  })
+                }
+              />
+            </div>
             <div className="switch-row">
               <span className="switch-label">{dict.autoFlushLabel}</span>
               <button
@@ -195,6 +301,28 @@ export function SettingsView({
                 }
               />
             </div>
+            <div className="field" style={{ paddingTop: 6 }}>
+              <label htmlFor="set-doh-fallback">
+                Windows 11 DoH 加密回退策略
+              </label>
+              <select
+                id="set-doh-fallback"
+                value={draft.dohAllowFallback ? "fallback" : "strict"}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    dohAllowFallback: e.target.value === "fallback",
+                  })
+                }
+              >
+                <option value="fallback">
+                  允许回退明文 UDP（推荐，防止 443 被拦截的校园网/企业网断网）
+                </option>
+                <option value="strict">
+                  严格加密模式（禁止回退明文，仅走 DoH 加密通道）
+                </option>
+              </select>
+            </div>
           </div>
         </section>
 
@@ -213,10 +341,11 @@ export function SettingsView({
                   onChange={(e) =>
                     setDraft({
                       ...draft,
-                      theme: e.target.value as "light" | "dark",
+                      theme: e.target.value as ThemeMode,
                     })
                   }
                 >
+                  <option value="system">{dict.themeSystem}</option>
                   <option value="light">{dict.themeLight}</option>
                   <option value="dark">{dict.themeDark}</option>
                 </select>
@@ -275,7 +404,7 @@ export function SettingsView({
                 </span>
               </div>
               <div className="kv-row">
-                <span className="kv-key">恢复 DHCP / 快速搜索 / 刷新网卡</span>
+                <span className="kv-key">恢复 DHCP / 命令面板 / 刷新网卡</span>
                 <span className="kv-val">
                   <span className="kbd">Ctrl+R</span>{" "}
                   <span className="kbd">Ctrl+K</span>{" "}

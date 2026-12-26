@@ -1,6 +1,6 @@
 use crate::models::{
-    validate_doh_url, validate_ip, AppSettings, BenchmarkResult, DnsPreset, DnsProtocol,
-    DnsSnapshot,
+    validate_doh_url, validate_ip, AppSettings, AutomationEventLog, BenchmarkResult, DnsPreset,
+    DnsProtocol, DnsSnapshot, NetworkRule,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -21,6 +21,37 @@ fn p(
     note: &str,
     tags: &[&str],
 ) -> DnsPreset {
+    p_tls(
+        id,
+        group,
+        name,
+        primary,
+        secondary,
+        ipv6_primary,
+        ipv6_secondary,
+        doh_url,
+        None,
+        protocol,
+        note,
+        tags,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn p_tls(
+    id: &str,
+    group: &str,
+    name: &str,
+    primary: &str,
+    secondary: Option<&str>,
+    ipv6_primary: Option<&str>,
+    ipv6_secondary: Option<&str>,
+    doh_url: Option<&str>,
+    tls_server_name: Option<&str>,
+    protocol: DnsProtocol,
+    note: &str,
+    tags: &[&str],
+) -> DnsPreset {
     DnsPreset {
         id: id.to_string(),
         group: group.to_string(),
@@ -30,6 +61,7 @@ fn p(
         ipv6_primary: ipv6_primary.map(str::to_string),
         ipv6_secondary: ipv6_secondary.map(str::to_string),
         doh_url: doh_url.map(str::to_string),
+        tls_server_name: tls_server_name.map(str::to_string),
         protocol,
         note: note.to_string(),
         is_builtin: true,
@@ -564,6 +596,119 @@ pub fn builtin_presets() -> Vec<DnsPreset> {
             "AdGuard 加密广告拦截 DNS",
             &["DoH", "去广告"],
         ),
+        // ── 加密 DNS (DoT / DoQ) ──
+        p_tls(
+            "builtin-dot-ali",
+            "加密 DNS (DoT / DoQ)",
+            "阿里 AliDNS DoT",
+            "223.5.5.5",
+            Some("223.6.6.6"),
+            Some("2400:3200::1"),
+            Some("2400:3200:baba::1"),
+            Some("https://dns.alidns.com/dns-query"),
+            Some("dns.alidns.com"),
+            DnsProtocol::Dot,
+            "RFC 7858 TLS:853 加密解析，国内直连低延迟",
+            &["DoT", "国内", "TLS"],
+        ),
+        p_tls(
+            "builtin-dot-dnspod",
+            "加密 DNS (DoT / DoQ)",
+            "腾讯 DNSPod DoT",
+            "1.12.12.12",
+            Some("120.53.53.53"),
+            Some("2402:4e00::"),
+            Some("2402:4e00:1::"),
+            Some("https://doh.pub/dns-query"),
+            Some("dot.pub"),
+            DnsProtocol::Dot,
+            "腾讯云 TLS:853 加密解析 (dot.pub)",
+            &["DoT", "国内", "TLS"],
+        ),
+        p_tls(
+            "builtin-dot-cf",
+            "加密 DNS (DoT / DoQ)",
+            "Cloudflare DoT",
+            "1.1.1.1",
+            Some("1.0.0.1"),
+            Some("2606:4700:4700::1111"),
+            Some("2606:4700:4700::1001"),
+            Some("https://cloudflare-dns.com/dns-query"),
+            Some("one.one.one.one"),
+            DnsProtocol::Dot,
+            "Cloudflare TLS:853 加密解析",
+            &["DoT", "海外", "TLS"],
+        ),
+        p_tls(
+            "builtin-dot-google",
+            "加密 DNS (DoT / DoQ)",
+            "Google DoT",
+            "8.8.8.8",
+            Some("8.8.4.4"),
+            Some("2001:4860:4860::8888"),
+            Some("2001:4860:4860::8844"),
+            Some("https://dns.google/dns-query"),
+            Some("dns.google"),
+            DnsProtocol::Dot,
+            "Google TLS:853 加密解析",
+            &["DoT", "海外", "TLS"],
+        ),
+        p_tls(
+            "builtin-dot-adguard",
+            "加密 DNS (DoT / DoQ)",
+            "AdGuard DoT",
+            "94.140.14.14",
+            Some("94.140.15.15"),
+            Some("2a10:50c0::ad1:ff"),
+            Some("2a10:50c0::ad2:ff"),
+            Some("https://dns.adguard-dns.com/dns-query"),
+            Some("dns.adguard-dns.com"),
+            DnsProtocol::Dot,
+            "AdGuard 去广告 TLS:853 加密解析",
+            &["DoT", "去广告"],
+        ),
+        p_tls(
+            "builtin-doq-ali",
+            "加密 DNS (DoT / DoQ)",
+            "阿里 AliDNS DoQ",
+            "223.5.5.5",
+            Some("223.6.6.6"),
+            Some("2400:3200::1"),
+            None,
+            Some("https://dns.alidns.com/dns-query"),
+            Some("dns.alidns.com"),
+            DnsProtocol::Doq,
+            "RFC 9250 QUIC:853 零队头阻塞加密解析",
+            &["DoQ", "QUIC", "国内"],
+        ),
+        p_tls(
+            "builtin-doq-adguard",
+            "加密 DNS (DoT / DoQ)",
+            "AdGuard DoQ",
+            "94.140.14.14",
+            Some("94.140.15.15"),
+            Some("2a10:50c0::ad1:ff"),
+            None,
+            Some("https://dns.adguard-dns.com/dns-query"),
+            Some("dns.adguard-dns.com"),
+            DnsProtocol::Doq,
+            "AdGuard QUIC:853 去广告加密解析",
+            &["DoQ", "QUIC", "去广告"],
+        ),
+        p_tls(
+            "builtin-doq-controld",
+            "加密 DNS (DoT / DoQ)",
+            "Control D DoQ",
+            "76.76.2.0",
+            Some("76.76.10.0"),
+            Some("2606:1a40::"),
+            None,
+            Some("https://freedns.controld.com/p0"),
+            Some("p0.freedns.controld.com"),
+            DnsProtocol::Doq,
+            "Control D 全球 Anycast QUIC:853 加密解析",
+            &["DoQ", "QUIC", "海外"],
+        ),
     ]
 }
 
@@ -601,6 +746,14 @@ impl AppStore {
 
     fn settings_path(&self) -> PathBuf {
         self.base_dir.join("settings.json")
+    }
+
+    fn rules_path(&self) -> PathBuf {
+        self.base_dir.join("network_rules.json")
+    }
+
+    fn automation_logs_path(&self) -> PathBuf {
+        self.base_dir.join("automation_logs.json")
     }
 
     pub fn list_all_presets(&self) -> Vec<DnsPreset> {
@@ -781,6 +934,85 @@ impl AppStore {
         fs::write(self.settings_path(), data).map_err(|e| format!("保存设置失败: {}", e))?;
         Ok(settings.clone())
     }
+
+    pub fn load_rules(&self) -> Vec<NetworkRule> {
+        let mut rules: Vec<NetworkRule> = fs::read_to_string(self.rules_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<NetworkRule>>(&s).ok())
+            .unwrap_or_default();
+        rules.sort_by_key(|r| r.priority);
+        rules
+    }
+
+    fn write_rules(&self, rules: &[NetworkRule]) -> Result<(), String> {
+        self.ensure_dir()?;
+        let data = serde_json::to_string_pretty(rules)
+            .map_err(|e| format!("序列化自动规则失败: {}", e))?;
+        fs::write(self.rules_path(), data).map_err(|e| format!("保存自动规则失败: {}", e))
+    }
+
+    pub fn save_rule(&self, mut rule: NetworkRule) -> Result<Vec<NetworkRule>, String> {
+        if rule.name.trim().is_empty() {
+            return Err("规则名称不能为空".to_string());
+        }
+        if rule.matcher.value.trim().is_empty() {
+            return Err("网络匹配特征值不能为空".to_string());
+        }
+        rule.name = rule.name.trim().to_string();
+        rule.matcher.value = rule.matcher.value.trim().to_string();
+        if rule.id.trim().is_empty() {
+            rule.id = format!("rule-{:08x}", rand::random::<u32>());
+        }
+
+        let mut rules = self.load_rules();
+        if rule.priority == 0 {
+            rule.priority = (rules.len() as u32 + 1) * 10;
+        }
+        if let Some(existing) = rules.iter_mut().find(|r| r.id == rule.id) {
+            *existing = rule;
+        } else {
+            rules.push(rule);
+        }
+        rules.sort_by_key(|r| r.priority);
+        self.write_rules(&rules)?;
+        Ok(rules)
+    }
+
+    pub fn delete_rule(&self, rule_id: &str) -> Result<Vec<NetworkRule>, String> {
+        let mut rules = self.load_rules();
+        rules.retain(|r| r.id != rule_id);
+        self.write_rules(&rules)?;
+        Ok(rules)
+    }
+
+    pub fn load_automation_logs(&self) -> Vec<AutomationEventLog> {
+        fs::read_to_string(self.automation_logs_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<AutomationEventLog>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn append_automation_log(&self, entry: AutomationEventLog) -> Vec<AutomationEventLog> {
+        let mut logs = self.load_automation_logs();
+        logs.insert(0, entry);
+        if logs.len() > MAX_SNAPSHOTS {
+            logs.truncate(MAX_SNAPSHOTS);
+        }
+        if self.ensure_dir().is_ok() {
+            if let Ok(data) = serde_json::to_string_pretty(&logs) {
+                let _ = fs::write(self.automation_logs_path(), data);
+            }
+        }
+        logs
+    }
+
+    pub fn clear_automation_logs(&self) -> Result<(), String> {
+        let path = self.automation_logs_path();
+        if path.exists() {
+            fs::remove_file(path).map_err(|e| format!("清空自动化日志失败: {}", e))?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -821,6 +1053,7 @@ mod tests {
             ipv6_primary: None,
             ipv6_secondary: None,
             doh_url: None,
+            tls_server_name: None,
             protocol: DnsProtocol::Udp,
             note: "内网域名解析".to_string(),
             is_builtin: false,
@@ -851,11 +1084,17 @@ mod tests {
                     id: format!("snap-{}", i),
                     created_at: format!("2026-12-26T00:{:02}:00Z", i % 60),
                     adapter_name: "以太网".to_string(),
+                    adapter_guid: Some("{00000000-0000-0000-0000-000000000000}".to_string()),
                     reason: format!("backup {}", i),
                     ipv4_mode: DnsMode::Dhcp,
                     ipv4_dns: vec!["192.168.1.1".to_string()],
                     ipv6_mode: DnsMode::Dhcp,
                     ipv6_dns: vec![],
+                    doh_enabled: false,
+                    doh_url: None,
+                    target_summary: Some("223.5.5.5, 223.6.6.6".to_string()),
+                    native_v4: None,
+                    native_v6: None,
                 })
                 .unwrap();
         }

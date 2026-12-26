@@ -1,22 +1,51 @@
-import { ArrowDown, ArrowUp, Play, Square, Zap } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Flame,
+  Globe,
+  Lock,
+  Play,
+  Radar,
+  RefreshCw,
+  Search,
+  Shield,
+  Square,
+  Star,
+  Zap,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BENCHMARK_SCENARIOS, protocolBadgeLabel } from "../lib/format";
 import type { Dict } from "../lib/i18n";
 import type {
   AdapterInfo,
   ApplyDnsRequest,
+  BenchmarkConfig,
   BenchmarkResult,
   DnsPreset,
+  SystemEnvInfo,
 } from "../types/dns";
+import { AdapterHeroStrip } from "./AdapterHeroStrip";
+import { Copyable } from "./Copyable";
+import { DetailDrawer } from "./DetailDrawer";
 import { LatencyChart } from "./LatencyChart";
+import { RangeDumbbell } from "./RangeDumbbell";
 
 type SortKey = "latency" | "jitter" | "name" | "loss";
 
 interface BenchmarkViewProps {
   dict: Dict;
+  env: SystemEnvInfo | null;
   adapter: AdapterInfo | null;
   presets: DnsPreset[];
   results: Record<string, BenchmarkResult>;
+  benchmarkConfig: BenchmarkConfig;
+  favoriteIds: string[];
+  onToggleFavorite: (presetId: string) => void;
+  onUpdateBenchmarkConfig: (patch: Partial<BenchmarkConfig>) => void;
   searchQuery: string;
+  onSearchChange: (q: string) => void;
   selectedPresetId: string | null;
   onSelectPreset: (id: string) => void;
   benchmarking: boolean;
@@ -25,15 +54,29 @@ interface BenchmarkViewProps {
   onCancelBenchmark: () => void;
   onApplyPreset: (preset: DnsPreset) => void;
   onApplyCustom: (req: ApplyDnsRequest) => void;
+  onInspectInDiagnostics: (preset: DnsPreset) => void;
+  onCopied: (val: string) => void;
   applying: boolean;
+}
+
+function getTier(ms: number): "fast" | "mid" | "slow" {
+  if (ms < 30) return "fast";
+  if (ms < 80) return "mid";
+  return "slow";
 }
 
 export function BenchmarkView({
   dict,
+  env,
   adapter,
   presets,
   results,
+  benchmarkConfig,
+  favoriteIds,
+  onToggleFavorite,
+  onUpdateBenchmarkConfig,
   searchQuery,
+  onSearchChange,
   selectedPresetId,
   onSelectPreset,
   benchmarking,
@@ -42,6 +85,8 @@ export function BenchmarkView({
   onCancelBenchmark,
   onApplyPreset,
   onApplyCustom,
+  onInspectInDiagnostics,
+  onCopied,
   applying,
 }: BenchmarkViewProps) {
   const [activeGroup, setActiveGroup] = useState<string>("ALL");
@@ -50,6 +95,15 @@ export function BenchmarkView({
   const [customV4Primary, setCustomV4Primary] = useState("");
   const [customV4Secondary, setCustomV4Secondary] = useState("");
   const [customV6Primary, setCustomV6Primary] = useState("");
+  const [drawerPresetId, setDrawerPresetId] = useState<string | null>(null);
+
+  // Anti-jump streaming sort: freeze row order during active benchmark or pointer hover
+  const [tableHovered, setTableHovered] = useState(false);
+  const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null);
+  const prevBenchmarkingRef = useRef(false);
+  const latestRenderedIdsRef = useRef<string[]>([]);
+
+  const isAdmin = env?.isAdmin ?? true;
 
   const groups = useMemo(() => {
     const order: string[] = [];
@@ -76,8 +130,38 @@ export function BenchmarkView({
     });
   }, [presets, activeGroup, searchQuery]);
 
+  useEffect(() => {
+    if (benchmarking && !prevBenchmarkingRef.current) {
+      setFrozenOrder([...latestRenderedIdsRef.current]);
+    } else if (!benchmarking && prevBenchmarkingRef.current) {
+      if (!tableHovered) {
+        setFrozenOrder(null);
+      }
+    }
+    prevBenchmarkingRef.current = benchmarking;
+  }, [benchmarking, tableHovered]);
+
+  useEffect(() => {
+    if (!benchmarking && !tableHovered && frozenOrder !== null) {
+      setFrozenOrder(null);
+    }
+  }, [benchmarking, tableHovered, frozenOrder]);
+
   const sortedPresets = useMemo(() => {
     const list = [...filteredPresets];
+
+    if (frozenOrder !== null) {
+      const rank = new Map<string, number>();
+      frozenOrder.forEach((id, idx) => rank.set(id, idx));
+      list.sort((a, b) => {
+        const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        if (ra !== rb) return ra - rb;
+        return a.name.localeCompare(b.name, "zh-CN");
+      });
+      return list;
+    }
+
     const dir = sortAsc ? 1 : -1;
     list.sort((a, b) => {
       const ra = results[a.id];
@@ -101,15 +185,17 @@ export function BenchmarkView({
       return (ma - mb) * dir;
     });
     return list;
-  }, [filteredPresets, results, sortKey, sortAsc]);
+  }, [filteredPresets, results, sortKey, sortAsc, frozenOrder]);
 
-  // Reconciled KPI stats computed strictly from the current visible scope
+  latestRenderedIdsRef.current = sortedPresets.map((p) => p.id);
+
   const scopeStats = useMemo(() => {
     let tested = 0;
     let reachable = 0;
     let fastestPreset: DnsPreset | null = null;
+    let fastestResult: BenchmarkResult | null = null;
     let fastestMs = Number.POSITIVE_INFINITY;
-    let maxBarMs = 30;
+    const maxSamples: number[] = [];
 
     for (const p of filteredPresets) {
       const r = results[p.id];
@@ -117,33 +203,57 @@ export function BenchmarkView({
       tested += 1;
       if (r.avgMs !== null) {
         reachable += 1;
-        if (r.avgMs > maxBarMs) maxBarMs = r.avgMs;
+        maxSamples.push(r.maxMs ?? r.avgMs);
         if (r.avgMs < fastestMs) {
           fastestMs = r.avgMs;
           fastestPreset = p;
+          fastestResult = r;
         }
       }
     }
+
+    maxSamples.sort((a, b) => a - b);
+    const p90 =
+      maxSamples.length > 0
+        ? maxSamples[Math.min(maxSamples.length - 1, Math.floor(maxSamples.length * 0.9))]
+        : 100;
+    const rawMax = maxSamples.length > 0 ? maxSamples[maxSamples.length - 1] : 100;
+    const scaleMax = Math.max(40, Math.min(rawMax, Math.max(120, p90 * 1.15)));
+
     return {
       tested,
       reachable,
       total: filteredPresets.length,
       fastestPreset,
+      fastestResult,
       fastestMs: Number.isFinite(fastestMs) ? fastestMs : null,
-      maxBarMs,
+      scaleMax,
     };
   }, [filteredPresets, results]);
 
-  const activePrimaryDns = adapter?.ipv4Dns[0] ?? adapter?.ipv6Dns[0] ?? null;
+  const isPresetActive = (preset: DnsPreset): boolean => {
+    if (!adapter) return false;
+    if (preset.protocol === "dot" || preset.protocol === "doq") return false;
+    if (preset.protocol === "doh" && !adapter.dohEnabled) return false;
+    return Boolean(
+      (adapter.ipv4Dns[0] && adapter.ipv4Dns[0] === preset.primary) ||
+        (adapter.ipv6Dns[0] &&
+          (adapter.ipv6Dns[0] === preset.primary ||
+            adapter.ipv6Dns[0] === preset.ipv6Primary))
+    );
+  };
 
-  const currentDnsLatency = useMemo(() => {
-    if (!activePrimaryDns) return null;
-    const match = presets.find((p) => p.primary === activePrimaryDns);
-    if (!match) return null;
-    return results[match.id]?.avgMs ?? null;
-  }, [activePrimaryDns, presets, results]);
+  const activePresetMatch = useMemo(
+    () => presets.find((p) => isPresetActive(p)) ?? null,
+    [presets, adapter]
+  );
+
+  const currentDnsLatency = activePresetMatch
+    ? results[activePresetMatch.id]?.avgMs ?? null
+    : null;
 
   const toggleSort = (key: SortKey) => {
+    setFrozenOrder(null);
     if (sortKey === key) {
       setSortAsc((prev) => !prev);
     } else {
@@ -161,40 +271,47 @@ export function BenchmarkView({
     );
   };
 
-  const modeLabel = (mode: string | undefined) => {
-    if (mode === "dhcp") return dict.modeDhcp;
-    if (mode === "static") return dict.modeStatic;
-    return dict.modeUnknown;
-  };
-
   const handleApplyBest = () => {
     if (scopeStats.fastestPreset) {
       onApplyPreset(scopeStats.fastestPreset);
     }
   };
 
+  const handleLocatePreset = (id: string) => {
+    onSelectPreset(id);
+    setDrawerPresetId(id);
+    const el = document.getElementById(`preset-row-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!adapter) return;
+    const hasV6 = Boolean(customV6Primary.trim());
     onApplyCustom({
       adapterName: adapter.name,
       ipv4Primary: customV4Primary.trim() || null,
       ipv4Secondary: customV4Secondary.trim() || null,
       ipv6Primary: customV6Primary.trim() || null,
       ipv6Secondary: null,
+      ipv4ResetDhcp: false,
+      ipv6ResetDhcp: !hasV6 && adapter.ipv6DnsMode === "static",
       dohUrl: null,
+      clearDohIps: adapter.dohEnabled
+        ? [...adapter.ipv4Dns, ...adapter.ipv6Dns]
+        : [],
       label: customV4Primary.trim() || customV6Primary.trim() || "自定义 DNS",
     });
   };
 
-  const latencyClass = (ms: number | null | undefined) => {
-    if (ms === null || ms === undefined) return "fail";
-    if (ms < 30) return "fast";
-    if (ms < 80) return "mid";
-    return "slow";
-  };
+  const fastestIsAlreadyActive =
+    scopeStats.fastestPreset !== null && isPresetActive(scopeStats.fastestPreset);
 
-  // Build one sharp lead finding line under h1
+  const drawerPreset = drawerPresetId
+    ? presets.find((p) => p.id === drawerPresetId) ?? null
+    : null;
+  const drawerResult = drawerPreset ? results[drawerPreset.id] ?? null : null;
+
   const findingText = useMemo(() => {
     if (scopeStats.fastestPreset && scopeStats.fastestMs !== null) {
       if (
@@ -228,6 +345,7 @@ export function BenchmarkView({
             disabled={applying || !adapter || !scopeStats.fastestPreset}
             title="Ctrl+B"
           >
+            {!isAdmin && <Shield size={12} className="uac-shield" />}
             <Zap />
             <span>{dict.applyBest}</span>
           </button>
@@ -255,47 +373,36 @@ export function BenchmarkView({
         </div>
       </div>
 
-      {/* Live Progress Bar */}
-      {benchmarking && progress && (
-        <div className="progress-strip" role="progressbar" aria-valuenow={progress.done} aria-valuemax={progress.total}>
-          <span className="progress-text">
-            {dict.testingProgress} {progress.done} / {progress.total}
-          </span>
-          <div className="progress-track">
-            <div
-              className="progress-fill"
-              style={{
-                width: `${progress.total > 0 ? (progress.done / progress.total) * 100 : 0}%`,
-              }}
-            />
-          </div>
-          <span className="progress-text">
-            {progress.total > 0
-              ? `${Math.round((progress.done / progress.total) * 100)}%`
-              : "0%"}
-          </span>
-        </div>
-      )}
+      {/* Hero Adapter Status Strip (Item 4: Adapter type icon, live dot, DHCP/Static, clickable IPv4/IPv6 capsules, DoH lock) */}
+      <AdapterHeroStrip
+        dict={dict}
+        adapter={adapter}
+        env={env}
+        onCopied={onCopied}
+      />
 
-      {/* 4-cell Divided KPI Strip */}
-      <section className="kpi-strip" aria-label="Adapter and benchmark summary">
+      {/* Streamlined 3-cell Benchmark Telemetry Strip (zero IP duplication!) */}
+      <section className="kpi-strip kpi-strip-3" aria-label="Benchmark telemetry summary">
         <div className="kpi-cell">
-          <div className="kpi-label">{dict.kpiActiveDns}</div>
-          <div className="kpi-value mono-sm">
-            {activePrimaryDns ?? <span className="dash">—</span>}
+          <div className="kpi-label">当前生效 DNS 延迟</div>
+          <div className="kpi-value num">
+            {currentDnsLatency !== null ? (
+              <>
+                {currentDnsLatency.toFixed(1)}
+                <span className="kpi-unit">ms</span>
+              </>
+            ) : (
+              <span className="dash">—</span>
+            )}
           </div>
-          <div className="kpi-meta mono">
-            {adapter?.ipv4Dns[1]
-              ? `备 ${adapter.ipv4Dns[1]}`
-              : adapter?.ipv6Dns[0]
-              ? `IPv6 ${adapter.ipv6Dns[0]}`
-              : adapter?.name ?? "—"}
+          <div className="kpi-meta">
+            {activePresetMatch?.name ?? adapter?.ipv4Dns[0] ?? dict.notTested}
           </div>
         </div>
 
         <div className="kpi-cell">
           <div className="kpi-label">{dict.kpiBestCandidate}</div>
-          <div className="kpi-value">
+          <div className="kpi-value num">
             {scopeStats.fastestMs !== null ? (
               <>
                 {scopeStats.fastestMs.toFixed(1)}
@@ -312,7 +419,7 @@ export function BenchmarkView({
 
         <div className="kpi-cell">
           <div className="kpi-label">{dict.kpiReachable}</div>
-          <div className="kpi-value">
+          <div className="kpi-value num">
             {scopeStats.tested > 0 ? (
               <>
                 {scopeStats.reachable}
@@ -324,35 +431,83 @@ export function BenchmarkView({
               </>
             )}
           </div>
-          <div className="kpi-meta">
+          <div className="kpi-meta num">
             {scopeStats.tested > 0
-              ? `可用率 ${((scopeStats.reachable / scopeStats.tested) * 100).toFixed(0)}%`
+              ? `可用率 ${((scopeStats.reachable / scopeStats.tested) * 100).toFixed(0)}% · ${
+                  BENCHMARK_SCENARIOS.find((s) => s.id === benchmarkConfig.scenario)?.label ??
+                  benchmarkConfig.testDomain
+                }`
               : `当前列表共 ${scopeStats.total} 组`}
-          </div>
-        </div>
-
-        <div className="kpi-cell">
-          <div className="kpi-label">{dict.kpiProtocolMode}</div>
-          <div className="kpi-value" style={{ fontSize: 18, lineHeight: "30px", fontWeight: 500 }}>
-            {modeLabel(adapter?.ipv4DnsMode)}
-          </div>
-          <div className="kpi-meta">
-            {adapter?.dohEnabled
-              ? "Windows DoH 已启用"
-              : adapter?.ipv6Addresses.length
-              ? `IPv6 ${modeLabel(adapter.ipv6DnsMode)}`
-              : adapter?.ipv4Addresses[0] ?? "—"}
           </div>
         </div>
       </section>
 
-      {/* Balanced 2-column Overview Row: Latency Bar Chart + Quick Custom DNS */}
+      {/* Scenario Pack + Anti-Cache + CDN TCP:443 Telemetry Toolbar */}
+      <div className="scenario-bar" role="region" aria-label="测速场景与校验模式">
+        <div className="scenario-pills" role="radiogroup" aria-label="测速场景域名包">
+          {BENCHMARK_SCENARIOS.map((sc) => (
+            <button
+              key={sc.id}
+              type="button"
+              role="radio"
+              aria-checked={benchmarkConfig.scenario === sc.id}
+              className={`scenario-pill${benchmarkConfig.scenario === sc.id ? " active" : ""}`}
+              title={sc.domainsLabel}
+              onClick={() => onUpdateBenchmarkConfig({ scenario: sc.id })}
+            >
+              {sc.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="scenario-toggles">
+          <button
+            type="button"
+            className={`toggle-chip${benchmarkConfig.antiCache ? " active" : ""}`}
+            aria-pressed={benchmarkConfig.antiCache}
+            title="查询随机子域名，绕过递归 DNS 内存缓存，测真实冷解析延迟"
+            onClick={() =>
+              onUpdateBenchmarkConfig({ antiCache: !benchmarkConfig.antiCache })
+            }
+          >
+            <Flame size={12} />
+            <span>防缓存冷测</span>
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-chip${benchmarkConfig.checkCdnTcp443 ? " active" : ""}`}
+            aria-pressed={benchmarkConfig.checkCdnTcp443}
+            title="解析完成后对目标 IP 并发执行真实 TCP:443 建连测速，识别慢 CDN 与污染 IP"
+            onClick={() =>
+              onUpdateBenchmarkConfig({
+                checkCdnTcp443: !benchmarkConfig.checkCdnTcp443,
+              })
+            }
+          >
+            <Globe size={12} />
+            <span>CDN TCP:443 校验</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Balanced 2-column Overview Row */}
       <div className="overview-grid">
         <LatencyChart
           dict={dict}
           presets={filteredPresets}
           results={results}
-          onSelectPreset={onSelectPreset}
+          isPresetActive={isPresetActive}
+          benchmarking={benchmarking}
+          progress={progress}
+          benchmarkConfig={benchmarkConfig}
+          isAdmin={isAdmin}
+          canApply={Boolean(adapter) && !applying}
+          onStartBenchmark={() =>
+            onStartBenchmark(filteredPresets.map((p) => p.id))
+          }
+          onLocatePreset={handleLocatePreset}
+          onApplyPreset={onApplyPreset}
         />
 
         <section className="panel" aria-label={dict.quickCustom}>
@@ -360,21 +515,43 @@ export function BenchmarkView({
             <div>
               <h2 className="panel-title">{dict.quickCustom}</h2>
               <div className="panel-sub">
-                {adapter
-                  ? `${adapter.name} · ${adapter.ipv4Addresses[0] ?? adapter.macAddress}`
-                  : dict.adapterLabel}
+                {adapter ? (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span>本机 IP</span>
+                    <Copyable
+                      value={adapter.ipv4Addresses[0] ?? adapter.macAddress}
+                      className="mono"
+                      onCopied={onCopied}
+                      titlePrefix={dict.clickToCopy}
+                    />
+                  </span>
+                ) : (
+                  dict.adapterLabel
+                )}
               </div>
             </div>
-            {adapter && (
-              <span
-                className={`pill ${adapter.connected ? "pill-positive" : "pill-neutral"}`}
-              >
-                {adapter.connected ? "已连接" : "未连接"}
-              </span>
+            {adapter?.macAddress && (
+              <Copyable
+                value={adapter.macAddress}
+                className="mono panel-sub"
+                onCopied={onCopied}
+                titlePrefix={dict.clickToCopy}
+              />
             )}
           </div>
 
-          <form className="form-stack" onSubmit={handleCustomSubmit} style={{ flex: 1 }}>
+          <form
+            className="form-stack"
+            onSubmit={handleCustomSubmit}
+            style={{ flex: 1 }}
+          >
             <div className="form-grid-2">
               <div className="field">
                 <label htmlFor="custom-v4-1">{dict.customIpv4Primary}</label>
@@ -416,7 +593,7 @@ export function BenchmarkView({
                 }}
                 title={adapter?.description}
               >
-                {adapter ? `${adapter.description}` : "—"}
+                {adapter ? adapter.description : "—"}
               </span>
               <button
                 type="submit"
@@ -427,14 +604,83 @@ export function BenchmarkView({
                   (!customV4Primary.trim() && !customV6Primary.trim())
                 }
               >
-                {dict.applyCustomBtn}
+                {!isAdmin && <Shield size={12} className="uac-shield" />}
+                <span>{dict.applyCustomBtn}</span>
               </button>
             </div>
           </form>
         </section>
       </div>
 
-      {/* Group Underline Tabs + Rule-Divided Table directly on the White Sheet */}
+      {/* Pinned Top "当前最优 DNS" Dynamic Capsule Card */}
+      {scopeStats.fastestPreset &&
+        scopeStats.fastestResult &&
+        scopeStats.fastestMs !== null && (
+          <div className="best-capsule" aria-live="polite">
+            <div className="best-capsule-left">
+              <span className="pill pill-accent">
+                <Zap size={11} style={{ marginRight: 4 }} />
+                {dict.bestCapsuleTag}
+              </span>
+              <strong className="best-capsule-name">
+                {scopeStats.fastestPreset.name}
+              </strong>
+              <Copyable
+                value={
+                  scopeStats.fastestPreset.protocol === "doh" &&
+                  scopeStats.fastestPreset.dohUrl
+                    ? scopeStats.fastestPreset.dohUrl
+                    : scopeStats.fastestPreset.primary
+                }
+                className="mono best-capsule-ip"
+                onCopied={onCopied}
+                titlePrefix={dict.clickToCopy}
+              />
+            </div>
+
+            <div className="best-capsule-metrics mono num">
+              <span className={`best-capsule-ms ${getTier(scopeStats.fastestMs)}`}>
+                {scopeStats.fastestMs.toFixed(1)} ms
+              </span>
+              {scopeStats.fastestResult.minMs !== null &&
+                scopeStats.fastestResult.maxMs !== null && (
+                  <span className="best-capsule-range">
+                    {scopeStats.fastestResult.minMs.toFixed(1)}–
+                    {scopeStats.fastestResult.maxMs.toFixed(1)} ms
+                  </span>
+                )}
+              {fastestIsAlreadyActive ? (
+                <span className="pill pill-positive">{dict.bestAlreadyActive}</span>
+              ) : (
+                currentDnsLatency !== null &&
+                currentDnsLatency > scopeStats.fastestMs + 0.5 && (
+                  <span className="best-capsule-delta">
+                    -{(currentDnsLatency - scopeStats.fastestMs).toFixed(1)} ms
+                  </span>
+                )
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={handleApplyBest}
+              disabled={applying || !adapter || fastestIsAlreadyActive}
+            >
+              {!isAdmin && !fastestIsAlreadyActive && (
+                <Shield size={11} className="uac-shield-inv" />
+              )}
+              <span>
+                {fastestIsAlreadyActive ? dict.statusActive : dict.applyBest}
+              </span>
+              {!fastestIsAlreadyActive && (
+                <span className="kbd kbd-inv">Ctrl+B</span>
+              )}
+            </button>
+          </div>
+        )}
+
+      {/* Group Underline Tabs + Decluttered Table (secondary details move to Detail Drawer!) */}
       <div>
         <div className="tabs-bar">
           <div className="tabs-list" role="tablist" aria-label="DNS groups">
@@ -443,7 +689,10 @@ export function BenchmarkView({
               role="tab"
               className="tab-btn"
               aria-selected={activeGroup === "ALL"}
-              onClick={() => setActiveGroup("ALL")}
+              onClick={() => {
+                setFrozenOrder(null);
+                setActiveGroup("ALL");
+              }}
             >
               {dict.groupAll}
               <span className="tab-count">{presets.length}</span>
@@ -457,7 +706,10 @@ export function BenchmarkView({
                   role="tab"
                   className="tab-btn"
                   aria-selected={activeGroup === grp}
-                  onClick={() => setActiveGroup(grp)}
+                  onClick={() => {
+                    setFrozenOrder(null);
+                    setActiveGroup(grp);
+                  }}
                 >
                   {grp}
                   <span className="tab-count">{count}</span>
@@ -465,21 +717,47 @@ export function BenchmarkView({
               );
             })}
           </div>
-          <div className="toolbar-meta num">
-            {sortedPresets.length} 组 DNS
+          <div className="toolbar-meta">
+            {frozenOrder !== null && (
+              <span
+                className="pill pill-neutral"
+                title="避免测速刷新时误触其他行"
+              >
+                <Lock size={11} style={{ marginRight: 4 }} />
+                {tableHovered ? dict.sortHoverFrozenHint : dict.sortFrozenHint}
+              </span>
+            )}
+            <div className="inline-filter">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setFrozenOrder(null);
+                  onSearchChange(e.target.value);
+                }}
+                placeholder="筛选名称 / IP..."
+                aria-label="筛选 DNS 列表"
+              />
+            </div>
+            <span className="num mono">{sortedPresets.length} 组</span>
           </div>
         </div>
 
-        <div className="table-wrap">
+        <div
+          className="table-wrap"
+          onMouseEnter={() => setTableHovered(true)}
+          onMouseLeave={() => setTableHovered(false)}
+        >
           <table className="data-table">
             <colgroup>
-              <col style={{ width: "28%" }} />
-              <col style={{ width: "24%" }} />
-              <col style={{ width: "9%" }} />
-              <col style={{ width: "15%" }} />
-              <col style={{ width: "9%" }} />
-              <col style={{ width: "8%" }} />
+              <col style={{ width: "25%" }} />
+              <col style={{ width: "22%" }} />
               <col style={{ width: "7%" }} />
+              <col style={{ width: "14%" }} />
+              <col style={{ width: "16%" }} />
+              <col style={{ width: "7%" }} />
+              <col style={{ width: "9%" }} />
             </colgroup>
             <thead>
               <tr>
@@ -489,12 +767,18 @@ export function BenchmarkView({
                 </th>
                 <th>{dict.colAddress}</th>
                 <th>{dict.colProtocol}</th>
-                <th className="num sortable" onClick={() => toggleSort("latency")}>
+                <th
+                  className="num sortable"
+                  onClick={() => toggleSort("latency")}
+                >
                   {dict.colAvg}
                   {renderSortIcon("latency")}
                 </th>
-                <th className="num sortable" onClick={() => toggleSort("jitter")}>
-                  {dict.colJitter}
+                <th
+                  className="num sortable"
+                  onClick={() => toggleSort("jitter")}
+                >
+                  {dict.colRange}
                   {renderSortIcon("jitter")}
                 </th>
                 <th className="num sortable" onClick={() => toggleSort("loss")}>
@@ -508,85 +792,192 @@ export function BenchmarkView({
               {sortedPresets.map((preset) => {
                 const res = results[preset.id];
                 const isSelected = selectedPresetId === preset.id;
-                const isActive =
-                  adapter !== null &&
-                  (adapter.ipv4Dns[0] === preset.primary ||
-                    adapter.ipv6Dns[0] === preset.primary);
+                const isActive = isPresetActive(preset);
+                const proto = protocolBadgeLabel(preset);
+                const tier =
+                  res?.avgMs !== null && res?.avgMs !== undefined
+                    ? getTier(res.avgMs)
+                    : null;
                 const pct =
                   res?.avgMs !== null && res?.avgMs !== undefined
-                    ? Math.max(5, Math.min(100, (res.avgMs / scopeStats.maxBarMs) * 100))
+                    ? Math.max(
+                        6,
+                        Math.min(100, (res.avgMs / scopeStats.scaleMax) * 100)
+                      )
                     : 0;
+
+                const rowClasses = [
+                  isSelected ? "selected" : "",
+                  isActive ? "active-dns" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
 
                 return (
                   <tr
                     key={preset.id}
-                    className={isSelected ? "selected" : undefined}
-                    onClick={() => onSelectPreset(preset.id)}
+                    id={`preset-row-${preset.id}`}
+                    className={rowClasses || undefined}
+                    onClick={() => {
+                      onSelectPreset(preset.id);
+                      setDrawerPresetId(preset.id);
+                    }}
                   >
                     <td>
                       <div className="resolver-name">
+                        <button
+                          type="button"
+                          className={`star-btn${favoriteIds.includes(preset.id) ? " starred" : ""}`}
+                          title={
+                            favoriteIds.includes(preset.id)
+                              ? "已收藏到系统托盘快捷菜单（点击取消）"
+                              : "收藏到系统托盘快捷菜单"
+                          }
+                          aria-label={
+                            favoriteIds.includes(preset.id) ? "取消收藏" : "收藏到托盘"
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(preset.id);
+                          }}
+                        >
+                          <Star
+                            size={12}
+                            fill={favoriteIds.includes(preset.id) ? "currentColor" : "none"}
+                          />
+                        </button>
                         <span>{preset.name}</span>
                         {isActive && (
                           <span className="pill pill-positive">
                             {dict.statusActive}
                           </span>
                         )}
+                        {res?.suspectedPollution && (
+                          <span
+                            className="pill pill-negative"
+                            title="解析出环回/保留或疑似污染 IP"
+                          >
+                            <AlertTriangle size={10} style={{ marginRight: 3 }} />
+                            疑似污染
+                          </span>
+                        )}
                       </div>
                       <div className="resolver-sub">
-                        {preset.group} · {preset.note || preset.tags.join(" / ")}
+                        {preset.group}
+                        {res?.cdnTcpMs !== null && res?.cdnTcpMs !== undefined
+                          ? ` · CDN ${res.cdnTcpMs.toFixed(0)}ms`
+                          : preset.tags.length > 0
+                          ? ` · ${preset.tags.slice(0, 2).join(" / ")}`
+                          : ""}
                       </div>
                     </td>
 
                     <td>
                       <div className="addr-primary">
-                        {preset.protocol === "doh" && preset.dohUrl
-                          ? preset.dohUrl.replace(/^https:\/\//, "")
-                          : preset.primary}
+                        <Copyable
+                          value={
+                            preset.protocol === "doh" && preset.dohUrl
+                              ? preset.dohUrl
+                              : preset.primary
+                          }
+                          display={
+                            preset.protocol === "doh" && preset.dohUrl
+                              ? preset.dohUrl.replace(/^https:\/\//, "")
+                              : preset.primary
+                          }
+                          onCopied={onCopied}
+                          titlePrefix={dict.clickToCopy}
+                        />
                       </div>
                       <div className="addr-secondary">
-                        {preset.protocol === "doh"
-                          ? preset.primary
-                          : preset.secondary ?? preset.ipv6Primary ?? "—"}
+                        {preset.protocol === "doh" ? (
+                          <Copyable
+                            value={preset.primary}
+                            onCopied={onCopied}
+                            titlePrefix={dict.clickToCopy}
+                          />
+                        ) : (preset.protocol === "dot" || preset.protocol === "doq") &&
+                          preset.tlsServerName ? (
+                          <Copyable
+                            value={preset.tlsServerName}
+                            onCopied={onCopied}
+                            titlePrefix={dict.clickToCopy}
+                          />
+                        ) : preset.secondary ? (
+                          <Copyable
+                            value={preset.secondary}
+                            onCopied={onCopied}
+                            titlePrefix={dict.clickToCopy}
+                          />
+                        ) : (
+                          "—"
+                        )}
                       </div>
                     </td>
 
                     <td>
                       <span
                         className={`pill ${
-                          preset.protocol === "doh"
+                          proto === "DoH" || proto === "DoT" || proto === "DoQ"
                             ? "pill-accent"
                             : "pill-neutral"
                         }`}
                       >
-                        {preset.protocol.toUpperCase()}
+                        {proto}
                       </span>
                     </td>
 
                     <td className="num">
                       {!res ? (
                         <span className="dash">—</span>
-                      ) : res.avgMs === null ? (
+                      ) : res.avgMs === null || tier === null ? (
                         <span className="pill pill-negative">
                           {dict.statusTimeout}
                         </span>
                       ) : (
-                        <div className="latency-cell">
-                          <div className="mini-bar" aria-hidden="true">
+                        <div className="latency-stack">
+                          <span className={`latency-num mono num ${tier}`}>
+                            {res.avgMs.toFixed(1)}
+                            <span className="latency-unit">ms</span>
+                          </span>
+                          <div className="tier-bar-track" aria-hidden="true">
                             <div
-                              className="mini-bar-fill"
+                              className={`tier-bar-fill ${tier}`}
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <span className={`latency-num ${latencyClass(res.avgMs)}`}>
-                            {res.avgMs.toFixed(1)} ms
-                          </span>
+                          {(preset.protocol === "doh" ||
+                            preset.protocol === "dot" ||
+                            preset.protocol === "doq") &&
+                            res.warmAvgMs !== null &&
+                            res.warmAvgMs !== undefined &&
+                            res.firstMs !== null &&
+                            res.firstMs !== undefined && (
+                              <span
+                                className="warm-split mono num"
+                                title={`首包冷启动 ${res.firstMs.toFixed(1)} ms · 连接复用稳态 ${res.warmAvgMs.toFixed(1)} ms`}
+                              >
+                                稳态 {res.warmAvgMs.toFixed(0)}ms
+                              </span>
+                            )}
                         </div>
                       )}
                     </td>
 
-                    <td className="num mono">
-                      {res?.jitterMs !== null && res?.jitterMs !== undefined ? (
-                        `${res.jitterMs.toFixed(1)} ms`
+                    <td className="num">
+                      {res &&
+                      res.avgMs !== null &&
+                      res.minMs !== null &&
+                      res.maxMs !== null &&
+                      tier !== null ? (
+                        <RangeDumbbell
+                          minMs={res.minMs}
+                          avgMs={res.avgMs}
+                          maxMs={res.maxMs}
+                          jitterMs={res.jitterMs}
+                          scaleMax={scopeStats.scaleMax}
+                          tier={tier}
+                        />
                       ) : (
                         <span className="dash">—</span>
                       )}
@@ -612,17 +1003,29 @@ export function BenchmarkView({
                     </td>
 
                     <td className="num">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={applying || !adapter}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onApplyPreset(preset);
-                        }}
-                      >
-                        {dict.applyAction}
-                      </button>
+                      <div className="row-actions-inline">
+                        <button
+                          type="button"
+                          className={`btn btn-sm${isActive ? " btn-active-subtle" : ""}`}
+                          disabled={applying || !adapter}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onApplyPreset(preset);
+                          }}
+                        >
+                          {!isAdmin && !isActive && (
+                            <Shield size={11} className="uac-shield" />
+                          )}
+                          <span>
+                            {isActive ? dict.statusActive : dict.applyAction}
+                          </span>
+                        </button>
+                        <ChevronRight
+                          size={14}
+                          className="row-chevron"
+                          aria-hidden="true"
+                        />
+                      </div>
                     </td>
                   </tr>
                 );
@@ -631,6 +1034,250 @@ export function BenchmarkView({
           </table>
         </div>
       </div>
+
+      {/* Right-Sliding Preset Detail Drawer (Item 5) */}
+      <DetailDrawer
+        open={Boolean(drawerPreset)}
+        title={drawerPreset?.name ?? ""}
+        subtitle={drawerPreset?.group}
+        badge={
+          drawerPreset && (
+            <span
+              className={`pill ${
+                isPresetActive(drawerPreset)
+                  ? "pill-positive"
+                  : drawerPreset.protocol === "doh"
+                  ? "pill-accent"
+                  : "pill-neutral"
+              }`}
+            >
+              {isPresetActive(drawerPreset)
+                ? dict.statusActive
+                : protocolBadgeLabel(drawerPreset)}
+            </span>
+          )
+        }
+        onClose={() => setDrawerPresetId(null)}
+        footer={
+          drawerPreset && (
+            <div className="drawer-footer-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={benchmarking}
+                onClick={() => onStartBenchmark([drawerPreset.id])}
+              >
+                <RefreshCw size={13} />
+                <span>重测此节点</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const target = drawerPreset;
+                  setDrawerPresetId(null);
+                  onInspectInDiagnostics(target);
+                }}
+              >
+                <Radar size={13} />
+                <span>诊断查询</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ marginLeft: "auto" }}
+                disabled={applying || !adapter}
+                onClick={() => onApplyPreset(drawerPreset)}
+              >
+                {!isAdmin && <Shield size={12} className="uac-shield-inv" />}
+                <span>应用此 DNS</span>
+              </button>
+            </div>
+          )
+        }
+      >
+        {drawerPreset && (
+          <div className="drawer-sections">
+            {drawerPreset.note && (
+              <div className="drawer-note">{drawerPreset.note}</div>
+            )}
+
+            {drawerPreset.tags.length > 0 && (
+              <div className="drawer-tags">
+                {drawerPreset.tags.map((tag) => (
+                  <span key={tag} className="pill pill-neutral">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="drawer-card">
+              <div className="drawer-card-title">服务器地址（点击即复制）</div>
+              <div className="kv-list">
+                <div className="kv-row">
+                  <span className="kv-key">主地址</span>
+                  <span className="kv-val">
+                    <Copyable
+                      value={drawerPreset.primary}
+                      onCopied={onCopied}
+                      titlePrefix={dict.clickToCopy}
+                    />
+                  </span>
+                </div>
+                {drawerPreset.secondary && (
+                  <div className="kv-row">
+                    <span className="kv-key">备用地址</span>
+                    <span className="kv-val">
+                      <Copyable
+                        value={drawerPreset.secondary}
+                        onCopied={onCopied}
+                        titlePrefix={dict.clickToCopy}
+                      />
+                    </span>
+                  </div>
+                )}
+                {drawerPreset.ipv6Primary && (
+                  <div className="kv-row">
+                    <span className="kv-key">IPv6 主地址</span>
+                    <span className="kv-val">
+                      <Copyable
+                        value={drawerPreset.ipv6Primary}
+                        onCopied={onCopied}
+                        titlePrefix={dict.clickToCopy}
+                      />
+                    </span>
+                  </div>
+                )}
+                {drawerPreset.ipv6Secondary && (
+                  <div className="kv-row">
+                    <span className="kv-key">IPv6 备用</span>
+                    <span className="kv-val">
+                      <Copyable
+                        value={drawerPreset.ipv6Secondary}
+                        onCopied={onCopied}
+                        titlePrefix={dict.clickToCopy}
+                      />
+                    </span>
+                  </div>
+                )}
+                {drawerPreset.dohUrl && (
+                  <div className="kv-row">
+                    <span className="kv-key">DoH 模板</span>
+                    <span className="kv-val" style={{ maxWidth: 230 }}>
+                      <Copyable
+                        value={drawerPreset.dohUrl}
+                        onCopied={onCopied}
+                        titlePrefix={dict.clickToCopy}
+                      />
+                    </span>
+                  </div>
+                )}
+                {drawerPreset.tlsServerName && (
+                  <div className="kv-row">
+                    <span className="kv-key">TLS SNI 主机名</span>
+                    <span className="kv-val mono">
+                      <Copyable
+                        value={drawerPreset.tlsServerName}
+                        onCopied={onCopied}
+                        titlePrefix={dict.clickToCopy}
+                      />
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="drawer-card">
+              <div className="drawer-card-title">最近实测遥测</div>
+              {!drawerResult ? (
+                <div className="panel-sub">尚未对此节点执行测速。</div>
+              ) : drawerResult.avgMs === null ? (
+                <div className="notice-bar warning">
+                  <span>{drawerResult.error ?? "该节点当前网络不可达或超时"}</span>
+                </div>
+              ) : (
+                <div className="kv-list">
+                  <div className="kv-row">
+                    <span className="kv-key">延迟分布</span>
+                    <RangeDumbbell
+                      minMs={drawerResult.minMs ?? drawerResult.avgMs}
+                      avgMs={drawerResult.avgMs}
+                      maxMs={drawerResult.maxMs ?? drawerResult.avgMs}
+                      jitterMs={drawerResult.jitterMs}
+                      scaleMax={scopeStats.scaleMax}
+                      tier={getTier(drawerResult.avgMs)}
+                    />
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">均值 / 最小 / 最大</span>
+                    <span className="kv-val mono">
+                      {drawerResult.avgMs.toFixed(1)} /{" "}
+                      {(drawerResult.minMs ?? drawerResult.avgMs).toFixed(1)} /{" "}
+                      {(drawerResult.maxMs ?? drawerResult.avgMs).toFixed(1)} ms
+                    </span>
+                  </div>
+                  <div className="kv-row">
+                    <span className="kv-key">抖动 / 丢包率</span>
+                    <span className="kv-val mono">
+                      ±{(drawerResult.jitterMs ?? 0).toFixed(1)} ms ·{" "}
+                      {drawerResult.lossPercent.toFixed(0)}% ({drawerResult.successCount}/
+                      {drawerResult.totalCount})
+                    </span>
+                  </div>
+                  {drawerResult.firstMs !== null &&
+                    drawerResult.firstMs !== undefined &&
+                    drawerResult.warmAvgMs !== null &&
+                    drawerResult.warmAvgMs !== undefined && (
+                      <div className="kv-row">
+                        <span className="kv-key">冷启动 / 连接复用稳态</span>
+                        <span className="kv-val mono">
+                          首包 {drawerResult.firstMs.toFixed(1)} ms · 复用{" "}
+                          {drawerResult.warmAvgMs.toFixed(1)} ms
+                        </span>
+                      </div>
+                    )}
+                  {drawerResult.cdnTcpMs !== null &&
+                    drawerResult.cdnTcpMs !== undefined && (
+                      <div className="kv-row">
+                        <span className="kv-key">CDN TCP:443 真实建连</span>
+                        <span className="kv-val mono">
+                          {drawerResult.cdnTcpMs.toFixed(1)} ms
+                        </span>
+                      </div>
+                    )}
+                  {drawerResult.suspectedPollution && (
+                    <div className="kv-row">
+                      <span className="kv-key">污染检测</span>
+                      <span className="pill pill-negative">疑似返回污染 / 保留 IP</span>
+                    </div>
+                  )}
+                  <div className="kv-row">
+                    <span className="kv-key">响应码 (RCODE)</span>
+                    <span className="kv-val mono">
+                      {drawerResult.rcode ?? "NOERROR"}
+                    </span>
+                  </div>
+                  {drawerResult.resolvedIps.length > 0 && (
+                    <div className="kv-row">
+                      <span className="kv-key">
+                        解析结果 ({benchmarkConfig.testDomain})
+                      </span>
+                      <span className="kv-val">
+                        <Copyable
+                          value={drawerResult.resolvedIps.join(", ")}
+                          onCopied={onCopied}
+                          titlePrefix={dict.clickToCopy}
+                        />
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </DetailDrawer>
     </div>
   );
 }
