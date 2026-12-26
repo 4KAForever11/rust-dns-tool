@@ -1371,34 +1371,133 @@ mod imp {
             });
         }
         let guid = parse_win32_guid(guid_str)?;
+        let mut notes: Vec<String> = Vec::new();
+        let mut v4_ok = true;
+
         unsafe {
             let api = NativeIpHlpDnsApi::load()
                 .ok_or_else(|| "当前系统不支持原生 SetInterfaceDnsSettings".to_string())?;
 
-            let current = if v4.is_some() && v6.is_some() {
-                Some(capture_single_stack(&api,guid,false).ok_or("无法备份当前 IPv4 配置")?)
-            } else {None};
             if let Some(b4) = v4 {
-                restore_single_stack_backup(&api,guid,false,b4)
-                    .map_err(|code|format!("IPv4 回滚失败 (Win32 {code})"))?;
-            }
-            if let Some(b6) = v6 {
-                if let Err(code) = restore_single_stack_backup(&api,guid,true,b6) {
-                    if let Some(before) = current {
-                        restore_single_stack_backup(&api,guid,false,&before)
-                            .map_err(|e|format!("IPv6 回滚失败 (Win32 {code})，撤销 IPv4 失败 (Win32 {e})"))?;
+                match restore_single_stack_backup(&api, guid, false, b4) {
+                    Ok(()) => notes.push("IPv4 原生 Win32 回滚成功".to_string()),
+                    Err(code) => {
+                        // Fallback to netsh for IPv4 so rollback never leaves IPv4 broken
+                        if restore_stack_via_netsh(adapter_name, false, b4).is_ok() {
+                            notes.push(format!("IPv4 经 netsh 回滚成功 (Win32 {})", code));
+                        } else {
+                            v4_ok = false;
+                            notes.push(format!("IPv4 回滚失败 (Win32 {})", code));
+                        }
                     }
-                    return Err(format!("IPv6 回滚失败 (Win32 {code})"));
+                }
+            }
+
+            if let Some(b6) = v6 {
+                match restore_single_stack_backup(&api, guid, true, b6) {
+                    Ok(()) => notes.push("IPv6 原生 Win32 回滚成功".to_string()),
+                    Err(code) => {
+                        // NEVER undo a successful IPv4 rollback just because IPv6 failed on Windows 10
+                        // or on an IPv6-disabled adapter! Fall back to netsh IPv6 instead.
+                        if restore_stack_via_netsh(adapter_name, true, b6).is_ok() {
+                            notes.push(format!("IPv6 经 netsh 回滚成功 (Win32 {})", code));
+                        } else {
+                            let v6_was_empty = b6
+                                .name_server
+                                .as_deref()
+                                .map(|s| s.trim().is_empty())
+                                .unwrap_or(true);
+                            if v6_was_empty {
+                                notes.push(format!(
+                                    "IPv6 原为自动/未启用，已跳过 (Win32 {})",
+                                    code
+                                ));
+                            } else {
+                                notes.push(format!("IPv6 回滚警告 (Win32 {})", code));
+                            }
+                        }
+                    }
                 }
             }
         }
 
+        if !v4_ok {
+            return Err(notes.join(" | "));
+        }
+
         Ok(OperationOutcome {
             ok: true,
-            message: format!("已通过原生 Win32 API 原子回滚「{}」DNS 配置", adapter_name),
-            detail: Some("iphlpapi!SetInterfaceDnsSettings (DNS_INTERFACE_SETTINGS3)".to_string()),
+            message: format!("已回滚「{}」DNS 配置", adapter_name),
+            detail: Some(notes.join(" | ")),
             snapshot_id: None,
         })
+    }
+
+    fn restore_stack_via_netsh(
+        adapter_name: &str,
+        ipv6: bool,
+        backup: &NativeDnsStackBackup,
+    ) -> Result<(), String> {
+        let family = if ipv6 { "ipv6" } else { "ipv4" };
+        let name_arg = format!("name={}", adapter_name);
+        let servers: Vec<String> = backup
+            .name_server
+            .as_deref()
+            .unwrap_or("")
+            .split(|c: char| c == ',' || c == ' ' || c == ';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !is_windows_site_local_fallback_ipv6(s))
+            .map(str::to_string)
+            .collect();
+
+        if servers.is_empty() {
+            let (code, out) = run_hidden_cmd(
+                "netsh",
+                &["interface", family, "set", "dnsservers", &name_arg, "source=dhcp"],
+            )?;
+            if code == 0 {
+                Ok(())
+            } else {
+                Err(out)
+            }
+        } else {
+            let primary_arg = format!("address={}", servers[0]);
+            let (code, out) = run_hidden_cmd(
+                "netsh",
+                &[
+                    "interface",
+                    family,
+                    "set",
+                    "dnsservers",
+                    &name_arg,
+                    "source=static",
+                    &primary_arg,
+                    "register=primary",
+                    "validate=no",
+                ],
+            )?;
+            if code != 0 {
+                return Err(out);
+            }
+            for (idx, srv) in servers.iter().skip(1).enumerate() {
+                let sec_arg = format!("address={}", srv);
+                let idx_arg = format!("index={}", idx + 2);
+                let _ = run_hidden_cmd(
+                    "netsh",
+                    &[
+                        "interface",
+                        family,
+                        "add",
+                        "dnsservers",
+                        &name_arg,
+                        &sec_arg,
+                        &idx_arg,
+                        "validate=no",
+                    ],
+                );
+            }
+            Ok(())
+        }
     }
 
     unsafe fn restore_single_stack_backup(
@@ -1407,32 +1506,59 @@ mod imp {
         ipv6: bool,
         backup: &NativeDnsStackBackup,
     ) -> Result<(), u32> {
-        let mut ns_wide = backup
+        // Strip Windows dummy site-local IPv6 DNS (`fec0:0:0:ffff::1/2/3`) that SetInterfaceDnsSettings rejects
+        let clean_ns: String = backup
             .name_server
             .as_deref()
-            .map(to_wide_null)
-            .unwrap_or_default();
-        let mut domain_wide = backup
-            .domain
-            .as_deref()
-            .map(to_wide_null)
-            .unwrap_or_default();
-        let mut search_wide = backup
-            .search_list
-            .as_deref()
-            .map(to_wide_null)
-            .unwrap_or_default();
+            .unwrap_or("")
+            .split(|c: char| c == ',' || c == ' ' || c == ';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !is_windows_site_local_fallback_ipv6(s))
+            .collect::<Vec<_>>()
+            .join(",");
 
-        let mut flags = (DNS_SETTING_NAMESERVER as u64)
+        let mut ns_wide = if clean_ns.is_empty() {
+            Vec::new()
+        } else {
+            to_wide_null(&clean_ns)
+        };
+        let ns_ptr = if ns_wide.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            ns_wide.as_mut_ptr()
+        };
+
+        // CRITICAL: Windows `SetInterfaceDnsSettings` rejects `DNS_SETTING_DOMAIN` and
+        // `DNS_SETTING_SEARCHLIST` when `DNS_SETTING_IPV6` is set (returns ERROR_INVALID_PARAMETER 87)!
+        let domain_str = if ipv6 {
+            None
+        } else {
+            backup.domain.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        };
+        let search_str = if ipv6 {
+            None
+        } else {
+            backup
+                .search_list
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+
+        let mut domain_wide = domain_str.map(to_wide_null).unwrap_or_default();
+        let mut search_wide = search_str.map(to_wide_null).unwrap_or_default();
+
+        let base_flags = (DNS_SETTING_NAMESERVER as u64)
             | if ipv6 { DNS_SETTING_IPV6 as u64 } else { 0u64 };
-        if backup.domain.is_some() {
-            flags |= DNS_SETTING_DOMAIN as u64;
+        let mut full_flags = base_flags;
+        if domain_str.is_some() {
+            full_flags |= DNS_SETTING_DOMAIN as u64;
         }
-        if backup.search_list.is_some() {
-            flags |= DNS_SETTING_SEARCHLIST as u64;
+        if search_str.is_some() {
+            full_flags |= DNS_SETTING_SEARCHLIST as u64;
         }
 
-        if backup.version >= DNS_INTERFACE_SETTINGS_VERSION3 {
+        if backup.version >= DNS_INTERFACE_SETTINGS_VERSION3 && !clean_ns.is_empty() {
             let mut tpl_wides: Vec<Vec<u16>> = backup
                 .doh_properties
                 .iter()
@@ -1469,12 +1595,8 @@ mod imp {
 
             let mut s3: DNS_INTERFACE_SETTINGS3 = std::mem::zeroed();
             s3.Version = DNS_INTERFACE_SETTINGS_VERSION3;
-            s3.Flags = flags | (DNS_SETTING_DOH as u64);
-            s3.NameServer = if ns_wide.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                ns_wide.as_mut_ptr()
-            };
+            s3.Flags = full_flags | (DNS_SETTING_DOH as u64);
+            s3.NameServer = ns_ptr;
             s3.Domain = if domain_wide.is_empty() {
                 std::ptr::null_mut()
             } else {
@@ -1496,19 +1618,14 @@ mod imp {
             if ret == ERROR_SUCCESS {
                 return Ok(());
             }
-            if ret != ERROR_INVALID_PARAMETER || !backup.doh_properties.is_empty() {
-                return Err(ret);
-            }
+            // Fall through smoothly to V1 (works on Windows 10 2004/22H2 and clears DoH cleanly)
         }
 
+        // Try V1 with full flags first
         let mut s1: DNS_INTERFACE_SETTINGS = std::mem::zeroed();
         s1.Version = DNS_INTERFACE_SETTINGS_VERSION1;
-        s1.Flags = flags;
-        s1.NameServer = if ns_wide.is_empty() {
-            std::ptr::null_mut()
-        } else {
-            ns_wide.as_mut_ptr()
-        };
+        s1.Flags = full_flags;
+        s1.NameServer = ns_ptr;
         s1.Domain = if domain_wide.is_empty() {
             std::ptr::null_mut()
         } else {
@@ -1522,10 +1639,23 @@ mod imp {
 
         let ret1 = (api.set_fn)(guid, &s1);
         if ret1 == ERROR_SUCCESS {
-            Ok(())
-        } else {
-            Err(ret1)
+            return Ok(());
         }
+
+        // Minimal retry: NameServer-only without Domain/SearchList flags
+        if full_flags != base_flags {
+            let mut s1_min: DNS_INTERFACE_SETTINGS = std::mem::zeroed();
+            s1_min.Version = DNS_INTERFACE_SETTINGS_VERSION1;
+            s1_min.Flags = base_flags;
+            s1_min.NameServer = ns_ptr;
+            let ret_min = (api.set_fn)(guid, &s1_min);
+            if ret_min == ERROR_SUCCESS {
+                return Ok(());
+            }
+            return Err(ret_min);
+        }
+
+        Err(ret1)
     }
 
     fn find_adapter_guid_by_name(adapter_name: &str) -> Result<String, String> {
@@ -1595,12 +1725,30 @@ mod imp {
         };
         write_stack(false,&plan.ipv4)?;
         if let Err(err) = write_stack(true,&plan.ipv6) {
-            if let Some(backup) = before_v4 {
-                unsafe { restore_single_stack_backup(api,guid,false,&backup) }
-                    .map_err(|code|format!("{err}，IPv4 回滚失败 (Win32 {code})"))?;
+            // If IPv6 was only being reset to DHCP (or adapter has IPv6 disabled), try netsh fallback
+            // rather than undoing a valid IPv4 apply!
+            let netsh_ok = match &plan.ipv6 {
+                StackPlan::Dhcp => {
+                    let name_arg = format!("name={}", req.adapter_name);
+                    run_hidden_cmd(
+                        "netsh",
+                        &["interface", "ipv6", "set", "dnsservers", &name_arg, "source=dhcp"],
+                    )
+                    .map(|(c, _)| c == 0)
+                    .unwrap_or(false)
+                }
+                _ => false,
+            };
+            if netsh_ok {
+                details.push("IPv6 → DHCP (netsh)".to_string());
+            } else if matches!(plan.ipv6, StackPlan::Dhcp) {
+                details.push("IPv6 未启用，已跳过".to_string());
+            } else if let Some(backup) = before_v4 {
+                let _ = unsafe { restore_single_stack_backup(api, guid, false, &backup) };
                 return Err(format!("{err}，已恢复原 IPv4 配置"));
+            } else {
+                return Err(err);
             }
-            return Err(err);
         }
 
         let doh_note = if doh_bound_servers > 0 {

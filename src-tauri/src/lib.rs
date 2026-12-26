@@ -757,16 +757,18 @@ async fn rollback_snapshot(
                     .map(|a| a.guid)
             });
             if let Some(guid_str) = guid.filter(|g| !g.trim().is_empty()) {
-                let native_outcome = windows_net::restore_native_interface_backup(
+                if let Ok(native_outcome) = windows_net::restore_native_interface_backup(
                     &snap.adapter_name,
                     &guid_str,
                     snap.native_v4.as_ref(),
                     snap.native_v6.as_ref(),
-                )?;
-                if native_outcome.ok {
-                    let _ = windows_net::flush_dns_cache();
+                ) {
+                    if native_outcome.ok {
+                        let _ = windows_net::flush_dns_cache();
+                        return Ok(native_outcome);
+                    }
                 }
-                return Ok(native_outcome);
+                // If native Win32 rollback reported an error, fall through smoothly to legacy rollback below!
             }
         }
 

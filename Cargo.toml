@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.4.0"
+version = "3.4.1"
 authors = ["4KAForever11"]
 license = "MIT"
 repository = "https://github.com/4KAForever11/rust-dns-tool"

@@ -129,7 +129,7 @@ export function AppsView({
     const totalBlocked = apps.reduce((acc, a) => acc + a.blockedQueries, 0);
     const signedCount = apps.filter((a) => a.signed).length;
     const unsignedCount = apps.length - signedCount;
-    const totalQueries = stats?.totalQueries ?? totalAttributed;
+    const totalQueries = Math.max(stats?.totalQueries ?? 0, totalAttributed);
     const attrRate =
       totalQueries > 0
         ? Math.min(100, (totalAttributed / totalQueries) * 100)
@@ -192,7 +192,7 @@ export function AppsView({
             </span>
           </div>
           <p className="page-subtitle">
-            通过 Windows ETW（Microsoft-Windows-DNS-Client 3006/3008）与本地端口表双重归因，还原每个真实发起进程的数字签名、访问域名与专属策略。
+            通过 Windows ETW（Microsoft-Windows-DNS-Client 3006/3008/3018/3020）、IPv4/IPv6 本地端口表与系统代理连接三重归因，实时还原 Steam / 浏览器等应用的数字签名、访问域名与专属策略。
           </p>
         </div>
 
@@ -577,10 +577,11 @@ export function AppsView({
                             className={`pill ${
                               d.lastAction === "block"
                                 ? "pill-warning"
-                                : d.lastAction === "cache"
+                                : d.lastAction === "cache" || d.lastAction === "etw"
                                 ? "pill-positive"
                                 : d.lastAction === "hosts" ||
-                                  d.lastAction === "stale_cache"
+                                  d.lastAction === "stale_cache" ||
+                                  d.lastAction === "system_proxy"
                                 ? "pill-accent"
                                 : "pill-neutral"
                             }`}
@@ -593,6 +594,10 @@ export function AppsView({
                               ? "乐观缓存"
                               : d.lastAction === "hosts"
                               ? "Hosts"
+                              : d.lastAction === "etw"
+                              ? "ETW 解析"
+                              : d.lastAction === "system_proxy"
+                              ? "经系统代理"
                               : "代理"}
                           </span>
                         </span>

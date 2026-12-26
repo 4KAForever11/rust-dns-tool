@@ -53,7 +53,7 @@ use threat_engine::{
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,6 +69,8 @@ pub struct ProxyLogBatch {
     pub stats: ProxyStats,
     pub etw: EtwTelemetry,
     pub upstream_health: Vec<UpstreamHealthSummary>,
+    #[serde(default)]
+    pub apps_updated: bool,
 }
 
 type UpstreamFlightResult = (Vec<u8>, String, String, Vec<String>);
@@ -221,6 +223,9 @@ struct LiveRuntime {
     correlator: Arc<DnsProcessCorrelator>,
     app_buckets: DashMap<String, Mutex<AppTrafficBucket>>,
     app_policies: Mutex<HashMap<String, AppProcessPolicy>>,
+    apps_dirty: AtomicBool,
+    etw_direct_dedup: DashMap<(String, String), Instant>,
+    proxy_obs_dedup: DashMap<String, Instant>,
     speed_pick: Arc<SpeedPickEngine>,
     health: Arc<UpstreamHealthTracker>,
     singleflight: Arc<SingleflightGroup<UpstreamFlightResult>>,
@@ -289,6 +294,9 @@ impl LiveRuntime {
             correlator,
             app_buckets: DashMap::new(),
             app_policies: Mutex::new(policies),
+            apps_dirty: AtomicBool::new(false),
+            etw_direct_dedup: DashMap::new(),
+            proxy_obs_dedup: DashMap::new(),
             speed_pick,
             health: Arc::new(UpstreamHealthTracker::new()),
             singleflight: Arc::new(SingleflightGroup::new()),
@@ -400,6 +408,16 @@ impl LiveRuntime {
         let key = attr.profile.process_key.clone();
         let lat_x10 = (latency_ms * 10.0).round().max(0.0) as u64;
         let dom_norm = domain.to_ascii_lowercase();
+        self.apps_dirty.store(true, Ordering::Relaxed);
+        // Mark `(process_key, domain)` recently attributed so direct ETW callback doesn't double count
+        if action != "etw" && action != "system_proxy" {
+            if self.etw_direct_dedup.len() > 4096 {
+                let cutoff = Instant::now() - Duration::from_secs(5);
+                self.etw_direct_dedup.retain(|_, ts| *ts >= cutoff);
+            }
+            self.etw_direct_dedup
+                .insert((key.clone(), dom_norm.clone()), Instant::now());
+        }
 
         let bucket_ref = self.app_buckets.entry(key).or_insert_with(|| {
             Mutex::new(AppTrafficBucket {
@@ -463,6 +481,123 @@ impl LiveRuntime {
             dstat.last_action = action.to_string();
             dstat.last_seen_at = timestamp.to_string();
         };
+    }
+
+    /// Invoked directly by the Windows ETW (`Microsoft-Windows-DNS-Client` 3006/3008/3018/3020)
+    /// consumer whenever a real non-svchost application resolves a domain:
+    /// 1. Retroactively upgrades any recent `127.0.0.1:53` / `[::1]:53` log entry that had
+    ///    `None` or `svchost.exe` because the ETW kernel buffer flushed after the UDP packet.
+    /// 2. Records the application & domain directly into `app_buckets` (deduplicated within 2s)
+    ///    even when Windows `Dnscache` or IPv6 answered it without hitting `127.0.0.1:53`.
+    fn record_etw_direct_event(&self, profile: ProcessProfile, domain: String, _qtype: u16, _eid: u16) {
+        let dom_norm = domain.to_ascii_lowercase();
+        if dom_norm.is_empty()
+            || dom_norm.ends_with(".arpa")
+            || dom_norm == "localhost"
+            || dom_norm == "wpad"
+        {
+            return;
+        }
+        let now = Instant::now();
+        let dedup_key = (profile.process_key.clone(), dom_norm.clone());
+
+        // 1. Attempt retroactive backfill on recent unattributed / svchost proxy logs
+        let mut backfilled_lat: Option<f64> = None;
+        let mut backfilled_action = String::new();
+        if let Ok(mut ring) = self.logs.lock() {
+            for entry in ring.iter_mut().rev().take(24) {
+                let is_svchost_or_none = entry
+                    .process_name
+                    .as_deref()
+                    .map(process_info::is_system_dns_host_process)
+                    .unwrap_or(true);
+                if is_svchost_or_none && entry.domain.eq_ignore_ascii_case(&dom_norm) {
+                    entry.process_pid = Some(profile.pid);
+                    entry.process_name = Some(profile.name.clone());
+                    entry.process_key = Some(profile.process_key.clone());
+                    entry.process_path = profile.exe_path.clone();
+                    entry.process_company = profile.company.clone();
+                    entry.process_signed = Some(profile.signed);
+                    entry.process_signer = profile.signer.clone();
+                    entry.attribution_source = Some("etw".to_string());
+                    backfilled_lat = Some(entry.latency_ms);
+                    backfilled_action = entry.action.clone();
+                    break;
+                }
+            }
+        }
+
+        if let Some(lat) = backfilled_lat {
+            self.correlator.inc_etw_matched();
+            let attr = AttributedProcess {
+                profile,
+                source: "etw",
+            };
+            self.record_app_hit(&attr, &dom_norm, &backfilled_action, lat, &Utc::now().to_rfc3339());
+            return;
+        }
+
+        // 2. Deduplicate bursts (3006 + 3008 + 3018 for the same single resolution) within 2 seconds
+        if let Some(prev) = self.etw_direct_dedup.get(&dedup_key) {
+            if now.duration_since(*prev) < Duration::from_secs(2) {
+                return;
+            }
+        }
+        if self.etw_direct_dedup.len() > 4096 {
+            let cutoff = now - Duration::from_secs(5);
+            self.etw_direct_dedup.retain(|_, ts| *ts >= cutoff);
+        }
+        self.etw_direct_dedup.insert(dedup_key, now);
+
+        self.correlator.inc_etw_matched();
+        let attr = AttributedProcess {
+            profile,
+            source: "etw",
+        };
+        self.record_app_hit(&attr, &dom_norm, "etw", 0.5, &Utc::now().to_rfc3339());
+    }
+
+    /// Observes active apps (Chrome, Edge, Steam, etc.) tunneling directly through the Windows
+    /// System Proxy port (e.g. Clash Verge `127.0.0.1:7897`), ensuring they appear in App Profiles.
+    fn poll_system_proxy_clients(&self) {
+        let proxy_url = self
+            .coexist_state
+            .lock()
+            .ok()
+            .and_then(|c| c.system_proxy.clone());
+        let Some(url) = proxy_url else {
+            return;
+        };
+        let Some(port) = etw_dns::parse_local_proxy_port(&url) else {
+            return;
+        };
+        let clients =
+            etw_dns::scan_active_proxy_client_connections(port, &self.correlator.process_cache());
+        if clients.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let label = format!("经系统代理 (127.0.0.1:{})", port);
+        for prof in clients {
+            let should_record = match self.proxy_obs_dedup.get(&prof.process_key) {
+                Some(prev) => now.duration_since(*prev) >= Duration::from_secs(30),
+                None => true,
+            };
+            if should_record {
+                self.proxy_obs_dedup.insert(prof.process_key.clone(), now);
+                let attr = AttributedProcess {
+                    profile: prof,
+                    source: "socket",
+                };
+                self.record_app_hit(
+                    &attr,
+                    &label,
+                    "system_proxy",
+                    0.2,
+                    &Utc::now().to_rfc3339(),
+                );
+            }
+        }
     }
 
     fn snapshot_app_profiles(&self) -> Vec<AppProcessSummary> {
@@ -2031,7 +2166,8 @@ impl LocalProxyManager {
             .cloned()
             .or_else(|| target_adapter.gateway_ip.clone());
 
-        // Bind UDP & TCP 127.0.0.1:<port> FIRST (before switching adapter DNS!)
+        // Bind UDP & TCP 127.0.0.1:<port> FIRST (and best-effort IPv6 [::1]:<port> so Windows
+        // IPv6 DNS queries from browsers/Steam also route through RustDNS instead of leaking!)
         let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let udp_sock = Arc::new(
             UdpSocket::bind(bind_addr)
@@ -2042,8 +2178,12 @@ impl LocalProxyManager {
             .await
             .map_err(|e| format!("绑定 TCP {} 失败: {}", bind_addr, e))?;
 
+        let bind_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+        let udp_sock_v6 = UdpSocket::bind(bind_v6).await.ok().map(Arc::new);
+        let tcp_listener_v6 = TcpListener::bind(bind_v6).await.ok();
+        let has_ipv6_listener = udp_sock_v6.is_some();
+
         let correlator = Arc::new(DnsProcessCorrelator::new());
-        correlator.start_etw();
         let notify_cb = self.native_notify.lock().ok().and_then(|g| g.clone());
         let runtime = Arc::new(LiveRuntime::new(
             self.store.clone(),
@@ -2054,6 +2194,13 @@ impl LocalProxyManager {
             notify_cb,
             true,
         ));
+        let rt_for_etw = Arc::downgrade(&runtime);
+        correlator.set_event_callback(Arc::new(move |profile, domain, qtype, eid| {
+            if let Some(rt) = rt_for_etw.upgrade() {
+                rt.record_etw_direct_event(profile, domain, qtype, eid);
+            }
+        }));
+        correlator.start_etw();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
         let on_batch_saved = on_batch.clone();
@@ -2061,6 +2208,8 @@ impl LocalProxyManager {
             Arc::clone(&runtime),
             udp_sock,
             tcp_listener,
+            udp_sock_v6,
+            tcp_listener_v6,
             shutdown_rx,
             on_batch,
         );
@@ -2126,14 +2275,25 @@ impl LocalProxyManager {
             };
             port_guard::write_active_lock(&store_clone, &lock)?;
 
+            let has_routable_ipv6 = adapter_for_switch
+                .ipv6_addresses
+                .iter()
+                .any(|ip| !ip.to_ascii_lowercase().starts_with("fe80:"))
+                || !adapter_for_switch.ipv6_dns.is_empty();
+            let route_ipv6_loopback = has_ipv6_listener && has_routable_ipv6;
             let req = ApplyDnsRequest {
                 adapter_name: adapter_for_switch.name.clone(),
                 ipv4_primary: Some("127.0.0.1".to_string()),
                 ipv4_secondary: None,
-                ipv6_primary: None,
+                ipv6_primary: if route_ipv6_loopback {
+                    Some("::1".to_string())
+                } else {
+                    None
+                },
                 ipv6_secondary: None,
                 ipv4_reset_dhcp: false,
-                ipv6_reset_dhcp: adapter_for_switch.ipv6_dns_mode == DnsMode::Static,
+                ipv6_reset_dhcp: !route_ipv6_loopback
+                    && adapter_for_switch.ipv6_dns_mode == DnsMode::Static,
                 doh_url: None,
                 doh_allow_fallback: Some(true),
                 clear_doh_ips: if adapter_for_switch.doh_enabled {
@@ -2363,10 +2523,12 @@ fn spawn_proxy_listeners(
     runtime: Arc<LiveRuntime>,
     udp_sock: Arc<UdpSocket>,
     tcp_listener: TcpListener,
+    udp_sock_v6: Option<Arc<UdpSocket>>,
+    tcp_listener_v6: Option<TcpListener>,
     mut shutdown_rx: watch::Receiver<bool>,
     on_batch: Option<ProxyLogCallback>,
 ) {
-    // 1. UDP listener task
+    // 1. IPv4 UDP listener task
     let rt_udp = Arc::clone(&runtime);
     let mut rx_udp = shutdown_rx.clone();
     tokio::spawn(async move {
@@ -2395,7 +2557,38 @@ fn spawn_proxy_listeners(
         }
     });
 
-    // 2. TCP listener task (RFC 1035 2-byte length prefix)
+    // 1b. Optional IPv6 [::1]:53 UDP listener task
+    if let Some(udp6) = udp_sock_v6 {
+        let rt_udp6 = Arc::clone(&runtime);
+        let mut rx_udp6 = shutdown_rx.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            loop {
+                tokio::select! {
+                    _ = rx_udp6.changed() => {
+                        if *rx_udp6.borrow() {
+                            break;
+                        }
+                    }
+                    recv = udp6.recv_from(&mut buf) => {
+                        if let Ok((len, peer)) = recv {
+                            let req_bytes = buf[..len].to_vec();
+                            let sock_c = Arc::clone(&udp6);
+                            let rt_c = Arc::clone(&rt_udp6);
+                            tokio::spawn(async move {
+                                let resp = rt_c.process_dns_query(&req_bytes, peer, false).await;
+                                if !resp.is_empty() {
+                                    let _ = sock_c.send_to(&resp, peer).await;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 2. IPv4 TCP listener task (RFC 1035 2-byte length prefix)
     let rt_tcp = Arc::clone(&runtime);
     let mut rx_tcp = shutdown_rx.clone();
     tokio::spawn(async move {
@@ -2435,11 +2628,78 @@ fn spawn_proxy_listeners(
         }
     });
 
-    // 3. Anti-jank 180ms Batched Live Query Log Emitter
+    // 2b. Optional IPv6 [::1]:53 TCP listener task
+    if let Some(tcp6) = tcp_listener_v6 {
+        let rt_tcp6 = Arc::clone(&runtime);
+        let mut rx_tcp6 = shutdown_rx.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = rx_tcp6.changed() => {
+                        if *rx_tcp6.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = tcp6.accept() => {
+                        if let Ok((mut stream, peer)) = accepted {
+                            let rt_c = Arc::clone(&rt_tcp6);
+                            tokio::spawn(async move {
+                                let mut len_buf = [0u8; 2];
+                                if stream.read_exact(&mut len_buf).await.is_err() {
+                                    return;
+                                }
+                                let qlen = u16::from_be_bytes(len_buf) as usize;
+                                if qlen < 12 || qlen > 65535 {
+                                    return;
+                                }
+                                let mut qbuf = vec![0u8; qlen];
+                                if stream.read_exact(&mut qbuf).await.is_err() {
+                                    return;
+                                }
+                                let resp = rt_c.process_dns_query(&qbuf, peer, true).await;
+                                if !resp.is_empty() && resp.len() <= 65535 {
+                                    let rlen = (resp.len() as u16).to_be_bytes();
+                                    let _ = stream.write_all(&rlen).await;
+                                    let _ = stream.write_all(&resp).await;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 3. Lightweight Active System-Proxy Client Observer (discovers Chrome/Edge/Steam tunneling
+    //    directly through Clash Verge 127.0.0.1:7897 or v2rayN 127.0.0.1:10809 every 2.5s)
+    let rt_obs = Arc::clone(&runtime);
+    let mut rx_obs = shutdown_rx.clone();
+    tokio::spawn(async move {
+        let mut obs_tick = tokio::time::interval(Duration::from_millis(2500));
+        loop {
+            tokio::select! {
+                _ = rx_obs.changed() => {
+                    if *rx_obs.borrow() {
+                        break;
+                    }
+                }
+                _ = obs_tick.tick() => {
+                    let rt_blocking = Arc::clone(&rt_obs);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        rt_blocking.poll_system_proxy_clients();
+                    })
+                    .await;
+                }
+            }
+        }
+    });
+
+    // 4. Anti-jank 180ms Batched Live Query Log + Real-time ETW App Profile Heartbeat Emitter
     if let Some(callback) = on_batch {
         let rt_log = Arc::clone(&runtime);
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_millis(LOG_FLUSH_INTERVAL_MS));
+            let mut tick_count: u64 = 0;
             loop {
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
@@ -2448,12 +2708,18 @@ fn spawn_proxy_listeners(
                         }
                     }
                     _ = ticker.tick() => {
+                        tick_count = tick_count.wrapping_add(1);
                         let batch: Vec<ProxyQueryLogEntry> = rt_log
                             .pending_batch
                             .lock()
                             .map(|mut b| std::mem::take(&mut *b))
                             .unwrap_or_default();
-                        if !batch.is_empty() {
+                        let apps_changed = if tick_count % 5 == 0 {
+                            rt_log.apps_dirty.swap(false, Ordering::Relaxed)
+                        } else {
+                            false
+                        };
+                        if !batch.is_empty() || apps_changed {
                             let stats = rt_log.snapshot_stats();
                             let etw = rt_log.correlator.telemetry();
                             let upstream_health = rt_log.health.summaries();
@@ -2462,6 +2728,7 @@ fn spawn_proxy_listeners(
                                 stats,
                                 etw,
                                 upstream_health,
+                                apps_updated: apps_changed,
                             });
                         }
                     }
@@ -2500,7 +2767,7 @@ mod tests {
             false,
         ));
         let (tx, rx) = watch::channel(false);
-        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, rx, None);
+        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, None, None, rx, None);
 
         let (parsed, _ms) = query_udp(
             IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -2560,7 +2827,7 @@ mod tests {
             false,
         ));
         let (tx, rx) = watch::channel(false);
-        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, rx, None);
+        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, None, None, rx, None);
 
         let (parsed, _ms) = query_udp(
             IpAddr::V4(Ipv4Addr::LOCALHOST),

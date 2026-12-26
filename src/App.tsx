@@ -491,6 +491,8 @@ export function App() {
             const merged = [...incoming, ...prev];
             return merged.length > 2000 ? merged.slice(0, 2000) : merged;
           });
+        }
+        if (batch.entries.length > 0 || batch.appsUpdated) {
           void api.getAppProfiles().then(setAppProfiles);
         }
       })

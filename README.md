@@ -6,7 +6,7 @@
 
 *从 [`dgdns`](https://github.com/4KAForever11/dgdns) 全面重构并演进为 5-Crate Rust Workspace：纯 Rust RFC 1035 / DoH / DoT / DoQ 引擎 · Win32 原生接口 · ETW 进程级归因 · SmartDNS 最速 IP 优选 · 十万级规则树与防泄漏锁 · SQLite WAL 长期观测与主动告警*
 
-[![Version](https://img.shields.io/badge/version-3.4.0-1b6c80.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.1-1b6c80.svg)](CHANGELOG.md)
 [![Wiki](https://img.shields.io/badge/docs-GitHub%20Wiki-1b6c80.svg)](https://github.com/4KAForever11/rust-dns-tool/wiki)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-blue.svg)](https://github.com/4KAForever11/rust-dns-tool/releases)
@@ -40,8 +40,8 @@
 
 | 发行资产 | 适用人群 | 说明 |
 | --- | --- | --- |
-| `RustDNS-v3.4.0-windows-x64-portable.exe` | **桌面用户（推荐）** | 绿色便携单文件，双击即用（普通权限可测速与诊断，修改网卡/Hosts/启动代理时按需提权） |
-| `rustdns-v3.4.0-windows-x64.exe` | **脚本 / 运维 / 终端** | 无头 CLI，可重命名为 `rustdns.exe` 加入 `PATH`，全命令支持 `--json` |
+| `RustDNS-v3.4.1-windows-x64-portable.exe` | **桌面用户（推荐）** | 绿色便携单文件，双击即用（普通权限可测速与诊断，修改网卡/Hosts/启动代理时按需提权） |
+| `rustdns-v3.4.1-windows-x64.exe` | **脚本 / 运维 / 终端** | 无头 CLI，可重命名为 `rustdns.exe` 加入 `PATH`，全命令支持 `--json` |
 
 ```powershell
 # CLI 快速体验（完整 12 个子命令与自动化脚本示例请见 Wiki）

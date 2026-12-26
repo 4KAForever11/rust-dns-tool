@@ -726,6 +726,7 @@ export interface ProxyLogBatchEvent {
   stats: ProxyStats;
   etw?: EtwTelemetry;
   upstreamHealth?: UpstreamHealthSummary[];
+  appsUpdated?: boolean;
 }
 
 export interface LocalProxyStatus {

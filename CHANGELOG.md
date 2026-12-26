@@ -1,5 +1,18 @@
 # 更新日志
 
+## [v3.4.1] — 2026-12-27
+
+### 修复：应用联网画像高命中率与即时识别（Steam / Edge / Chrome）
+
+- **修复 ETW 捕获大量事件但归因命中为 0 的核心竞态缺陷**：Windows `Microsoft-Windows-DNS-Client` ETW 缓冲区约 1 秒刷盘导致事件常晚于 `127.0.0.1:53` UDP 到达，原滑动窗口丢弃了绝大多数应用事件。现将 ETW 订阅扩展至事件 `3006 / 3008 / 3018 / 3020`（覆盖 Windows `Dnscache` 缓存命中），滑动窗口扩展至 8 秒，并新增 **ETW 直通画像回调与延迟回填**：既能事后升级最近未归因/`svchost.exe` 日志，也能在查询被 Windows 缓存接管时直接即时记录应用与域名（Steam、Edge、Chrome 打开即出现）。
+- **新增 IPv6 `[::1]:53` 双栈本地代理与 `AF_INET6` 端口归因**：开启本地代理时同步监听 `[::1]:53`（UDP/TCP），对具备可路由 IPv6 的网卡一并接管 IPv6 DNS，防止浏览器与游戏客户端经由运营商 IPv6 DNS 绕过代理。
+- **新增系统代理连接发现器（2.5 秒轻量巡检）**：在 Clash Verge (`127.0.0.1:7897`) / v2rayN (`127.0.0.1:10809`) 系统代理模式下，主动识别将 HTTPS 流量直接交由系统代理转发的 Chrome / Edge / Electron 进程，在「应用画像」中标注 `经系统代理` 并自动推送实时刷新（无需手动点击刷新按钮）。
+
+### 修复：Windows 10 / 混合双栈快照回滚 IPv6 失败并导致 IPv4 未回滚的问题
+
+- **根治 `SetInterfaceDnsSettings` IPv6 回滚报错 (`Win32 87`)**：修复回滚 IPv6 栈时误传 `DNS_SETTING_DOMAIN` / `DNS_SETTING_SEARCHLIST` 标志及未过滤 Windows 伪站点本地地址 `fec0:0:0:ffff::1~3` 导致内核拒绝的问题。
+- **移除「IPv6 失败反撤销 IPv4」缺陷并补齐 `netsh` 自动兜底**：IPv4 与 IPv6 分别独立回滚，原生 Win32 接口失败时自动回退至 `netsh` 通道，并在未启用 IPv6 的网卡上优雅跳过；彻底杜绝“IPv6 回滚报错且把原本已恢复的 IPv4 又改回坏配置”的问题。
+
 ## [v3.4.0] — 2026-12-27
 
 ### 外部代理共存与国内外智能分流（Clash Verge / v2rayN / Mihomo / Sing-box / TUN）
