@@ -30,6 +30,7 @@ import type {
   LocalProxyStatus,
   PortCheckResult,
   ProxyBlockMode,
+  ProxyCoexistStatus,
   ProxyQueryLogEntry,
   ProxyRouteRule,
   SpeedPickConfig,
@@ -44,6 +45,7 @@ interface ProxyViewProps {
   adapter: AdapterInfo | null;
   presets: DnsPreset[];
   status: LocalProxyStatus | null;
+  coexistStatus?: ProxyCoexistStatus | null;
   logs: ProxyQueryLogEntry[];
   portCheck: PortCheckResult | null;
   checkingPort: boolean;
@@ -136,6 +138,7 @@ export function ProxyView({
   adapter,
   presets,
   status,
+  coexistStatus,
   logs,
   portCheck,
   checkingPort,
@@ -405,6 +408,19 @@ export function ProxyView({
               >
                 {status.etw.active ? "ETW 进程归因" : "Socket 归因"}
               </span>
+            )}
+            {coexistStatus?.effectiveGeoSplit && (
+              <span
+                className="pill pill-positive"
+                title={coexistStatus.recommendedSummary}
+              >
+                {coexistStatus.globalDohProxied
+                  ? "国内外分流 · 海外 DoH 经代理"
+                  : "国内外 DNS 分流"}
+              </span>
+            )}
+            {coexistStatus?.localProxyPausedForTun && (
+              <span className="pill pill-warning">已为 TUN 自动退让</span>
             )}
           </div>
           <p className="page-subtitle">

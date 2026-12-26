@@ -3047,7 +3047,7 @@ dependencies = [
 
 [[package]]
 name = "rust-dns-tool"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "chrono",
  "rand 0.8.8",
@@ -3083,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-cli"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-core"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-proxy"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "chrono",
  "dashmap",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-win"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

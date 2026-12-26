@@ -56,12 +56,28 @@ pub fn is_intranet_exempt_domain(domain: &str) -> bool {
         .any(|sfx| clean == *sfx || clean.ends_with(&format!(".{}", sfx)))
 }
 
+/// Returns `true` if `ip` belongs to Clash / Mihomo / Sing-box Fake-IP range (`198.18.0.0/15`).
+pub fn is_proxy_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (o[1] == 18 || o[1] == 19)
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
 /// Checks if a public domain resolved to any private/loopback/link-local IP (DNS Rebinding attack).
+/// Explicitly exempts Clash / Mihomo / Sing-box Fake-IP (`198.18.0.0/15`) so TUN Fake-IP mode
+/// never triggers false-positive blocks.
 pub fn detect_dns_rebinding(domain: &str, resolved_ips: &[IpAddr]) -> Option<IpAddr> {
     if is_intranet_exempt_domain(domain) {
         return None;
     }
-    resolved_ips.iter().copied().find(|&ip| is_private_or_local_ip(ip))
+    resolved_ips
+        .iter()
+        .copied()
+        .find(|&ip| !is_proxy_fake_ip(ip) && is_private_or_local_ip(ip))
 }
 
 /// Computes Shannon information entropy (bits/char) of a string.
@@ -207,6 +223,9 @@ mod tests {
         assert_eq!(detect_dns_rebinding("normal.example.com", &[pub_ip]), None);
         assert_eq!(detect_dns_rebinding("nas.home.arpa", &[priv_ip]), None);
         assert_eq!(detect_dns_rebinding("git.corp.local", &[priv_ip]), None);
+        // Clash / Mihomo / Sing-box Fake-IP (198.18.0.0/15) must never be blocked
+        let fake_ip = IpAddr::V4(Ipv4Addr::new(198, 18, 0, 12));
+        assert_eq!(detect_dns_rebinding("github.com", &[fake_ip]), None);
     }
 
     #[test]

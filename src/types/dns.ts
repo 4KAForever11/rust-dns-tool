@@ -151,6 +151,43 @@ export type ThemeMode = "system" | "light" | "dark";
 
 export type UpdateRouteMode = "auto" | "direct" | "mirror";
 
+export interface ProxyCoexistConfig {
+  enabled: boolean;
+  autoSuspendHostsOnProxy: boolean;
+  autoGeoSplitOnProxy: boolean;
+  routeGlobalDohViaSystemProxy: boolean;
+  autoPauseLocalProxyOnTun: boolean;
+  autoWhitelistProxyClients: boolean;
+  skipAutoProfileOnSystemProxy: boolean;
+}
+
+export interface DetectedProxyClient {
+  processName: string;
+  displayName: string;
+  family: "clash" | "v2ray" | "sing-box" | "other" | string;
+  pid: number;
+  exePath: string | null;
+}
+
+export interface ProxyCoexistStatus {
+  mode: "none" | "system_proxy" | "tun" | "tun_and_system_proxy" | string;
+  proxyActive: boolean;
+  systemProxy: string | null;
+  pacUrl: string | null;
+  tunActive: boolean;
+  tunAdapters: string[];
+  detectedClients: DetectedProxyClient[];
+  hostsSuspended: boolean;
+  hostsSuspendedAt: string | null;
+  hostsSuspendedReason: string | null;
+  localProxyPausedForTun: boolean;
+  effectiveGeoSplit: boolean;
+  globalDohProxied: boolean;
+  recommendedSummary: string;
+  lastActionMessage: string | null;
+  config: ProxyCoexistConfig;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   language: "zh" | "en";
@@ -164,6 +201,7 @@ export interface AppSettings {
   automationEnabled: boolean;
   updateRouteMode: UpdateRouteMode;
   updateMirrorUrl: string;
+  proxyCoexist?: ProxyCoexistConfig;
 }
 
 export interface SystemEnvInfo {
@@ -374,6 +412,8 @@ export interface HostsWorkbenchState {
   conflicts: HostsConflict[];
   mergedPreview: string;
   isDirty: boolean;
+  suspendedByProxy?: boolean;
+  suspendedReason?: string | null;
 }
 
 export interface HostsSyncOutcome {

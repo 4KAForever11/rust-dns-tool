@@ -13,6 +13,7 @@ pub use rustdns_win::anti_leak;
 pub use rustdns_win::etw_dns;
 pub use rustdns_win::port_guard;
 pub use rustdns_win::process_info;
+pub use rustdns_win::proxy_coexist;
 
 use alerting::{AlertDispatcher, NativeNotifyCallback};
 use cache::{CacheLookup, OptimisticDnsCache};
@@ -27,19 +28,20 @@ use packet::{
     rewrite_response_txid_and_ttl,
 };
 use router::{
-    decide_upstream_route, forward_to_upstream, forward_with_hedged_race, is_blocked_domain,
+    decide_upstream_route_ex, forward_to_upstream, forward_with_hedged_race, is_blocked_domain,
     ResolvedUpstream, RouteDecision,
 };
 use rule_engine::{CompiledRuleEngine, LiveRuleEngine};
-use rustdns_core::benchmark::build_doh_http_client;
+use rustdns_core::benchmark::{build_doh_http_client_direct, build_doh_http_client_with_proxy};
 use rustdns_core::dns_protocol::query_udp;
 use rustdns_core::mirror;
 use rustdns_core::models::{
     AlertDispatchRecord, AntiLeakStatus, AppDomainStat, AppProcessPolicy, AppProcessSummary,
     ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, EtwTelemetry,
     HistoryQueryFilter, HourlyMetricPoint, LocalProxyConfig, LocalProxyStatus, OperationOutcome,
-    PortCheckResult, ProcessProfile, ProxyActiveLock, ProxyQueryLogEntry, ProxyStats, RecordType,
-    RuleEngineStats, SecurityEvent, SpeedPickMode, TelemetryDbStats, UpstreamHealthSummary,
+    PortCheckResult, ProcessProfile, ProxyActiveLock, ProxyCoexistStatus, ProxyQueryLogEntry,
+    ProxyStats, RecordType, RuleEngineStats, SecurityEvent, SpeedPickMode, TelemetryDbStats,
+    UpstreamHealthSummary,
 };
 use rustdns_core::presets::AppStore;
 use rustdns_win::{hosts_manager, windows_net};
@@ -172,6 +174,38 @@ struct AppTrafficBucket {
     domains: HashMap<String, AppDomainStat>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct LiveCoexistRuntime {
+    system_proxy: Option<String>,
+    hosts_suspended: bool,
+    force_geo_split: bool,
+    proxy_global_doh: bool,
+}
+
+fn compute_live_coexist_runtime(store: &AppStore) -> LiveCoexistRuntime {
+    let settings = store.load_settings();
+    let cfg = settings.proxy_coexist;
+    let system_proxy = windows_net::read_system_proxy();
+    let pac_url = proxy_coexist::read_system_pac_url();
+    let tun_active = !windows_net::detect_active_vpn_or_tun_adapters().is_empty();
+    let has_sys_proxy = system_proxy.is_some() || pac_url.is_some();
+    let hosts_suspended = hosts_manager::read_hosts_suspend_state(store)
+        .map(|s| s.suspended)
+        .unwrap_or(false)
+        || (cfg.enabled && cfg.auto_suspend_hosts_on_proxy && (has_sys_proxy || tun_active));
+    let force_geo_split = cfg.enabled && cfg.auto_geo_split_on_proxy && has_sys_proxy && !tun_active;
+    let proxy_global_doh = cfg.enabled
+        && cfg.route_global_doh_via_system_proxy
+        && system_proxy.is_some()
+        && !tun_active;
+    LiveCoexistRuntime {
+        system_proxy,
+        hosts_suspended,
+        force_geo_split,
+        proxy_global_doh,
+    }
+}
+
 struct LiveRuntime {
     store: AppStore,
     config: Mutex<LocalProxyConfig>,
@@ -179,6 +213,8 @@ struct LiveRuntime {
     dhcp_upstream: Mutex<Option<ResolvedUpstream>>,
     hosts_text_cache: Mutex<(String, Instant)>,
     http_client: reqwest::Client,
+    proxy_http_cache: Mutex<(Option<String>, Option<reqwest::Client>)>,
+    coexist_state: Mutex<LiveCoexistRuntime>,
     cache: Mutex<OptimisticDnsCache>,
     logs: Mutex<VecDeque<ProxyQueryLogEntry>>,
     pending_batch: Mutex<Vec<ProxyQueryLogEntry>>,
@@ -236,13 +272,17 @@ impl LiveRuntime {
             None
         };
 
+        let coexist_initial = compute_live_coexist_runtime(&store);
+
         Self {
             store,
             config: Mutex::new(config),
             presets: Mutex::new(presets),
             dhcp_upstream: Mutex::new(dhcp_up),
             hosts_text_cache: Mutex::new((hosts_raw, Instant::now())),
-            http_client: build_doh_http_client(3000),
+            http_client: build_doh_http_client_direct(3000),
+            proxy_http_cache: Mutex::new((None, None)),
+            coexist_state: Mutex::new(coexist_initial),
             cache: Mutex::new(OptimisticDnsCache::new()),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             pending_batch: Mutex::new(Vec::with_capacity(64)),
@@ -732,7 +772,13 @@ impl LiveRuntime {
             return pkt;
         }
 
-        if cfg.enable_hosts_override && (query.qtype == 1 || query.qtype == 28) {
+        let hosts_suspended = self
+            .coexist_state
+            .lock()
+            .map(|c| c.hosts_suspended)
+            .unwrap_or(false);
+
+        if cfg.enable_hosts_override && !hosts_suspended && (query.qtype == 1 || query.qtype == 28) {
             if let Some((ip, grp_name)) = self.lookup_hosts_ip(&query.qname) {
                 let pkt = build_static_answer_response(&query, ip, 60);
                 self.hosts_overrides.fetch_add(1, Ordering::Relaxed);
@@ -1102,6 +1148,19 @@ impl LiveRuntime {
         }
     }
 
+    fn get_or_build_proxy_http_client(&self, proxy_url: &str) -> Option<reqwest::Client> {
+        if let Ok(mut guard) = self.proxy_http_cache.lock() {
+            if guard.0.as_deref() == Some(proxy_url) {
+                return guard.1.clone();
+            }
+            let built = build_doh_http_client_with_proxy(4000, proxy_url);
+            guard.0 = Some(proxy_url.to_string());
+            guard.1 = built.clone();
+            return built;
+        }
+        None
+    }
+
     async fn resolve_via_upstream(
         &self,
         raw_query: &[u8],
@@ -1121,13 +1180,18 @@ impl LiveRuntime {
             .map(|g| g.clone())
             .unwrap_or_default();
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
+        let coexist = self
+            .coexist_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         let (primary, secondary, global) = self.resolve_configured_upstreams(&cfg, &presets);
 
         let is_custom = custom_override.is_some();
         let route = if let Some(target) = custom_override {
             RouteDecision::Single(target)
         } else {
-            decide_upstream_route(
+            decide_upstream_route_ex(
                 domain,
                 &cfg,
                 &presets,
@@ -1135,12 +1199,44 @@ impl LiveRuntime {
                 &primary,
                 secondary.as_ref(),
                 global.as_ref(),
+                coexist.force_geo_split,
             )
         };
 
         let timeout = Duration::from_millis(3000);
         let req_started = Instant::now();
         let (raw_resp, upstream_label, won_hedge) = match route {
+            RouteDecision::GlobalSplit(mut target) => {
+                // When System Proxy (Clash Verge / v2rayN) is active and overseas DoH proxying is enabled,
+                // tunnel global DoH queries through the System Proxy to bypass GFW pollution & timeouts!
+                let proxied_client = if coexist.proxy_global_doh && target.doh_url.is_some() {
+                    coexist
+                        .system_proxy
+                        .as_deref()
+                        .and_then(|u| self.get_or_build_proxy_http_client(u))
+                } else {
+                    None
+                };
+
+                let (client_ref, label_suffix) = if let Some(ref pc) = proxied_client {
+                    target.protocol = DnsProtocol::Doh;
+                    (pc, " · 经代理海外分流")
+                } else {
+                    (&self.http_client, " · 海外分流")
+                };
+
+                match forward_to_upstream(client_ref, &target, raw_query, timeout).await {
+                    Ok(bytes) => {
+                        self.health
+                            .record_success(&target.label, req_started.elapsed().as_secs_f64() * 1000.0);
+                        (bytes, format!("{}{}", target.label, label_suffix), false)
+                    }
+                    Err(e) => {
+                        self.health.record_failure(&target.label);
+                        return Err(e);
+                    }
+                }
+            }
             RouteDecision::Single(target) => {
                 match forward_to_upstream(&self.http_client, &target, raw_query, timeout).await {
                     Ok(bytes) => {
@@ -1254,6 +1350,7 @@ struct RunningSession {
     snapshot_id: String,
     started_at: String,
     listen_port: u16,
+    on_batch: Option<ProxyLogCallback>,
 }
 
 pub struct LocalProxyManager {
@@ -1263,6 +1360,8 @@ pub struct LocalProxyManager {
     process_cache: Arc<process_info::ProcessCache>,
     alerts: Arc<AlertDispatcher>,
     native_notify: Mutex<Option<NativeNotifyCallback>>,
+    paused_for_tun: Mutex<Option<(String, Option<ProxyLogCallback>)>>,
+    last_coexist_msg: Mutex<Option<String>>,
 }
 
 impl LocalProxyManager {
@@ -1274,7 +1373,136 @@ impl LocalProxyManager {
             process_cache: Arc::new(process_info::ProcessCache::new()),
             alerts: Arc::new(AlertDispatcher::new()),
             native_notify: Mutex::new(None),
+            paused_for_tun: Mutex::new(None),
+            last_coexist_msg: Mutex::new(None),
         }
+    }
+
+    pub fn get_coexist_status(&self) -> ProxyCoexistStatus {
+        let paused = self
+            .paused_for_tun
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        let cfg_geo = load_proxy_config(&self.store).enable_geo_split;
+        let last_msg = self
+            .last_coexist_msg
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        proxy_coexist::inspect_proxy_coexist_status(&self.store, paused, cfg_geo, last_msg)
+    }
+
+    pub fn refresh_live_coexist(&self) {
+        let next = compute_live_coexist_runtime(&self.store);
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                let mut changed = false;
+                if let Ok(mut st) = sess.runtime.coexist_state.lock() {
+                    if st.hosts_suspended != next.hosts_suspended
+                        || st.force_geo_split != next.force_geo_split
+                        || st.proxy_global_doh != next.proxy_global_doh
+                        || st.system_proxy != next.system_proxy
+                    {
+                        changed = true;
+                        *st = next;
+                    }
+                }
+                if changed {
+                    if let Ok(mut c) = sess.runtime.cache.lock() {
+                        c.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Synchronizes all v3.4 Proxy Coexistence actions:
+    /// 1. Auto-suspend / auto-restore managed Hosts when System Proxy or TUN toggles.
+    /// 2. Auto-pause local 127.0.0.1:53 proxy when TUN activates, and auto-resume once TUN turns off.
+    /// 3. Refresh live local proxy geo-split / proxied-DoH / Hosts-suspend flags in memory.
+    /// Returns `(latest_status, optional_notification_message, hosts_changed, proxy_changed)`.
+    pub async fn sync_coexistence(&self) -> (ProxyCoexistStatus, Option<String>, bool, bool) {
+        let settings = self.store.load_settings();
+        let cfg = settings.proxy_coexist.clone();
+        let mut messages: Vec<String> = Vec::new();
+        let mut hosts_changed = false;
+        let mut proxy_changed = false;
+
+        // 1. Hosts auto-suspend / auto-resume
+        let store_for_hosts = self.store.clone();
+        if let Ok(Some((ok, msg, changed))) =
+            tokio::task::spawn_blocking(move || proxy_coexist::sync_hosts_coexistence(&store_for_hosts))
+                .await
+        {
+            if changed {
+                hosts_changed = true;
+            }
+            if ok || !msg.is_empty() {
+                messages.push(msg);
+            }
+        }
+
+        // 2. TUN mode auto-yield & auto-resume for 127.0.0.1:53 local proxy
+        if cfg.enabled && cfg.auto_pause_local_proxy_on_tun {
+            let tun_adapters =
+                tokio::task::spawn_blocking(windows_net::detect_active_vpn_or_tun_adapters)
+                    .await
+                    .unwrap_or_default();
+            let tun_active = !tun_adapters.is_empty();
+
+            if tun_active && self.is_running() {
+                let saved = self.session.lock().ok().and_then(|g| {
+                    g.as_ref()
+                        .map(|s| (s.bound_adapter.clone(), s.on_batch.clone()))
+                });
+                if let Some((adapter, cb)) = saved {
+                    if let Ok(out) = self.stop().await {
+                        if out.ok {
+                            if let Ok(mut p) = self.paused_for_tun.lock() {
+                                *p = Some((adapter, cb));
+                            }
+                            proxy_changed = true;
+                            messages.push(format!(
+                                "检测到 TUN 虚拟网卡活跃 ({})，已自动退让停止本地 53 端口代理并还原物理网卡 DNS 以防冲突",
+                                tun_adapters[0]
+                            ));
+                        }
+                    }
+                }
+            } else if !tun_active && !self.is_running() {
+                let pending = self.paused_for_tun.lock().ok().and_then(|mut g| g.take());
+                if let Some((adapter, cb)) = pending {
+                    let check = tokio::task::spawn_blocking(|| port_guard::check_port_availability(53))
+                        .await
+                        .ok();
+                    if check.map(|c| c.available).unwrap_or(false) {
+                        if let Ok(out) = self.start(adapter, cb).await {
+                            if out.ok {
+                                proxy_changed = true;
+                                messages.push("TUN 模式已关闭，已自动恢复 RustDNS 本地 53 端口代理".to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Refresh live local proxy runtime flags (geo-split + overseas DoH via System Proxy)
+        self.refresh_live_coexist();
+
+        let combined_msg = if messages.is_empty() {
+            None
+        } else {
+            let joined = messages.join("；");
+            if let Ok(mut m) = self.last_coexist_msg.lock() {
+                *m = Some(joined.clone());
+            }
+            Some(joined)
+        };
+
+        let status = self.get_coexist_status();
+        (status, combined_msg, hosts_changed, proxy_changed)
     }
 
     pub fn set_native_notify(&self, cb: NativeNotifyCallback) {
@@ -1450,12 +1678,26 @@ impl LocalProxyManager {
     }
 
     fn whitelisted_bypass_paths(&self) -> Vec<String> {
-        load_app_policies(&self.store)
+        let mut paths: Vec<String> = load_app_policies(&self.store)
             .into_values()
             .filter(|p| p.allow_direct_bypass)
             .filter(|p| p.process_key.contains('\\') || p.process_key.contains('/'))
             .map(|p| p.process_key)
-            .collect()
+            .collect();
+
+        // v3.4: Automatically whitelist detected Clash Verge / Mihomo / v2rayN / Xray / Sing-box
+        // processes so enabling Anti-Leak strict lock never cuts off the user's proxy client!
+        let settings = self.store.load_settings();
+        if settings.proxy_coexist.enabled && settings.proxy_coexist.auto_whitelist_proxy_clients {
+            for client in proxy_coexist::detect_running_proxy_clients() {
+                if let Some(exe) = client.exe_path {
+                    if !paths.iter().any(|p| p.eq_ignore_ascii_case(&exe)) {
+                        paths.push(exe);
+                    }
+                }
+            }
+        }
+        paths
     }
 
     /// Downloads a remote AdGuard/Hosts rule subscription (auto-accelerated via `gh-proxy-next`
@@ -1711,6 +1953,31 @@ impl LocalProxyManager {
             });
         }
 
+        // v3.4 Safeguard 0: TUN mode coexistence check (avoid fighting Clash Verge / v2rayN TUN)
+        let app_settings = self.store.load_settings();
+        if app_settings.proxy_coexist.enabled
+            && app_settings.proxy_coexist.auto_pause_local_proxy_on_tun
+        {
+            let tun_adapters =
+                tokio::task::spawn_blocking(windows_net::detect_active_vpn_or_tun_adapters)
+                    .await
+                    .unwrap_or_default();
+            if !tun_adapters.is_empty() {
+                return Ok(OperationOutcome {
+                    ok: false,
+                    message: format!(
+                        "检测到 TUN 虚拟网卡活跃 ({})，已自动避让以防止与 Clash Verge / v2rayN 冲突",
+                        tun_adapters.join(", ")
+                    ),
+                    detail: Some(
+                        "TUN 模式下全流量与 DNS 分流已由代理内核接管；关闭 TUN 模式，或在「场景自动切 → 代理共存」中关闭自动退让后即可启动"
+                            .to_string(),
+                    ),
+                    snapshot_id: None,
+                });
+            }
+        }
+
         let config = load_proxy_config(&self.store);
         let port = config.listen_port;
 
@@ -1789,6 +2056,7 @@ impl LocalProxyManager {
         ));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+        let on_batch_saved = on_batch.clone();
         spawn_proxy_listeners(
             Arc::clone(&runtime),
             udp_sock,
@@ -1906,6 +2174,7 @@ impl LocalProxyManager {
                 snapshot_id: snap_id.clone(),
                 started_at,
                 listen_port: port,
+                on_batch: on_batch_saved,
             });
         }
 

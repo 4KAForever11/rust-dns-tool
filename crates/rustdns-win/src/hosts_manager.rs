@@ -2,7 +2,7 @@ use crate::windows_net;
 use rustdns_core::mirror;
 use rustdns_core::models::{
     HostsConflict, HostsConflictCandidate, HostsGroup, HostsGroupKind, HostsMatchInfo,
-    HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, OperationOutcome,
+    HostsSuspendState, HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, OperationOutcome,
 };
 use rustdns_core::presets::AppStore;
 use chrono::Utc;
@@ -59,6 +59,40 @@ pub fn system_sidecar_backup_path(hosts_path: &Path) -> PathBuf {
 
 fn groups_file_path(store: &AppStore) -> PathBuf {
     store.base_dir.join("hosts_groups.json")
+}
+
+fn hosts_suspend_state_path(store: &AppStore) -> PathBuf {
+    store.base_dir.join("hosts_suspended.json")
+}
+
+pub fn read_hosts_suspend_state(store: &AppStore) -> Option<HostsSuspendState> {
+    fs::read_to_string(hosts_suspend_state_path(store))
+        .ok()
+        .and_then(|s| serde_json::from_str::<HostsSuspendState>(&s).ok())
+}
+
+pub fn clear_hosts_suspend_state(store: &AppStore) {
+    let p = hosts_suspend_state_path(store);
+    if p.exists() {
+        let _ = fs::remove_file(p);
+    }
+}
+
+fn write_hosts_suspend_state(store: &AppStore, state: &HostsSuspendState) -> Result<(), String> {
+    fs::create_dir_all(&store.base_dir).map_err(|e| format!("无法创建配置目录: {}", e))?;
+    let json = serde_json::to_string_pretty(state)
+        .map_err(|e| format!("序列化 Hosts 暂停状态失败: {}", e))?;
+    fs::write(hosts_suspend_state_path(store), json)
+        .map_err(|e| format!("保存 Hosts 暂停状态失败: {}", e))
+}
+
+pub fn has_active_managed_hosts(store: &AppStore) -> bool {
+    let hosts_path = system_hosts_path();
+    let live = fs::read_to_string(&hosts_path).unwrap_or_default();
+    if live.contains(MANAGED_START_PREFIX) {
+        return true;
+    }
+    load_groups(store).iter().any(|g| g.enabled)
 }
 
 pub fn default_starter_groups() -> Vec<HostsGroup> {
@@ -586,6 +620,12 @@ pub fn get_workbench_state(store: &AppStore) -> HostsWorkbenchState {
 
     let normalize_eol = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
     let is_dirty = normalize_eol(&live_text) != normalize_eol(&merged_preview);
+    let suspend = read_hosts_suspend_state(store);
+    let suspended_by_proxy = suspend.as_ref().map(|s| s.suspended).unwrap_or(false);
+    let suspended_reason = suspend
+        .as_ref()
+        .filter(|s| s.suspended)
+        .map(|s| s.reason.clone());
 
     HostsWorkbenchState {
         hosts_path: hosts_path.to_string_lossy().to_string(),
@@ -598,6 +638,8 @@ pub fn get_workbench_state(store: &AppStore) -> HostsWorkbenchState {
         conflicts,
         merged_preview,
         is_dirty,
+        suspended_by_proxy,
+        suspended_reason,
     }
 }
 
@@ -745,6 +787,7 @@ pub fn apply_hosts_to_system(store: &AppStore) -> Result<OperationOutcome, Strin
     let merged = merge_hosts_document(&live_text, &groups);
 
     let write_note = write_hosts_file_with_retry(&hosts_path, &merged)?;
+    clear_hosts_suspend_state(store);
     let _ = windows_net::flush_dns_cache();
 
     let active_groups = groups.iter().filter(|g| g.enabled).count();
@@ -797,12 +840,102 @@ pub fn restore_original_hosts(store: &AppStore) -> Result<OperationOutcome, Stri
         g.enabled = false;
     }
     let _ = save_groups(store, &groups);
+    clear_hosts_suspend_state(store);
 
     Ok(OperationOutcome {
         ok: true,
         message: "已还原原始系统 Hosts（保留第三方段落并移除 RustDNS 托管块），并刷新了 DNS 缓存"
             .to_string(),
         detail: Some(hosts_path.to_string_lossy().to_string()),
+        snapshot_id: None,
+    })
+}
+
+/// Temporarily strips the RustDNS managed block from system `hosts` back to the clean default/unmanaged
+/// state (preserving Docker/WSL/system entries AND keeping all user group `enabled` toggles intact)
+/// so active third-party proxies (Clash Verge / v2rayN / TUN) never suffer stale Hosts conflicts.
+pub fn suspend_managed_hosts_for_proxy(
+    store: &AppStore,
+    reason: &str,
+) -> Result<OperationOutcome, String> {
+    if !windows_net::is_admin() {
+        return Ok(OperationOutcome {
+            ok: false,
+            message: format!("{}，暂停系统托管 Hosts 需要管理员权限", reason),
+            detail: None,
+            snapshot_id: None,
+        });
+    }
+
+    let hosts_path = system_hosts_path();
+    let app_backup = app_backup_hosts_path(store);
+    let sidecar_backup = system_sidecar_backup_path(&hosts_path);
+    ensure_original_backup_once(&hosts_path, &app_backup, &sidecar_backup)?;
+
+    let live_text = fs::read_to_string(&hosts_path).unwrap_or_default();
+    let had_managed_block = live_text.contains(MANAGED_START_PREFIX);
+    let groups = load_groups(store);
+    let had_enabled_groups = groups.iter().any(|g| g.enabled);
+
+    if had_managed_block {
+        let cleaned = strip_managed_block(&live_text);
+        write_hosts_file_with_retry(&hosts_path, &cleaned)?;
+        let _ = windows_net::flush_dns_cache();
+    }
+
+    let state = HostsSuspendState {
+        suspended: true,
+        suspended_at: Utc::now().to_rfc3339(),
+        reason: reason.to_string(),
+        had_enabled_groups,
+    };
+    write_hosts_suspend_state(store, &state)?;
+
+    Ok(OperationOutcome {
+        ok: true,
+        message: format!(
+            "{}：已自动暂停 RustDNS 托管 Hosts 并恢复默认（保留 Docker/WSL 原生段，关闭代理后自动还原）",
+            reason
+        ),
+        detail: Some(hosts_path.to_string_lossy().to_string()),
+        snapshot_id: None,
+    })
+}
+
+/// Restores previously suspended managed Hosts groups once the external System Proxy / TUN turns off.
+pub fn resume_managed_hosts_after_proxy(store: &AppStore) -> Result<OperationOutcome, String> {
+    let Some(state) = read_hosts_suspend_state(store) else {
+        return Ok(OperationOutcome {
+            ok: true,
+            message: "当前没有处于代理暂停状态的 Hosts 配置".to_string(),
+            detail: None,
+            snapshot_id: None,
+        });
+    };
+
+    if !windows_net::is_admin() {
+        return Ok(OperationOutcome {
+            ok: false,
+            message: "外部代理已关闭，恢复托管 Hosts 需要管理员权限".to_string(),
+            detail: None,
+            snapshot_id: None,
+        });
+    }
+
+    clear_hosts_suspend_state(store);
+    let groups = load_groups(store);
+    if state.had_enabled_groups && groups.iter().any(|g| g.enabled) {
+        let mut out = apply_hosts_to_system(store)?;
+        if out.ok {
+            out.message = format!("外部代理已关闭，已自动恢复受管 Hosts（{}）", out.message);
+        }
+        return Ok(out);
+    }
+
+    Ok(OperationOutcome {
+        ok: true,
+        message: "已解除 Hosts 代理暂停标记".to_string(),
+        detail: None,
         snapshot_id: None,
     })
 }

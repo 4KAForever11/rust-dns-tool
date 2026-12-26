@@ -11,8 +11,8 @@ use models::{
     DnsSnapshot, DownloadedUpdateInfo, HistoryQueryFilter, HostsGroup, HostsMatchInfo,
     HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, HourlyMetricPoint, LocalProxyConfig,
     LocalProxyStatus, LookupResult, NetworkContextSnapshot, NetworkRule, OperationOutcome,
-    PortCheckResult, ProcessProfile, ProxyQueryLogEntry, RecordType, SecurityEvent, SystemEnvInfo,
-    TelemetryDbStats, UpdateCheckResult, UpdateNetworkProfile,
+    PortCheckResult, ProcessProfile, ProxyCoexistStatus, ProxyQueryLogEntry, RecordType,
+    SecurityEvent, SystemEnvInfo, TelemetryDbStats, UpdateCheckResult, UpdateNetworkProfile,
 };
 use presets::AppStore;
 use single_instance::SingleInstanceGuard;
@@ -900,11 +900,14 @@ fn save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let was_enabled = state.store.load_settings().automation_enabled;
+    let prev = state.store.load_settings();
     let saved = state.store.save_settings(&settings)?;
-    if saved.automation_enabled != was_enabled {
+    if saved.automation_enabled != prev.automation_enabled
+        || saved.proxy_coexist != prev.proxy_coexist
+    {
         state.watcher_notify.notify_one();
     }
+    state.local_proxy.refresh_live_coexist();
     refresh_tray_menu_async(app);
     Ok(saved)
 }
@@ -1367,6 +1370,87 @@ async fn send_test_alert(state: State<'_, AppState>) -> Result<AlertDispatchReco
     Ok(state.local_proxy.send_test_alert().await)
 }
 
+// ── v3.4 Proxy Coexistence (Clash Verge / v2rayN / System Proxy / TUN) Commands ──
+
+#[tauri::command]
+async fn get_proxy_coexist_status(state: State<'_, AppState>) -> Result<ProxyCoexistStatus, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.get_coexist_status())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_proxy_coexistence(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProxyCoexistStatus, String> {
+    let (status, msg, hosts_changed, proxy_changed) = state.local_proxy.sync_coexistence().await;
+    let _ = app.emit("proxy-coexist-updated", &status);
+    if hosts_changed {
+        let _ = app.emit(
+            "hosts-updated",
+            serde_json::json!({
+                "ok": true,
+                "message": msg.clone().unwrap_or_else(|| "受管 Hosts 状态已随代理环境同步".to_string())
+            }),
+        );
+    }
+    if proxy_changed {
+        let _ = app.emit(
+            "adapter-updated",
+            serde_json::json!({
+                "ok": true,
+                "message": msg.clone().unwrap_or_else(|| "本地代理状态已随 TUN 环境同步".to_string())
+            }),
+        );
+        refresh_tray_menu_async(app);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn suspend_hosts_for_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    reason: Option<String>,
+) -> Result<OperationOutcome, String> {
+    let store = state.store.clone();
+    let r = reason.unwrap_or_else(|| "手动暂停受管 Hosts 以适配代理".to_string());
+    let outcome = tokio::task::spawn_blocking(move || {
+        hosts_manager::suspend_managed_hosts_for_proxy(&store, &r)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.local_proxy.refresh_live_coexist();
+    if outcome.ok {
+        let _ = app.emit("hosts-updated", &outcome);
+    }
+    let st = state.local_proxy.get_coexist_status();
+    let _ = app.emit("proxy-coexist-updated", &st);
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn resume_hosts_after_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OperationOutcome, String> {
+    let store = state.store.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        hosts_manager::resume_managed_hosts_after_proxy(&store)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.local_proxy.refresh_live_coexist();
+    if outcome.ok {
+        let _ = app.emit("hosts-updated", &outcome);
+    }
+    let st = state.local_proxy.get_coexist_status();
+    let _ = app.emit("proxy-coexist-updated", &st);
+    Ok(outcome)
+}
+
 #[tauri::command]
 async fn inspect_process_info(
     state: State<'_, AppState>,
@@ -1504,10 +1588,11 @@ pub fn run() {
                 }
             }));
 
-            // Register zero-polling Win32 IP/Route/WLAN callbacks + 1500ms debounced Auto-Profile engine
+            // Register zero-polling Win32 IP/Route/WLAN/Proxy-Registry callbacks + 1500ms debounced Auto-Profile & Proxy Coexistence engine
             net_watcher::register_os_network_callbacks(watcher_notify.clone());
             let app_for_watcher = app.handle().clone();
             let store_for_watcher = app.state::<AppState>().store.clone();
+            let proxy_for_watcher = app.state::<AppState>().local_proxy.clone();
             tauri::async_runtime::spawn(async move {
                 // Initial evaluation shortly after startup
                 tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
@@ -1515,7 +1600,7 @@ pub fn run() {
 
                 loop {
                     watcher_notify.notified().await;
-                    // 1500ms debounce loop to coalesce rapid Windows Wi-Fi/adapter/resume event bursts
+                    // 1500ms debounce loop to coalesce rapid Windows Wi-Fi/adapter/proxy/resume event bursts
                     loop {
                         tokio::select! {
                             _ = watcher_notify.notified() => {
@@ -1527,6 +1612,33 @@ pub fn run() {
                         }
                     }
 
+                    // 1. v3.4 Proxy Coexistence synchronization (System Proxy / TUN / Clash Verge / v2rayN)
+                    let (coexist_st, coexist_msg, hosts_changed, proxy_changed) =
+                        proxy_for_watcher.sync_coexistence().await;
+                    let _ = app_for_watcher.emit("proxy-coexist-updated", &coexist_st);
+                    if let Some(ref msg) = coexist_msg {
+                        if hosts_changed {
+                            let _ = app_for_watcher.emit(
+                                "hosts-updated",
+                                serde_json::json!({ "ok": true, "message": msg.clone() }),
+                            );
+                        }
+                        if proxy_changed {
+                            let _ = app_for_watcher.emit(
+                                "adapter-updated",
+                                serde_json::json!({ "ok": true, "message": msg.clone() }),
+                            );
+                            refresh_tray_menu_async(app_for_watcher.clone());
+                        }
+                        #[cfg(windows)]
+                        if let Some(win) = app_for_watcher.get_webview_window("main") {
+                            if let Ok(hwnd) = win.hwnd() {
+                                windows_net::notify_automation(hwnd.0 as usize, msg);
+                            }
+                        }
+                    }
+
+                    // 2. Auto-Profile network fingerprint rules evaluation
                     let st = store_for_watcher.clone();
                     let dd = watcher_dedup.clone();
                     if let Ok((ctx, evt)) = tokio::task::spawn_blocking(move || {
@@ -1589,7 +1701,10 @@ pub fn run() {
                         }
                     }
 
-                    if any_changed && windows_net::is_admin() {
+                    let hosts_suspended = hosts_manager::read_hosts_suspend_state(&store_for_hosts)
+                        .map(|s| s.suspended)
+                        .unwrap_or(false);
+                    if any_changed && !hosts_suspended && windows_net::is_admin() {
                         let st = store_for_hosts.clone();
                         if let Ok(Ok(outcome)) = tokio::task::spawn_blocking(move || {
                             hosts_manager::apply_hosts_to_system(&st)
@@ -1767,6 +1882,10 @@ pub fn run() {
             get_alert_history,
             clear_alert_history,
             send_test_alert,
+            get_proxy_coexist_status,
+            sync_proxy_coexistence,
+            suspend_hosts_for_proxy,
+            resume_hosts_after_proxy,
             inspect_process_info,
         ])
         .build(tauri::generate_context!())

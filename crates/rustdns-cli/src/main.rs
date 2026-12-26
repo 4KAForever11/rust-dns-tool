@@ -162,6 +162,24 @@ enum Commands {
         #[arg(long, default_value_t = 24)]
         hours: u32,
     },
+
+    /// 外部代理共存适配（Clash Verge / Mihomo / v2rayN / Sing-box / 系统代理 / TUN）
+    Coexist {
+        #[command(subcommand)]
+        action: CoexistCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum CoexistCmd {
+    /// 检测当前系统代理、TUN 网卡、运行中的 Clash Verge / v2rayN 等客户端与共存策略
+    Status,
+    /// 立即按当前代理环境同步执行 Hosts 自动暂停/恢复与分流共存策略
+    Sync,
+    /// 手动暂停 RustDNS 托管 Hosts 恢复默认（保留分组勾选与 Docker/WSL 原生段）
+    HostsSuspend,
+    /// 手动恢复被代理共存暂停的托管 Hosts 分组
+    HostsResume,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1035,6 +1053,90 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
                             p.p95_ms,
                             p.p99_ms
                         );
+                    }
+                }
+            }
+        }
+
+        Commands::Coexist { action } => {
+            let mgr = LocalProxyManager::new(store.clone());
+            match action {
+                CoexistCmd::Status => {
+                    let st = mgr.get_coexist_status();
+                    if as_json {
+                        print_json(&st);
+                    } else {
+                        println!(
+                            "代理共存模式: {} | 系统代理: {} | TUN 虚拟网卡: {}",
+                            st.mode,
+                            st.system_proxy.as_deref().unwrap_or("未开启"),
+                            if st.tun_active {
+                                st.tun_adapters.join(", ")
+                            } else {
+                                "未开启".to_string()
+                            }
+                        );
+                        if !st.detected_clients.is_empty() {
+                            let names: Vec<String> = st
+                                .detected_clients
+                                .iter()
+                                .map(|c| format!("{} ({}, PID {})", c.display_name, c.process_name, c.pid))
+                                .collect();
+                            println!("识别到的代理客户端: {}", names.join(" | "));
+                        }
+                        println!(
+                            "受管 Hosts 状态: {} | 国内外 DNS 分流: {} | 海外 DoH 经代理转发: {}",
+                            if st.hosts_suspended {
+                                format!(
+                                    "已暂停恢复默认 ({})",
+                                    st.hosts_suspended_reason.as_deref().unwrap_or("代理共存")
+                                )
+                            } else {
+                                "正常托管".to_string()
+                            },
+                            if st.effective_geo_split { "已激活" } else { "关闭" },
+                            if st.global_doh_proxied { "已启用" } else { "未启用" }
+                        );
+                        println!("建议策略: {}", st.recommended_summary);
+                    }
+                }
+                CoexistCmd::Sync => {
+                    let (st, msg, _, _) = mgr.sync_coexistence().await;
+                    if as_json {
+                        print_json(&serde_json::json!({
+                            "status": st,
+                            "actionMessage": msg,
+                        }));
+                    } else {
+                        println!(
+                            "{}",
+                            msg.unwrap_or_else(|| format!("代理共存状态已同步：{}", st.recommended_summary))
+                        );
+                    }
+                }
+                CoexistCmd::HostsSuspend => {
+                    let out = hosts_manager::suspend_managed_hosts_for_proxy(
+                        &store,
+                        "CLI 手动暂停托管 Hosts 适配代理",
+                    )?;
+                    if as_json {
+                        print_json(&out);
+                    } else {
+                        println!("{}", out.message);
+                    }
+                    if !out.ok {
+                        return Err(out.message);
+                    }
+                }
+                CoexistCmd::HostsResume => {
+                    let out = hosts_manager::resume_managed_hosts_after_proxy(&store)?;
+                    if as_json {
+                        print_json(&out);
+                    } else {
+                        println!("{}", out.message);
+                    }
+                    if !out.ok {
+                        return Err(out.message);
                     }
                 }
             }

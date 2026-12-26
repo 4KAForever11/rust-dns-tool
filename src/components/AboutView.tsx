@@ -223,7 +223,7 @@ export function AboutView({
   };
 
   const repoUrl = env?.repoUrl || REPO_HOME_URL;
-  const appVer = env?.appVersion || "3.3.0";
+  const appVer = env?.appVersion || "3.4.0";
 
   return (
     <div className="sheet-inner">
@@ -669,6 +669,13 @@ export function AboutView({
               <span className="kv-key">长期观测与主动告警</span>
               <span className="kv-val">
                 SQLite WAL 异步批量入库 (P50/P95/P99) · 7 天历史检索 · Windows / Webhook / Bark / Server酱告警 · 10 万样本 Fuzz 验证
+              </span>
+            </div>
+
+            <div className="kv-row">
+              <span className="kv-key">外部代理共存与分流</span>
+              <span className="kv-val">
+                Clash Verge / v2rayN / Mihomo / Sing-box 自动识别 · 代理开启自动暂停 Hosts 并还原 · 海外 DoH 经代理防污染分流 · TUN 自动退让与 Fake-IP 兼容
               </span>
             </div>
 

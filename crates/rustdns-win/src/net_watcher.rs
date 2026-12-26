@@ -299,9 +299,14 @@ pub fn evaluate_and_execute_rules(
         return (ctx, None);
     }
 
-    // 2. VPN / TUN virtual adapter avoidance
-    if rule.skip_if_vpn_active && ctx.vpn_active {
-        let state_sig = format!("vpn:{}:{}", rule.id, iface.adapter_guid);
+    // 2. VPN / TUN / System Proxy coexistence avoidance
+    let skip_due_to_sys_proxy = rule.skip_if_vpn_active
+        && settings.proxy_coexist.enabled
+        && settings.proxy_coexist.skip_auto_profile_on_system_proxy
+        && ctx.system_proxy.is_some();
+
+    if (rule.skip_if_vpn_active && ctx.vpn_active) || skip_due_to_sys_proxy {
+        let state_sig = format!("vpn:{}:{}:{}", rule.id, iface.adapter_guid, ctx.vpn_active);
         if !manual_trigger {
             if let Ok(mut g) = dedup_key_state.lock() {
                 if g.as_deref() == Some(state_sig.as_str()) {
@@ -310,7 +315,14 @@ pub fn evaluate_and_execute_rules(
                 *g = Some(state_sig);
             }
         }
-        let vpn_names = ctx.vpn_adapters.join(", ");
+        let reason_tag = if ctx.vpn_active {
+            format!("TUN/VPN 活跃 ({})", ctx.vpn_adapters.join(", "))
+        } else {
+            format!(
+                "系统代理活跃 ({})",
+                ctx.system_proxy.as_deref().unwrap_or("已开启")
+            )
+        };
         let entry = AutomationEventLog {
             id: format!("auto-{:08x}", rand::random::<u32>()),
             timestamp: Utc::now().to_rfc3339(),
@@ -319,8 +331,8 @@ pub fn evaluate_and_execute_rules(
             adapter_name: adapter.name.clone(),
             status: "skipped_vpn".to_string(),
             message: format!(
-                "命中规则「{}」，检测到 TUN/VPN 活跃 ({})，已自动避让不改写物理网卡",
-                rule.name, vpn_names
+                "命中规则「{}」，检测到 {}，已自动避让不改写物理网卡",
+                rule.name, reason_tag
             ),
         };
         store.append_automation_log(entry.clone());
@@ -522,7 +534,8 @@ mod os_events {
     }
 
     pub fn register_os_network_callbacks(notify: Arc<Notify>) {
-        let _ = GLOBAL_NET_NOTIFY.set(notify);
+        let _ = GLOBAL_NET_NOTIFY.set(notify.clone());
+        crate::proxy_coexist::spawn_windows_proxy_registry_watcher(notify);
 
         unsafe {
             // 1. IP interface up/down/address changes
@@ -594,7 +607,8 @@ mod os_events {
 mod os_events {
     use super::*;
     pub fn register_os_network_callbacks(notify: Arc<Notify>) {
-        let _ = GLOBAL_NET_NOTIFY.set(notify);
+        let _ = GLOBAL_NET_NOTIFY.set(notify.clone());
+        crate::proxy_coexist::spawn_windows_proxy_registry_watcher(notify);
     }
 }
 

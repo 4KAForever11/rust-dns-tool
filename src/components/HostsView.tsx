@@ -42,6 +42,7 @@ interface HostsViewProps {
   onSyncRemote: (groupId: string) => Promise<void>;
   onApplySystem: () => Promise<void>;
   onRestoreOriginal: () => Promise<void>;
+  onResumeHostsAfterProxy?: () => Promise<void>;
   onCopied: (val: string) => void;
 }
 
@@ -139,6 +140,7 @@ export function HostsView({
   onSyncRemote,
   onApplySystem,
   onRestoreOriginal,
+  onResumeHostsAfterProxy,
   onCopied,
 }: HostsViewProps) {
   const [selected, setSelected] = useState<SelectionKey>(
@@ -443,6 +445,30 @@ export function HostsView({
           </button>
         </div>
       </div>
+
+      {/* v3.4 Proxy Coexistence Hosts Suspended Notice */}
+      {state?.suspendedByProxy && (
+        <div className="coexist-hosts-banner" role="status">
+          <div className="coexist-hosts-banner-text">
+            <strong>
+              受管 Hosts 已由代理共存策略自动暂停（系统 Hosts 当前已恢复默认，保留 Docker/WSL 原生段）
+            </strong>
+            <span>
+              原因：{state.suspendedReason ?? "检测到外部代理或 TUN 活跃"} · 您的分组勾选与编辑内容均完整保留，关闭代理后将自动还原。
+            </span>
+          </div>
+          {onResumeHostsAfterProxy && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void onResumeHostsAfterProxy()}
+            >
+              {!isAdmin && <Shield size={12} className="uac-shield" />}
+              <span>强制立即恢复托管 Hosts</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Inline New Group Creator */}
       {showNewForm && (

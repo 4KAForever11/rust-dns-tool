@@ -43,6 +43,8 @@ import type {
   NetworkContextSnapshot,
   NetworkRule,
   PortCheckResult,
+  ProxyCoexistConfig,
+  ProxyCoexistStatus,
   ProxyQueryLogEntry,
   SecurityEvent,
   SystemEnvInfo,
@@ -99,6 +101,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   automationEnabled: true,
   updateRouteMode: "auto",
   updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
+  proxyCoexist: {
+    enabled: true,
+    autoSuspendHostsOnProxy: true,
+    autoGeoSplitOnProxy: true,
+    routeGlobalDohViaSystemProxy: true,
+    autoPauseLocalProxyOnTun: true,
+    autoWhitelistProxyClients: true,
+    skipAutoProfileOnSystemProxy: true,
+  },
 };
 
 function initialTabFromHash(): NavTab {
@@ -164,6 +175,7 @@ export function App() {
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
   const [searchingHistory, setSearchingHistory] = useState(false);
   const [testingAlert, setTestingAlert] = useState(false);
+  const [coexistStatus, setCoexistStatus] = useState<ProxyCoexistStatus | null>(null);
   const [proxyPortCheck, setProxyPortCheck] = useState<PortCheckResult | null>(null);
   const [checkingProxyPort, setCheckingProxyPort] = useState(false);
   const [togglingProxy, setTogglingProxy] = useState(false);
@@ -295,6 +307,7 @@ export function App() {
           hMetrics,
           tStats,
           aHistory,
+          cStatus,
         ] = await Promise.all([
           api.getSystemEnv(),
           api.getSettings(),
@@ -314,6 +327,7 @@ export function App() {
           api.getHourlyMetrics(24),
           api.getTelemetryDbStats(),
           api.getAlertHistory(),
+          api.getProxyCoexistStatus(),
         ]);
         if (!active) return;
         setEnv(sysEnv);
@@ -334,6 +348,7 @@ export function App() {
         setHourlyMetrics(hMetrics);
         setTelemetryStats(tStats);
         setAlertHistory(aHistory);
+        setCoexistStatus(cStatus);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
       }
@@ -394,6 +409,7 @@ export function App() {
     let unlistenHosts: (() => void) | null = null;
     let unlistenProxyLogs: (() => void) | null = null;
     let unlistenSecAlert: (() => void) | null = null;
+    let unlistenCoexist: (() => void) | null = null;
 
     api
       .onAdapterUpdated((payload) => {
@@ -492,6 +508,16 @@ export function App() {
         unlistenSecAlert = fn;
       });
 
+    api
+      .onProxyCoexistUpdated((st) => {
+        setCoexistStatus(st);
+        void api.getHostsWorkbench().then(setHostsState);
+        void api.getLocalProxyStatus().then(setProxyStatus);
+      })
+      .then((fn) => {
+        unlistenCoexist = fn;
+      });
+
     return () => {
       if (unlistenAdapter) unlistenAdapter();
       if (unlistenTray) unlistenTray();
@@ -500,6 +526,7 @@ export function App() {
       if (unlistenHosts) unlistenHosts();
       if (unlistenProxyLogs) unlistenProxyLogs();
       if (unlistenSecAlert) unlistenSecAlert();
+      if (unlistenCoexist) unlistenCoexist();
     };
   }, [loadAdapters, pushToast, handleElevate]);
 
@@ -1141,6 +1168,23 @@ export function App() {
                 pushToast("err", String(e));
               }
             }}
+            onResumeHostsAfterProxy={async () => {
+              if (env && !env.isAdmin) {
+                pushToast("info", "恢复受管 Hosts 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              try {
+                const out = await api.resumeHostsAfterProxy();
+                setHostsState(await api.getHostsWorkbench());
+                setCoexistStatus(await api.getProxyCoexistStatus());
+                pushToast(out.ok ? "ok" : "err", out.message);
+              } catch (e) {
+                pushToast("err", String(e));
+              }
+            }}
             onCopied={handleCopied}
           />
         )}
@@ -1152,6 +1196,7 @@ export function App() {
             adapter={currentAdapter}
             presets={presets}
             status={proxyStatus}
+            coexistStatus={coexistStatus}
             logs={proxyLogs}
             portCheck={proxyPortCheck}
             checkingPort={checkingProxyPort}
@@ -1642,6 +1687,56 @@ export function App() {
             onClearLogs={async () => {
               await api.clearAutomationLogs();
               setAutomationLogs([]);
+            }}
+            coexistStatus={coexistStatus}
+            onUpdateCoexistConfig={async (nextCfg: ProxyCoexistConfig) => {
+              const nextSettings: AppSettings = {
+                ...settings,
+                proxyCoexist: nextCfg,
+              };
+              setSettings(nextSettings);
+              await api.saveSettings(nextSettings);
+              const st = await api.syncProxyCoexistence();
+              setCoexistStatus(st);
+              setHostsState(await api.getHostsWorkbench());
+              setProxyStatus(await api.getLocalProxyStatus());
+              pushToast("ok", "代理共存策略已更新并同步");
+            }}
+            onSyncCoexistNow={async () => {
+              const st = await api.syncProxyCoexistence();
+              setCoexistStatus(st);
+              setHostsState(await api.getHostsWorkbench());
+              setProxyStatus(await api.getLocalProxyStatus());
+              pushToast(
+                "ok",
+                st.lastActionMessage ?? "代理共存策略已按当前网络环境完成同步"
+              );
+            }}
+            onSuspendHostsForProxy={async () => {
+              if (env && !env.isAdmin) {
+                pushToast("info", "暂停受管 Hosts 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              const out = await api.suspendHostsForProxy();
+              setHostsState(await api.getHostsWorkbench());
+              setCoexistStatus(await api.getProxyCoexistStatus());
+              pushToast(out.ok ? "ok" : "err", out.message);
+            }}
+            onResumeHostsAfterProxy={async () => {
+              if (env && !env.isAdmin) {
+                pushToast("info", "恢复受管 Hosts 需要管理员权限", {
+                  label: "立即提权重启",
+                  onClick: () => void handleElevate(),
+                });
+                return;
+              }
+              const out = await api.resumeHostsAfterProxy();
+              setHostsState(await api.getHostsWorkbench());
+              setCoexistStatus(await api.getProxyCoexistStatus());
+              pushToast(out.ok ? "ok" : "err", out.message);
             }}
             onElevate={handleElevate}
             onCopied={handleCopied}

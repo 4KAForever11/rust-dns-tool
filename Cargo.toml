@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.3.0"
+version = "3.4.0"
 authors = ["4KAForever11"]
 license = "MIT"
 repository = "https://github.com/4KAForever11/rust-dns-tool"
@@ -58,6 +58,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_SystemInformation",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
     "Win32_Storage_FileSystem",
     "Win32_Globalization",
     "Win32_Security_WinTrust",

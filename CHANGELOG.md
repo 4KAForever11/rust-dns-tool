@@ -1,5 +1,26 @@
 # 更新日志
 
+## [v3.4.0] — 2026-12-27
+
+### 外部代理共存与国内外智能分流（Clash Verge / v2rayN / Mihomo / Sing-box / TUN）
+
+- **零轮询代理环境感知引擎 (`rustdns-win::proxy_coexist`)**：
+  - 新增 Win32 `RegNotifyChangeKeyValue` 零轮询监听 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable` / `ProxyServer` / `AutoConfigURL`），在 Clash Verge / v2rayN 切换系统代理开关后 1.5 秒内即时响应。
+  - 通过 Win32 ToolHelp32 自动识别运行中的 **Clash Verge / Mihomo / v2rayN / Xray / v2ray / Sing-box / NekoBox / FlClash / Hiddify** 进程与完整路径。
+- **代理开启自动暂停受管 Hosts 恢复默认，关闭后自动还原**：
+  - 检测到系统代理（HTTP/SOCKS/PAC）或 TUN 虚拟网卡开启时，自动清空系统 Hosts 中 RustDNS 受管区块并刷新缓存（完整保留 Docker Desktop / WSL 原生段与所有分组勾选状态），同时在本地 53 代理中跳过 Hosts 覆写；关闭代理/TUN 后自动无感还原。
+  - 在「Hosts 管理」页展示代理暂停横幅并支持一键手动恢复/暂停。
+- **系统代理模式自动国内外 DNS 分流 + 海外 DoH 经系统代理防污染转发**：
+  - 将内置国内分流词库由 30 条大幅扩充至 **150+ 高频国内站点/CDN/云厂商/高校/银行/游戏域名** 与 `.cn`/`.中国`；默认海外分流上游升级为 **Cloudflare DoH (`builtin-doh-cf`)**。
+  - 拆分为直连 `no_proxy()` DoH 客户端（国内上游强制直连防绕路）与系统代理隧道 DoH 客户端（海外 DoH 自动经由检测到的 Clash Verge / v2rayN 系统代理转发，零超时零污染）。
+- **TUN 模式自动退让、防泄漏自动白名单与 Fake-IP 兼容**：
+  - 检测到 TUN 虚拟网卡活跃时自动安全退让停止本地 53 端口代理（关闭 TUN 后自动恢复），杜绝端口冲突与 DNS 环路。
+  - 开启 Windows 防火墙防泄漏严格锁时自动放行检测到的代理客户端/内核进程路径；在 DNS 绕过审计中友好标注已知代理内核。
+  - DNS Rebinding 防护与 SmartDNS 最速 IP 优选 (`Speed-Pick`) 原生豁免 Clash / Mihomo / Sing-box Fake-IP (`198.18.0.0/15`)，零误杀零无效探测。
+- **前端面板与 CLI 扩展**：
+  - 在「场景自动切」页新增 **「外部代理共存与智能分流」** 交互控制面板，并在「本地代理」页实时显示分流/经代理/TUN 退让状态。
+  - 新增 CLI `rustdns coexist status|sync|hosts-suspend|hosts-resume`（支持 `--json`）。
+
 ## [v3.3.0] — 2026-12-26
 
 ### SQLite WAL 长期时序观测

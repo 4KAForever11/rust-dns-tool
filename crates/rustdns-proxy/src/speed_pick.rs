@@ -69,10 +69,14 @@ pub fn dedup_candidates_by_subnet(ips: &[IpAddr], max_candidates: usize) -> Vec<
         }
         match ip {
             IpAddr::V4(v4) => {
-                if v4.is_unspecified() || v4.is_loopback() {
+                let o = v4.octets();
+                // Skip unspecified, loopback, and Clash/Mihomo/Sing-box Fake-IP (198.18.0.0/15)
+                if v4.is_unspecified()
+                    || v4.is_loopback()
+                    || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                {
                     continue;
                 }
-                let o = v4.octets();
                 if seen_v4.insert([o[0], o[1], o[2]]) {
                     out.push(ip);
                 }
@@ -95,7 +99,8 @@ pub fn dedup_candidates_by_subnet(ips: &[IpAddr], max_candidates: usize) -> Vec<
             if out.len() >= limit.min(2) {
                 break;
             }
-            if !out.contains(&ip) && !ip.is_unspecified() && !ip.is_loopback() {
+            let is_fake = matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 198 && (v4.octets()[1] == 18 || v4.octets()[1] == 19));
+            if !out.contains(&ip) && !ip.is_unspecified() && !ip.is_loopback() && !is_fake {
                 out.push(ip);
             }
         }
@@ -457,6 +462,13 @@ mod tests {
         ];
         let picked6 = dedup_candidates_by_subnet(&v6s, 6);
         assert_eq!(picked6.len(), 2);
+
+        // Clash / Mihomo / Sing-box Fake-IP (198.18.0.0/15) must be skipped by Speed-Pick
+        let fake_ips = vec![
+            IpAddr::V4(Ipv4Addr::new(198, 18, 0, 12)),
+            IpAddr::V4(Ipv4Addr::new(198, 19, 1, 5)),
+        ];
+        assert!(dedup_candidates_by_subnet(&fake_ips, 6).is_empty());
     }
 
     #[test]

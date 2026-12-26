@@ -297,6 +297,90 @@ fn default_update_mirror_url() -> String {
     "https://gh-proxy.gdpicp.top/".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyCoexistConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// When System Proxy or TUN mode is detected, strip RustDNS managed Hosts block back to default
+    /// (preserving Docker/WSL/unmanaged entries) and restore automatically when proxy turns off.
+    #[serde(default = "default_true")]
+    pub auto_suspend_hosts_on_proxy: bool,
+    /// Automatically activate domestic vs global DNS geo-splitting in local proxy while System Proxy is active.
+    #[serde(default = "default_true")]
+    pub auto_geo_split_on_proxy: bool,
+    /// Forward global (overseas) DoH queries via the detected System Proxy (e.g. Clash Verge / v2rayN)
+    /// while keeping domestic DoH/DoQ/DoT strictly direct (`no_proxy`).
+    #[serde(default = "default_true")]
+    pub route_global_doh_via_system_proxy: bool,
+    /// Automatically stop RustDNS 127.0.0.1:53 local proxy when a TUN adapter (Clash Verge / v2rayN TUN)
+    /// becomes active to avoid Port 53 / DNS loop conflicts, and resume once TUN disconnects.
+    #[serde(default = "default_true")]
+    pub auto_pause_local_proxy_on_tun: bool,
+    /// Automatically whitelist detected proxy clients (Clash Verge / Mihomo / v2rayN / Xray / Sing-box)
+    /// in Windows Firewall Anti-Leak strict lock rules.
+    #[serde(default = "default_true")]
+    pub auto_whitelist_proxy_clients: bool,
+    /// Also skip Auto-Profile DNS switching while System Proxy is active (in addition to TUN/VPN).
+    #[serde(default = "default_true")]
+    pub skip_auto_profile_on_system_proxy: bool,
+}
+
+impl Default for ProxyCoexistConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_suspend_hosts_on_proxy: true,
+            auto_geo_split_on_proxy: true,
+            route_global_doh_via_system_proxy: true,
+            auto_pause_local_proxy_on_tun: true,
+            auto_whitelist_proxy_clients: true,
+            skip_auto_profile_on_system_proxy: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProxyClient {
+    pub process_name: String,
+    pub display_name: String,
+    pub family: String, // "clash" | "v2ray" | "sing-box" | "other"
+    pub pid: u32,
+    pub exe_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsSuspendState {
+    pub suspended: bool,
+    pub suspended_at: String,
+    pub reason: String,
+    #[serde(default)]
+    pub had_enabled_groups: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyCoexistStatus {
+    pub mode: String, // "none" | "system_proxy" | "tun" | "tun_and_system_proxy"
+    pub proxy_active: bool,
+    pub system_proxy: Option<String>,
+    pub pac_url: Option<String>,
+    pub tun_active: bool,
+    pub tun_adapters: Vec<String>,
+    pub detected_clients: Vec<DetectedProxyClient>,
+    pub hosts_suspended: bool,
+    pub hosts_suspended_at: Option<String>,
+    pub hosts_suspended_reason: Option<String>,
+    pub local_proxy_paused_for_tun: bool,
+    pub effective_geo_split: bool,
+    pub global_doh_proxied: bool,
+    pub recommended_summary: String,
+    pub last_action_message: Option<String>,
+    pub config: ProxyCoexistConfig,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -318,6 +402,8 @@ pub struct AppSettings {
     pub update_route_mode: String,
     #[serde(default = "default_update_mirror_url")]
     pub update_mirror_url: String,
+    #[serde(default)]
+    pub proxy_coexist: ProxyCoexistConfig,
 }
 
 impl Default for AppSettings {
@@ -335,6 +421,7 @@ impl Default for AppSettings {
             automation_enabled: true,
             update_route_mode: default_update_route_mode(),
             update_mirror_url: default_update_mirror_url(),
+            proxy_coexist: ProxyCoexistConfig::default(),
         }
     }
 }
@@ -618,6 +705,10 @@ pub struct HostsWorkbenchState {
     pub conflicts: Vec<HostsConflict>,
     pub merged_preview: String,
     pub is_dirty: bool,
+    #[serde(default)]
+    pub suspended_by_proxy: bool,
+    #[serde(default)]
+    pub suspended_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -667,7 +758,7 @@ fn default_secondary_preset_id() -> Option<String> {
     Some("builtin-dot-dnspod".to_string())
 }
 fn default_global_preset_id() -> Option<String> {
-    Some("builtin-doq-adguard".to_string())
+    Some("builtin-doh-cf".to_string())
 }
 fn default_block_mode() -> ProxyBlockMode {
     ProxyBlockMode::ZeroIp

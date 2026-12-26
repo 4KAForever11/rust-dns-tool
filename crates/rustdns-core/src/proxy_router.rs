@@ -144,42 +144,77 @@ pub fn is_intranet_domain(domain: &str) -> bool {
     INTRANET_SUFFIXES.iter().any(|s| dom.ends_with(s))
 }
 
+pub fn is_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (o[1] == 18 || o[1] == 19)
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
 pub fn is_domestic_cn_domain(domain: &str) -> bool {
     let dom = domain.trim().trim_end_matches('.').to_ascii_lowercase();
-    if dom.ends_with(".cn") || dom.ends_with(".中国") {
+    if dom.is_empty() {
+        return false;
+    }
+    if dom.ends_with(".cn")
+        || dom.ends_with(".中国")
+        || dom.ends_with(".xn--fiqs8s")
+        || dom.ends_with(".xn--fiqz9s")
+        || dom.ends_with(".公司")
+        || dom.ends_with(".网络")
+    {
         return true;
     }
     const CN_COMMON: &[&str] = &[
-        "baidu.com",
-        "bdstatic.com",
-        "qq.com",
-        "weixin.qq.com",
-        "wechat.com",
-        "taobao.com",
-        "tmall.com",
-        "alicdn.com",
-        "aliyuncs.com",
-        "alipay.com",
-        "jd.com",
-        "360buyimg.com",
-        "bilibili.com",
-        "hdslb.com",
-        "163.com",
-        "126.com",
-        "netease.com",
-        "douyin.com",
-        "bytedance.com",
-        "byteimg.com",
-        "zhihu.com",
-        "weibo.com",
-        "mi.com",
-        "xiaomi.com",
-        "huawei.com",
-        "huaweicloud.com",
-        "csdn.net",
-        "gitee.com",
-        "feishu.cn",
-        "dingtalk.com",
+        // Search, Portals & Knowledge
+        "baidu.com", "bdstatic.com", "bdimg.com", "bcebos.com", "baidubce.com",
+        "sogou.com", "so.com", "360.cn", "360safe.com", "zhihu.com", "zhimg.com",
+        "douban.com", "doubanio.com", "jianshu.com", "juejin.cn", "csdn.net",
+        "cnblogs.com", "oschina.net", "gitee.com", "51cto.com", "segmentfault.com",
+        "sspai.com", "ithome.com", "chiphell.com", "nga.cn", "ngabbs.com",
+        // Tencent Ecosystem
+        "qq.com", "gtimg.com", "qpic.cn", "qlogo.cn", "weixin.qq.com", "wechat.com",
+        "tencent.com", "tencent-cloud.net", "qcloud.com", "myqcloud.com", "dnspod.cn",
+        "doh.pub", "dot.pub", "weiyun.com", "wetype.cn", "weread.qq.com",
+        // Alibaba / Ant Group
+        "taobao.com", "tmall.com", "alicdn.com", "aliyuncs.com", "aliyun.com",
+        "alidns.com", "alibaba.com", "1688.com", "alipay.com", "alipayobjects.com",
+        "antgroup.com", "amap.com", "autonavi.com", "dingtalk.com", "yuque.com",
+        "ele.me", "fliggy.com", "cainiao.com", "youku.com", "ykimg.com",
+        // ByteDance / Douyin / Feishu
+        "douyin.com", "douyinpic.com", "douyinvod.com", "bytedance.com", "byteimg.com",
+        "bytetos.com", "bytedns.net", "volces.com", "volcengine.com", "toutiao.com",
+        "ixigua.com", "feishu.cn", "larkoffice.com", "jianying.com", "coze.cn",
+        // E-commerce, Local Life & Travel
+        "jd.com", "360buyimg.com", "jdcloud.com", "pinduoduo.com", "yangkeduo.com",
+        "meituan.com", "meituan.net", "dianping.com", "dpfile.com", "ctrip.com",
+        "trip.com", "12306.cn", "didiglobal.com", "xiaojukeji.com", "suning.com",
+        "vip.com", "smzdm.com", "xiaohongshu.com", "xhscdn.com", "dewu.com",
+        // Video, Music, Social & Live Streaming
+        "bilibili.com", "hdslb.com", "bilivideo.com", "biliapi.net", "acfun.cn",
+        "weibo.com", "sina.com.cn", "sinaimg.cn", "iqiyi.com", "qiyipic.com",
+        "mgtv.com", "kuaishou.com", "kwimgs.com", "douyu.com", "huya.com",
+        "163.com", "126.com", "126.net", "netease.com", "music.163.com", "kugou.com",
+        "kuwo.cn", "ximalaya.com", "migu.cn",
+        // Hardware, Cloud, Telco & OS Services in China
+        "mi.com", "xiaomi.com", "miui.com", "xiaomi.net", "huawei.com", "huaweicloud.com",
+        "hicloud.com", "dbankcdn.com", "honor.com", "oppo.com", "heytap.com", "vivo.com",
+        "meizu.com", "lenovo.com", "dji.com", "wps.cn", "wpscdn.cn", "kingsoft.com",
+        "qiniu.com", "qiniucdn.com", "upyun.com", "ucloud.cn", "ksyun.com", "ctyun.cn",
+        "189.cn", "10086.cn", "10010.com", "chinamobile.com", "chinatelecom.com.cn",
+        // China Gaming & Domestic CDN Mirrors
+        "mihoyo.com", "hoyoverse.com", "hypergryph.com", "kurogame.com", "tap.io",
+        "taptap.com", "steamserver.net", "steamcontent.com", "dl.steam.clngaa.com",
+        "tsinghua.edu.cn", "ustc.edu.cn", "tuna.tsinghua.edu.cn", "npmmirror.com",
+        // Finance & Banking
+        "icbc.com.cn", "ccb.com", "abchina.com", "boc.cn", "cmbchina.com",
+        "bankcomm.com", "pingan.com", "unionpay.com", "eastmoney.com", "futunn.com",
+        // Apple / Microsoft China CDN endpoints
+        "icloud.com.cn", "apple-dns.cn", "cdn-apple.com", "msftconnecttest.com",
+        "windowsupdate.com",
     ];
     CN_COMMON
         .iter()
@@ -190,6 +225,8 @@ pub fn is_domestic_cn_domain(domain: &str) -> bool {
 pub enum RouteDecision {
     PrimaryWithHedge,
     Single(ResolvedUpstream),
+    /// Routed to the overseas/global upstream by Geo-Split (eligible for System Proxy DoH tunneling)
+    GlobalSplit(ResolvedUpstream),
 }
 
 pub fn decide_upstream_route(
@@ -200,6 +237,29 @@ pub fn decide_upstream_route(
     primary: &ResolvedUpstream,
     secondary: Option<&ResolvedUpstream>,
     global: Option<&ResolvedUpstream>,
+) -> RouteDecision {
+    decide_upstream_route_ex(
+        domain,
+        config,
+        presets,
+        dhcp_upstream,
+        primary,
+        secondary,
+        global,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn decide_upstream_route_ex(
+    domain: &str,
+    config: &LocalProxyConfig,
+    presets: &[DnsPreset],
+    dhcp_upstream: Option<&ResolvedUpstream>,
+    primary: &ResolvedUpstream,
+    secondary: Option<&ResolvedUpstream>,
+    global: Option<&ResolvedUpstream>,
+    force_geo_split: bool,
 ) -> RouteDecision {
     // 1. Explicit user domain routing rules (highest priority)
     for rule in config.route_rules.iter().filter(|r| r.enabled) {
@@ -215,13 +275,13 @@ pub fn decide_upstream_route(
         }
     }
 
-    // 3. Optional Domestic vs Global Geo-Split routing
-    if config.enable_geo_split {
+    // 3. Domestic vs Global Geo-Split routing (manual or auto-enabled by Proxy Coexistence)
+    if config.enable_geo_split || force_geo_split {
         if is_domestic_cn_domain(domain) {
             return RouteDecision::PrimaryWithHedge;
         }
         if let Some(gl) = global {
-            return RouteDecision::Single(gl.clone());
+            return RouteDecision::GlobalSplit(gl.clone());
         }
     }
 
@@ -253,7 +313,7 @@ fn resolve_route_target(
         }
         "global" => {
             if let Some(g) = global {
-                RouteDecision::Single(g.clone())
+                RouteDecision::GlobalSplit(g.clone())
             } else {
                 RouteDecision::PrimaryWithHedge
             }
@@ -412,7 +472,41 @@ mod tests {
         assert!(!is_intranet_domain("github.com"));
 
         assert!(is_domestic_cn_domain("www.baidu.com"));
+        assert!(is_domestic_cn_domain("www.xiaohongshu.com"));
+        assert!(is_domestic_cn_domain("api.bilibili.com"));
         assert!(is_domestic_cn_domain("gov.cn"));
         assert!(!is_domestic_cn_domain("github.com"));
+        assert!(!is_domestic_cn_domain("openai.com"));
+    }
+
+    #[test]
+    fn auto_geo_split_routes_domestic_direct_and_overseas_to_global_split() {
+        let cfg = LocalProxyConfig::default(); // enable_geo_split defaults to false
+        let primary = ResolvedUpstream {
+            label: "AliDNS (DoH)".to_string(),
+            protocol: DnsProtocol::Doh,
+            ip: Some("223.5.5.5".parse().unwrap()),
+            doh_url: Some("https://dns.alidns.com/dns-query".to_string()),
+            sni: None,
+        };
+        let global = ResolvedUpstream {
+            label: "Cloudflare DoH (DoH)".to_string(),
+            protocol: DnsProtocol::Doh,
+            ip: Some("1.1.1.1".parse().unwrap()),
+            doh_url: Some("https://cloudflare-dns.com/dns-query".to_string()),
+            sni: None,
+        };
+
+        // When force_geo_split=true (System Proxy coexistence active):
+        assert!(matches!(
+            decide_upstream_route_ex("www.bilibili.com", &cfg, &[], None, &primary, None, Some(&global), true),
+            RouteDecision::PrimaryWithHedge
+        ));
+        assert!(matches!(
+            decide_upstream_route_ex("api.github.com", &cfg, &[], None, &primary, None, Some(&global), true),
+            RouteDecision::GlobalSplit(ref u) if u.label.contains("Cloudflare")
+        ));
+        assert!(is_fake_ip("198.18.0.15".parse().unwrap()));
+        assert!(!is_fake_ip("1.1.1.1".parse().unwrap()));
     }
 }

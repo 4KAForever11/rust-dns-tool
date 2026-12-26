@@ -124,12 +124,32 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
 }
 
 pub fn build_doh_http_client(timeout_ms: u64) -> reqwest::Client {
+    build_doh_http_client_direct(timeout_ms)
+}
+
+/// Builds a direct (`no_proxy`) HTTP/2 DoH client so domestic DNS queries never accidentally
+/// route through a local Clash Verge / v2rayN system proxy.
+pub fn build_doh_http_client_direct(timeout_ms: u64) -> reqwest::Client {
     reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_millis(timeout_ms.max(500)))
         .pool_max_idle_per_host(8)
-        .user_agent("RustDNS/1.0")
+        .user_agent("RustDNS/3.4")
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Builds a proxied HTTP/2 DoH client that tunnels overseas DoH requests through the active
+/// Windows System Proxy (e.g. `http://127.0.0.1:7897` from Clash Verge or `10809` from v2rayN).
+pub fn build_doh_http_client_with_proxy(timeout_ms: u64, proxy_url: &str) -> Option<reqwest::Client> {
+    let proxy = reqwest::Proxy::all(proxy_url).ok()?;
+    reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_millis(timeout_ms.max(1000)))
+        .pool_max_idle_per_host(8)
+        .user_agent("RustDNS/3.4")
+        .build()
+        .ok()
 }
 
 async fn probe_cdn_tcp443(ip_str: &str, timeout: Duration) -> Option<f64> {

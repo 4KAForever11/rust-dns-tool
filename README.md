@@ -6,7 +6,7 @@
 
 *从 [`dgdns`](https://github.com/4KAForever11/dgdns) 全面重构并演进为 5-Crate Rust Workspace：纯 Rust RFC 1035 / DoH / DoT / DoQ 引擎 · Win32 原生接口 · ETW 进程级归因 · SmartDNS 最速 IP 优选 · 十万级规则树与防泄漏锁 · SQLite WAL 长期观测与主动告警*
 
-[![Version](https://img.shields.io/badge/version-3.3.0-1b6c80.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.0-1b6c80.svg)](CHANGELOG.md)
 [![Wiki](https://img.shields.io/badge/docs-GitHub%20Wiki-1b6c80.svg)](https://github.com/4KAForever11/rust-dns-tool/wiki)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-blue.svg)](https://github.com/4KAForever11/rust-dns-tool/releases)
@@ -28,7 +28,8 @@
 - **ETW 进程级 DNS 归因与应用画像**：订阅 Windows `Microsoft-Windows-DNS-Client` ETW (`3006`/`3008`) + Socket 双重溯源，支持 **WinVerifyTrust + `.cat` Catalog 数字签名验证** 与按进程定制追踪拦截、最速优选及专属加密上游。
 - **十万级规则引擎与本地网络安防**：反转标签前缀树 + `ArcSwap` 无锁热切换（兼容 AdGuard / Hosts / `/regex/` / `geosite:` / V2Ray `geosite.dat`）；内置 DNS Rebinding / DGA 熵突发 / DNS 隧道 / QPS 限流、外部 `53`/`853`/`DoH:443` 绕过审计与自动清理的 Windows 防火墙防泄漏严格锁。
 - **SQLite WAL 长期观测与主动告警**：异步批量落盘（7 天历史检索 + 90 天小时级 P50 / P95 / P99 分位曲线），支持 Windows 通知、Webhook（飞书/钉钉/企业微信/Discord/Slack）、Bark、Server酱主动推送，并通过 `cargo-fuzz` 与 10 万畸形报文零 Panic 压力验证。
-- **Hosts 分组工作台 + 网络场景自动切换 + 无头 CLI**：左侧轨道式 Hosts 管理（ETag 远程订阅 + 冲突检测 + 保留 Docker/WSL 区段）、零轮询 Wi-Fi SSID / 网关 MAC / DNS 后缀自动切换，以及覆盖全部 12 个模块的独立命令行工具 `rustdns.exe`（支持 `--json`）。
+- **外部代理共存与国内外智能分流（v3.4，深度适配 Clash Verge / v2rayN / TUN）**：零轮询监听 Windows 系统代理注册表与 TUN 虚拟网卡，自动识别运行中的 **Clash Verge / Mihomo / v2rayN / Xray / Sing-box / FlClash** 进程；检测到代理或 TUN 开启时**自动暂停受管 Hosts 恢复默认**（保留 Docker/WSL，关闭后自动还原）；系统代理模式下**自动激活国内外 DNS 分流**（150+ 国内域名直连 + 海外 DoH 经由系统代理防污染转发）；TUN 模式自动退让本地 53 端口代理、原生兼容 Fake-IP (`198.18.0.0/15`)，并自动将代理客户端加入防泄漏严格锁白名单。
+- **Hosts 分组工作台 + 网络场景自动切换 + 无头 CLI**：左侧轨道式 Hosts 管理（ETag 远程订阅 + 冲突检测 + 保留 Docker/WSL 区段）、零轮询 Wi-Fi SSID / 网关 MAC / DNS 后缀自动切换，以及覆盖全部 13 个模块的独立命令行工具 `rustdns.exe`（支持 `--json`）。
 - **原生 Windows 体验与智能更新**：Win32 `SetInterfaceDnsSettings` 零黑窗写入、Windows 11 无边框标题栏与 Mica 材质、跟随系统无闪烁主题、`Ctrl+K` 命令面板、托盘快捷控制台，以及支持代理/TUN 识别与 [gh-proxy-next](https://gh-proxy.gdpicp.top/) 加速和 SHA-256 核验的应用内更新。
 
 ---
@@ -39,8 +40,8 @@
 
 | 发行资产 | 适用人群 | 说明 |
 | --- | --- | --- |
-| `RustDNS-v3.3.0-windows-x64-portable.exe` | **桌面用户（推荐）** | 绿色便携单文件，双击即用（普通权限可测速与诊断，修改网卡/Hosts/启动代理时按需提权） |
-| `rustdns-v3.3.0-windows-x64.exe` | **脚本 / 运维 / 终端** | 无头 CLI，可重命名为 `rustdns.exe` 加入 `PATH`，全命令支持 `--json` |
+| `RustDNS-v3.4.0-windows-x64-portable.exe` | **桌面用户（推荐）** | 绿色便携单文件，双击即用（普通权限可测速与诊断，修改网卡/Hosts/启动代理时按需提权） |
+| `rustdns-v3.4.0-windows-x64.exe` | **脚本 / 运维 / 终端** | 无头 CLI，可重命名为 `rustdns.exe` 加入 `PATH`，全命令支持 `--json` |
 
 ```powershell
 # CLI 快速体验（完整 12 个子命令与自动化脚本示例请见 Wiki）
@@ -48,6 +49,7 @@ rustdns bench --preset cn --cdn --top 10
 rustdns apply doh-ali
 rustdns diag github.com --compare
 rustdns security audit
+rustdns coexist status
 rustdns telemetry --hours 24
 ```
 
@@ -64,6 +66,7 @@ rustdns telemetry --hours 24
 | 🌐 **本地代理加速** | [本地 DNS 代理与 SmartDNS 级加速](https://github.com/4KAForever11/rust-dns-tool/wiki/Local-Proxy-and-SpeedPick) | `127.0.0.1:53` 启动与自愈锁、最速 IP 优选 (`FastFirst`/`StrictRace`)、智能双栈与 Type 65 改写 |
 | 🔍 **进程归因** | [ETW 进程级 DNS 归因与应用画像](https://github.com/4KAForever11/rust-dns-tool/wiki/Process-Attribution-and-Apps) | ETW + Socket 双重溯源、Catalog 数字签名验证、Chrome / VS Code / Steam 进程专属策略配置示例 |
 | 🛡️ **规则与安防** | [十万级规则引擎、防泄漏锁与威胁检测](https://github.com/4KAForever11/rust-dns-tool/wiki/Security-and-Rule-Engine) | AdGuard / Hosts / Regex / `geosite:` 语法示例、规则订阅、Rebinding / DGA / 隧道防护与防火墙严格锁 |
+| 🔀 **代理共存与分流** | [代理共存与国内外分流指南 (Clash Verge / v2rayN / TUN)](https://github.com/4KAForever11/rust-dns-tool/wiki/Proxy-Coexistence-and-Split) | **系统代理/TUN 自动暂停受管 Hosts 恢复默认、国内直连 + 海外 DoH 经代理防污染分流、TUN 自动退让、防泄漏白名单与 Fake-IP 兼容** |
 | 🗂️ **Hosts 与自动切换** | [Hosts 分组工作台与网络场景自动切换](https://github.com/4KAForever11/rust-dns-tool/wiki/Hosts-and-AutoProfile) | 开发环境多分组切换、GitHub520 订阅、Docker/WSL 保护；公司内网/家庭宽带/VPN 自动切规则实战 |
 | 📊 **诊断、观测与告警** | [解析诊断、SQLite 观测与主动告警](https://github.com/4KAForever11/rust-dns-tool/wiki/Diagnostics-and-Telemetry) | ECS 分省排查、IDN/PTR 反查、脱敏报告；P50/P95/P99 趋势检索；飞书/钉钉/企微/Bark/Server酱告警配置 |
 | 💻 **命令行工具** | [无头命令行工具 `rustdns` 完整手册](https://github.com/4KAForever11/rust-dns-tool/wiki/CLI-Reference) | 12 个子命令参数详解、预设别名速查表与 PowerShell `--json` 自动化脚本示例 |
@@ -116,6 +119,7 @@ Full usage guides, rule syntax examples, CLI reference, and troubleshooting solu
 - [Local DNS Proxy & SmartDNS Speed-Pick](https://github.com/4KAForever11/rust-dns-tool/wiki/Local-Proxy-and-SpeedPick)
 - [ETW Process Attribution & App Profiles](https://github.com/4KAForever11/rust-dns-tool/wiki/Process-Attribution-and-Apps)
 - [100k Rule Engine, Anti-Leak Lock & Threat Guard](https://github.com/4KAForever11/rust-dns-tool/wiki/Security-and-Rule-Engine)
+- [Proxy Coexistence & Smart Geo-Split (Clash Verge / v2rayN / TUN)](https://github.com/4KAForever11/rust-dns-tool/wiki/Proxy-Coexistence-and-Split)
 - [Hosts Workbench & Auto-Profile Rules](https://github.com/4KAForever11/rust-dns-tool/wiki/Hosts-and-AutoProfile)
 - [Diagnostics, SQLite Telemetry & Proactive Alerts](https://github.com/4KAForever11/rust-dns-tool/wiki/Diagnostics-and-Telemetry)
 - [Headless CLI (`rustdns`) Reference](https://github.com/4KAForever11/rust-dns-tool/wiki/CLI-Reference)

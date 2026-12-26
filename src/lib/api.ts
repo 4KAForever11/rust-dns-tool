@@ -31,6 +31,7 @@ import type {
   OperationOutcome,
   PortCheckResult,
   ProcessProfile,
+  ProxyCoexistStatus,
   ProxyLogBatchEvent,
   ProxyQueryLogEntry,
   RecordType,
@@ -555,6 +556,15 @@ let previewSettings: AppSettings = {
   automationEnabled: true,
   updateRouteMode: "auto",
   updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
+  proxyCoexist: {
+    enabled: true,
+    autoSuspendHostsOnProxy: true,
+    autoGeoSplitOnProxy: true,
+    routeGlobalDohViaSystemProxy: true,
+    autoPauseLocalProxyOnTun: true,
+    autoWhitelistProxyClients: true,
+    skipAutoProfileOnSystemProxy: true,
+  },
 };
 
 let previewRules: NetworkRule[] = [
@@ -652,7 +662,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "3.3.0",
+      appVersion: "3.4.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -1533,6 +1543,110 @@ export const api = {
       cb(event.payload)
     );
   },
+
+  // ── v3.4 Proxy Coexistence (Clash Verge / v2rayN / System Proxy / TUN) ──
+  async getProxyCoexistStatus(): Promise<ProxyCoexistStatus> {
+    if (isTauriRuntime()) return tauriInvoke("get_proxy_coexist_status");
+    return {
+      ...previewCoexistStatus,
+      config: previewSettings.proxyCoexist ?? previewCoexistStatus.config,
+    };
+  },
+
+  async syncProxyCoexistence(): Promise<ProxyCoexistStatus> {
+    if (isTauriRuntime()) return tauriInvoke("sync_proxy_coexistence");
+    previewCoexistStatus = {
+      ...previewCoexistStatus,
+      lastActionMessage: "预览模式：代理共存策略已同步",
+      config: previewSettings.proxyCoexist ?? previewCoexistStatus.config,
+    };
+    return { ...previewCoexistStatus };
+  },
+
+  async suspendHostsForProxy(reason?: string): Promise<OperationOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("suspend_hosts_for_proxy", { reason: reason ?? null });
+    }
+    previewCoexistStatus = {
+      ...previewCoexistStatus,
+      hostsSuspended: true,
+      hostsSuspendedAt: new Date().toISOString(),
+      hostsSuspendedReason: reason ?? "检测到系统代理开启 (http://127.0.0.1:7897)",
+    };
+    return {
+      ok: true,
+      message: "预览模式：已暂停 RustDNS 受管 Hosts 恢复默认（保留 Docker/WSL 原生段）",
+      detail: null,
+    };
+  },
+
+  async resumeHostsAfterProxy(): Promise<OperationOutcome> {
+    if (isTauriRuntime()) return tauriInvoke("resume_hosts_after_proxy");
+    previewCoexistStatus = {
+      ...previewCoexistStatus,
+      hostsSuspended: false,
+      hostsSuspendedAt: null,
+      hostsSuspendedReason: null,
+    };
+    return {
+      ok: true,
+      message: "预览模式：已恢复受管 Hosts 分组",
+      detail: null,
+    };
+  },
+
+  async onProxyCoexistUpdated(
+    cb: (status: ProxyCoexistStatus) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<ProxyCoexistStatus>("proxy-coexist-updated", (event) =>
+      cb(event.payload)
+    );
+  },
+};
+
+let previewCoexistStatus: ProxyCoexistStatus = {
+  mode: "system_proxy",
+  proxyActive: true,
+  systemProxy: "http://127.0.0.1:7897",
+  pacUrl: null,
+  tunActive: false,
+  tunAdapters: [],
+  detectedClients: [
+    {
+      processName: "clash-verge.exe",
+      displayName: "Clash Verge",
+      family: "clash",
+      pid: 12480,
+      exePath: "C:\\Program Files\\Clash Verge\\clash-verge.exe",
+    },
+    {
+      processName: "verge-mihomo.exe",
+      displayName: "Mihomo / Clash Verge 内核",
+      family: "clash",
+      pid: 12904,
+      exePath: "C:\\Program Files\\Clash Verge\\verge-mihomo.exe",
+    },
+  ],
+  hostsSuspended: true,
+  hostsSuspendedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
+  hostsSuspendedReason: "检测到系统代理开启 (http://127.0.0.1:7897)",
+  localProxyPausedForTun: false,
+  effectiveGeoSplit: true,
+  globalDohProxied: true,
+  recommendedSummary:
+    "已检测到系统代理 http://127.0.0.1:7897（识别到 Clash Verge / Mihomo / Clash Verge 内核）；受管 Hosts 自动暂停恢复默认；本地代理自动激活国内外 DNS 分流（国内直连低延迟 + 海外 DoH 经由系统代理防污染）",
+  lastActionMessage: null,
+  config: {
+    enabled: true,
+    autoSuspendHostsOnProxy: true,
+    autoGeoSplitOnProxy: true,
+    routeGlobalDohViaSystemProxy: true,
+    autoPauseLocalProxyOnTun: true,
+    autoWhitelistProxyClients: true,
+    skipAutoProfileOnSystemProxy: true,
+  },
 };
 
 // ── Preview dataset for v2.2 Local DNS Proxy ──
@@ -1540,7 +1654,7 @@ let previewProxyConfig: LocalProxyConfig = {
   listenPort: 53,
   primaryPresetId: "builtin-doq-ali",
   secondaryPresetId: "builtin-dot-ali",
-  globalPresetId: "builtin-doh-ali",
+  globalPresetId: "builtin-doh-cf",
   hedgedEnabled: true,
   hedgedDelayMs: 40,
   cacheEnabled: true,
@@ -2170,5 +2284,7 @@ function buildPreviewHostsWorkbench(): HostsWorkbenchState {
       : [],
     mergedPreview: `${PREVIEW_SYSTEM_UNMANAGED}\n${managedLines}`,
     isDirty: previewHostsDirty,
+    suspendedByProxy: previewCoexistStatus.hostsSuspended,
+    suspendedReason: previewCoexistStatus.hostsSuspendedReason,
   };
 }

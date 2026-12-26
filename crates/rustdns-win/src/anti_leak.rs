@@ -225,6 +225,17 @@ pub fn scan_dns_bypass_events(cache: &ProcessCache) -> Vec<DnsBypassFinding> {
                 continue;
             }
 
+            let annotated_hint = if let Some((client_label, _)) =
+                crate::proxy_coexist::classify_proxy_client_process(&prof.name)
+            {
+                Some(match hint {
+                    Some(h) => format!("已知代理内核 ({}) · {}", client_label, h),
+                    None => format!("已知代理内核 ({})", client_label),
+                })
+            } else {
+                hint
+            };
+
             findings.push(DnsBypassFinding {
                 pid: prof.pid,
                 process_name: prof.name,
@@ -235,7 +246,7 @@ pub fn scan_dns_bypass_events(cache: &ProcessCache) -> Vec<DnsBypassFinding> {
                 protocol: proto,
                 remote_addr: remote_ip.to_string(),
                 remote_port,
-                provider_hint: hint,
+                provider_hint: annotated_hint,
             });
         }
     }

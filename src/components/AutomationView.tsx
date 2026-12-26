@@ -20,6 +20,8 @@ import type {
   MatcherKind,
   NetworkContextSnapshot,
   NetworkRule,
+  ProxyCoexistConfig,
+  ProxyCoexistStatus,
   SystemEnvInfo,
 } from "../types/dns";
 import { Copyable } from "./Copyable";
@@ -40,6 +42,11 @@ interface AutomationViewProps {
   onSaveRule: (rule: NetworkRule) => Promise<void>;
   onDeleteRule: (ruleId: string) => Promise<void>;
   onClearLogs: () => Promise<void>;
+  coexistStatus: ProxyCoexistStatus | null;
+  onUpdateCoexistConfig: (next: ProxyCoexistConfig) => Promise<void>;
+  onSyncCoexistNow: () => Promise<void>;
+  onSuspendHostsForProxy: () => Promise<void>;
+  onResumeHostsAfterProxy: () => Promise<void>;
   onElevate: () => void;
   onCopied: (val: string) => void;
 }
@@ -76,6 +83,11 @@ export function AutomationView({
   onSaveRule,
   onDeleteRule,
   onClearLogs,
+  coexistStatus,
+  onUpdateCoexistConfig,
+  onSyncCoexistNow,
+  onSuspendHostsForProxy,
+  onResumeHostsAfterProxy,
   onElevate,
   onCopied,
 }: AutomationViewProps) {
@@ -92,6 +104,38 @@ export function AutomationView({
   const [targetAdapter, setTargetAdapter] = useState<string>("");
   const [skipIfVpnActive, setSkipIfVpnActive] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [syncingCoexist, setSyncingCoexist] = useState(false);
+
+  const coexistCfg: ProxyCoexistConfig = coexistStatus?.config ?? {
+    enabled: true,
+    autoSuspendHostsOnProxy: true,
+    autoGeoSplitOnProxy: true,
+    routeGlobalDohViaSystemProxy: true,
+    autoPauseLocalProxyOnTun: true,
+    autoWhitelistProxyClients: true,
+    skipAutoProfileOnSystemProxy: true,
+  };
+
+  const toggleCoexistFlag = async (key: keyof ProxyCoexistConfig) => {
+    const next: ProxyCoexistConfig = {
+      ...coexistCfg,
+      [key]: !coexistCfg[key],
+    };
+    await onUpdateCoexistConfig(next);
+  };
+
+  const coexistModeLabel = (mode?: string) => {
+    switch (mode) {
+      case "tun_and_system_proxy":
+        return { text: "TUN + 系统代理双开", cls: "pill-warning" };
+      case "tun":
+        return { text: "TUN 虚拟网卡活跃", cls: "pill-warning" };
+      case "system_proxy":
+        return { text: "系统代理活跃", cls: "pill-accent" };
+      default:
+        return { text: "直连（未开外部代理）", cls: "pill-positive" };
+    }
+  };
 
   const isAdmin = env?.isAdmin ?? true;
   const primaryIface = context?.primaryInterface ?? null;
@@ -435,6 +479,189 @@ export function AutomationView({
           </div>
         </section>
       </div>
+
+      {/* v3.4 Proxy Coexistence & Smart Geo-Split Panel (Clash Verge / v2rayN / TUN / System Proxy) */}
+      <section className="panel" aria-label="代理共存与国内外分流适配">
+        <div className="panel-head">
+          <div>
+            <h2 className="panel-title">
+              外部代理共存与智能分流（Clash Verge / v2rayN / TUN）
+            </h2>
+            <div className="panel-sub">
+              零轮询监听 Windows 注册表代理开关与 TUN 虚拟网卡，自动协调受管 Hosts、国内外 DNS 分流、防泄漏白名单与端口冲突
+            </div>
+          </div>
+          <div className="coexist-head-actions">
+            <span className={`pill ${coexistModeLabel(coexistStatus?.mode).cls}`}>
+              {coexistModeLabel(coexistStatus?.mode).text}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={syncingCoexist}
+              onClick={async () => {
+                setSyncingCoexist(true);
+                try {
+                  await onSyncCoexistNow();
+                } finally {
+                  setSyncingCoexist(false);
+                }
+              }}
+            >
+              <RefreshCw size={13} className={syncingCoexist ? "spin" : undefined} />
+              <span>立即同步共存策略</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="coexist-summary">
+          <div className="coexist-summary-text">
+            {coexistStatus?.recommendedSummary ??
+              "正在检测系统代理、TUN 虚拟网卡与运行中的代理客户端…"}
+          </div>
+          <div className="coexist-chips">
+            {coexistStatus?.systemProxy && (
+              <span className="pill pill-neutral mono">
+                代理 {coexistStatus.systemProxy}
+              </span>
+            )}
+            {coexistStatus?.pacUrl && (
+              <span className="pill pill-neutral mono">PAC 已启用</span>
+            )}
+            {coexistStatus?.detectedClients.map((c) => (
+              <span
+                key={`${c.processName}-${c.pid}`}
+                className="pill pill-accent mono"
+                title={c.exePath ?? c.processName}
+              >
+                {c.displayName} ({c.processName})
+              </span>
+            ))}
+            <span
+              className={`pill ${
+                coexistStatus?.hostsSuspended ? "pill-warning" : "pill-neutral"
+              }`}
+            >
+              Hosts：{coexistStatus?.hostsSuspended ? "已暂停恢复默认" : "正常托管"}
+            </span>
+            <span
+              className={`pill ${
+                coexistStatus?.effectiveGeoSplit ? "pill-positive" : "pill-neutral"
+              }`}
+            >
+              国内外 DNS 分流：
+              {coexistStatus?.effectiveGeoSplit
+                ? coexistStatus.globalDohProxied
+                  ? "已激活（海外 DoH 经代理）"
+                  : "已激活"
+                : "待机"}
+            </span>
+            {coexistStatus?.localProxyPausedForTun && (
+              <span className="pill pill-warning">
+                本地 53 代理已为 TUN 自动退让
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="coexist-grid">
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={coexistCfg.enabled}
+              onChange={() => void toggleCoexistFlag("enabled")}
+            />
+            <span>启用代理共存智能适配总开关</span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.autoSuspendHostsOnProxy}
+              onChange={() => void toggleCoexistFlag("autoSuspendHostsOnProxy")}
+            />
+            <span>
+              开启代理 / TUN 时自动暂停受管 Hosts 恢复默认（关闭后自动还原）
+            </span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.autoGeoSplitOnProxy}
+              onChange={() => void toggleCoexistFlag("autoGeoSplitOnProxy")}
+            />
+            <span>系统代理活跃时，本地代理自动激活国内外 DNS 分流（150+ 国内域名直连）</span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.routeGlobalDohViaSystemProxy}
+              onChange={() => void toggleCoexistFlag("routeGlobalDohViaSystemProxy")}
+            />
+            <span>海外 DoH 上游经由系统代理转发（防污染零超时，国内上游强制直连）</span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.autoPauseLocalProxyOnTun}
+              onChange={() => void toggleCoexistFlag("autoPauseLocalProxyOnTun")}
+            />
+            <span>TUN 模式激活时自动退让停止本地 53 端口代理（关闭 TUN 后自动恢复）</span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.autoWhitelistProxyClients}
+              onChange={() => void toggleCoexistFlag("autoWhitelistProxyClients")}
+            />
+            <span>防泄漏严格锁自动放行 Clash Verge / Mihomo / v2rayN / Xray / Sing-box</span>
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              disabled={!coexistCfg.enabled}
+              checked={coexistCfg.skipAutoProfileOnSystemProxy}
+              onChange={() => void toggleCoexistFlag("skipAutoProfileOnSystemProxy")}
+            />
+            <span>系统代理活跃时，场景自动切换规则同样自动避让保护当前网络</span>
+          </label>
+        </div>
+
+        <div className="coexist-footer-actions">
+          {coexistStatus?.hostsSuspended ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void onResumeHostsAfterProxy()}
+            >
+              {!isAdmin && <Shield size={12} className="uac-shield" />}
+              <span>立即恢复受管 Hosts</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void onSuspendHostsForProxy()}
+            >
+              {!isAdmin && <Shield size={12} className="uac-shield" />}
+              <span>手动暂停受管 Hosts 恢复默认</span>
+            </button>
+          )}
+          <span className="panel-sub">
+            注：RustDNS 负责 DNS 层国内外分流与 Hosts/防火墙协同，完整 TCP/UDP 代理转发由 Clash Verge / v2rayN 承担；已原生兼容 Fake-IP (198.18.0.0/15)。
+          </span>
+        </div>
+      </section>
 
       {/* Inline Rule Builder Form */}
       {showEditor && (
