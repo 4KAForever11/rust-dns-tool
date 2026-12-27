@@ -1442,8 +1442,8 @@ mod imp {
             if ret3 == ERROR_SUCCESS {
                 return Ok((DNS_INTERFACE_SETTINGS_VERSION3, !props.is_empty()));
             }
-            // Step down to V1 if OS kernel doesn't recognize VERSION3 / DNS_SETTING_DOH
-            if ret3 != ERROR_INVALID_PARAMETER || doh_url.is_some() {
+            // Step down to V1 if OS kernel doesn't recognize VERSION3 / DNS_SETTING_DOH (e.g. Win10)
+            if ret3 != ERROR_INVALID_PARAMETER {
                 return Err(ret3);
             }
         }
@@ -2153,6 +2153,28 @@ mod imp {
         })
     }
 
+    static FLUSH_SETTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Flushes Windows `Dnscache` immediately AND schedules lightweight coalesced settle flushes
+    /// at +350ms and +900ms. This eliminates the classic Windows `SetInterfaceDnsSettings` race
+    /// where browsers hit the 100–350ms DNS-Client reload window and get stuck on a 60s OS negative
+    /// cache entry until manually refreshed later.
+    pub fn flush_dns_cache_with_settle() -> Result<OperationOutcome, String> {
+        use std::sync::atomic::Ordering;
+        let outcome = flush_dns_cache()?;
+        let seq = FLUSH_SETTLE_SEQ.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        std::thread::spawn(move || {
+            for delay_ms in [350u64, 550u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                if FLUSH_SETTLE_SEQ.load(Ordering::SeqCst) != seq {
+                    return;
+                }
+                let _ = flush_dns_cache();
+            }
+        });
+        Ok(outcome)
+    }
+
     pub fn open_external_url(url: &str) -> Result<(), String> {
         let trimmed = url.trim();
         if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
@@ -2277,6 +2299,9 @@ mod imp {
     pub fn flush_dns_cache() -> Result<OperationOutcome, String> {
         Err("仅支持 Windows 平台刷新 DNS 缓存".to_string())
     }
+    pub fn flush_dns_cache_with_settle() -> Result<OperationOutcome, String> {
+        flush_dns_cache()
+    }
     pub fn open_external_url(_url: &str) -> Result<(), String> {
         Err("仅支持 Windows 平台".to_string())
     }
@@ -2290,9 +2315,10 @@ mod imp {
 pub use imp::notify_automation;
 pub use imp::{
     apply_dns, capture_native_interface_backup, cleanup_automation_notify_icon,
-    detect_active_vpn_or_tun_adapters, detect_adapter_doh_state, flush_dns_cache, get_system_env,
-    is_admin, list_adapters, open_external_url, probe_gateway_arp_mac, read_system_proxy,
-    relaunch_as_admin, reset_dns, restore_native_interface_backup,
+    detect_active_vpn_or_tun_adapters, detect_adapter_doh_state, flush_dns_cache,
+    flush_dns_cache_with_settle, get_system_env, is_admin, list_adapters, open_external_url,
+    probe_gateway_arp_mac, read_system_proxy, relaunch_as_admin, reset_dns,
+    restore_native_interface_backup,
 };
 
 #[cfg(test)]

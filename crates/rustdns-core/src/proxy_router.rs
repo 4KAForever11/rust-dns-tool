@@ -376,9 +376,20 @@ pub async fn forward_to_upstream(
             let ip = upstream
                 .ip
                 .ok_or_else(|| "UDP 上游缺少 IP".to_string())?;
-            forward_wire_udp(ip, 53, wire_query, timeout)
-                .await
-                .map_err(|e| e.to_string())
+            // Fast 1-retry on UDP: recovers from single-packet loss in ~1.1s instead of
+            // stalling 3s and returning SERVFAIL to the browser.
+            let first_timeout = timeout.min(Duration::from_millis(1100));
+            match forward_wire_udp(ip, 53, wire_query, first_timeout).await {
+                Ok(resp) => Ok(resp),
+                Err(first_err) => {
+                    let retry_timeout = timeout
+                        .saturating_sub(first_timeout)
+                        .max(Duration::from_millis(900));
+                    forward_wire_udp(ip, 53, wire_query, retry_timeout)
+                        .await
+                        .map_err(|e| format!("{} (重试后仍失败: {})", first_err, e))
+                }
+            }
         }
     }
 }
@@ -396,10 +407,22 @@ pub async fn forward_with_hedged_race(
     wire_query: &[u8],
     timeout: Duration,
 ) -> Result<(Vec<u8>, String, bool), String> {
-    let Some(sec) = secondary.filter(|_| hedged_enabled) else {
+    let Some(sec) = secondary else {
         let resp = forward_to_upstream(http_client, primary, wire_query, timeout).await?;
         return Ok((resp, primary.label.clone(), false));
     };
+
+    if !hedged_enabled {
+        // Sequential failover: even when hedged racing is off, immediately fall back to
+        // secondary if primary fails instead of returning SERVFAIL to the browser.
+        return match forward_to_upstream(http_client, primary, wire_query, timeout).await {
+            Ok(bytes) => Ok((bytes, primary.label.clone(), false)),
+            Err(p_err) => forward_to_upstream(http_client, sec, wire_query, timeout)
+                .await
+                .map(|b| (b, format!("{} [备援]", sec.label), true))
+                .map_err(|s_err| format!("主上游({}) 与副上游({}) 均失败", p_err, s_err)),
+        };
+    }
 
     let p_fut = forward_to_upstream(http_client, primary, wire_query, timeout);
     tokio::pin!(p_fut);

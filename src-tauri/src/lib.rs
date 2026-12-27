@@ -569,6 +569,12 @@ async fn apply_dns(
     if req_clone.doh_allow_fallback.is_none() {
         req_clone.doh_allow_fallback = Some(settings.doh_allow_fallback);
     }
+    let is_loopback_target = req_clone.ipv4_primary.as_deref() == Some("127.0.0.1");
+    if !is_loopback_target {
+        state
+            .local_proxy
+            .detach_session_for_direct_switch(&req_clone.adapter_name);
+    }
 
     let outcome = tokio::task::spawn_blocking(move || {
         let mut created_snap_id: Option<String> = None;
@@ -613,7 +619,7 @@ async fn apply_dns(
         if outcome.ok {
             outcome.snapshot_id = created_snap_id;
             if settings.auto_flush_cache {
-                let _ = windows_net::flush_dns_cache();
+                let _ = windows_net::flush_dns_cache_with_settle();
                 outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
             }
         }
@@ -638,6 +644,10 @@ async fn reset_dns(
         *guard = Some(adapter_name.clone());
     }
 
+    state
+        .local_proxy
+        .detach_session_for_direct_switch(&adapter_name);
+
     let outcome = tokio::task::spawn_blocking(move || {
         let mut created_snap_id: Option<String> = None;
         if windows_net::is_admin() && settings.auto_backup_before_apply {
@@ -654,7 +664,7 @@ async fn reset_dns(
         if outcome.ok {
             outcome.snapshot_id = created_snap_id;
             if settings.auto_flush_cache {
-                let _ = windows_net::flush_dns_cache();
+                let _ = windows_net::flush_dns_cache_with_settle();
                 outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
             }
         }
@@ -771,7 +781,7 @@ async fn rollback_snapshot(
                     snap.native_v6.as_ref(),
                 ) {
                     if native_outcome.ok {
-                        let _ = windows_net::flush_dns_cache();
+                        let _ = windows_net::flush_dns_cache_with_settle();
                         return Ok(native_outcome);
                     }
                 }

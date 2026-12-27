@@ -1367,9 +1367,30 @@ impl LiveRuntime {
                             .record_success(&target.label, req_started.elapsed().as_secs_f64() * 1000.0);
                         (bytes, format!("{}{}", target.label, label_suffix), false)
                     }
-                    Err(e) => {
+                    Err(global_err) => {
                         self.health.record_failure(&target.label);
-                        return Err(e);
+                        // Automatic graceful fallback: if overseas proxied/direct DoH hits a transient
+                        // TLS/proxy hiccup, fall back to primary/secondary instead of returning SERVFAIL!
+                        match forward_with_hedged_race(
+                            &self.http_client,
+                            &primary,
+                            secondary.as_ref(),
+                            cfg.hedged_enabled,
+                            cfg.hedged_delay_ms,
+                            raw_query,
+                            timeout,
+                        )
+                        .await
+                        {
+                            Ok((bytes, label, _)) => {
+                                self.health.record_success(
+                                    &label,
+                                    req_started.elapsed().as_secs_f64() * 1000.0,
+                                );
+                                (bytes, format!("{} · 分流降级备援", label), true)
+                            }
+                            Err(_) => return Err(global_err),
+                        }
                     }
                 }
             }
@@ -2019,10 +2040,17 @@ impl LocalProxyManager {
                 if let Ok(mut pr) = sess.runtime.presets.lock() {
                     *pr = self.store.list_all_presets();
                 }
-                // Clear cache on config/blocklist/routing update so new rules take effect immediately
+                // Clear cache, speed-pick IPs, proxied HTTP pool & circuit breaker on config update
+                // so newly switched upstreams take effect instantaneously without stale entries.
                 if let Ok(mut c) = sess.runtime.cache.lock() {
                     c.clear();
                 }
+                sess.runtime.speed_pick.clear();
+                sess.runtime.health.reset_all();
+                if let Ok(mut hc) = sess.runtime.proxy_http_cache.lock() {
+                    *hc = (None, None);
+                }
+                let _ = windows_net::flush_dns_cache_with_settle();
             }
         }
         Ok(self.get_status())
@@ -2312,7 +2340,7 @@ impl LocalProxyManager {
             };
             let outcome = windows_net::apply_dns(&req)?;
             if outcome.ok {
-                let _ = windows_net::flush_dns_cache();
+                let _ = windows_net::flush_dns_cache_with_settle();
             } else {
                 port_guard::remove_active_lock(&store_clone);
             }
@@ -2349,6 +2377,33 @@ impl LocalProxyManager {
             detail: apply_outcome.detail,
             snapshot_id: Some(snap_id),
         })
+    }
+
+    /// Detaches and shuts down the local 53-port proxy listeners without restoring the old
+    /// adapter DNS, used when the user explicitly applies another DNS preset or resets DHCP
+    /// directly on the bound adapter.
+    pub fn detach_session_for_direct_switch(&self, adapter_name: &str) -> bool {
+        let taken = self.session.lock().ok().and_then(|mut guard| {
+            let matches = guard
+                .as_ref()
+                .map(|s| s.bound_adapter.eq_ignore_ascii_case(adapter_name))
+                .unwrap_or(false);
+            if matches {
+                guard.take()
+            } else {
+                None
+            }
+        });
+        if let Some(sess) = taken {
+            let _ = sess.shutdown_tx.send(true);
+            sess.runtime.correlator.stop_etw();
+            port_guard::remove_active_lock(&self.store);
+            if let Ok(mut p) = self.paused_for_tun.lock() {
+                *p = None;
+            }
+            return true;
+        }
+        false
     }
 
     pub async fn stop(&self) -> Result<OperationOutcome, String> {
