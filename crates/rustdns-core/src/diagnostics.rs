@@ -10,6 +10,7 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn lookup_domain(
     domain: &str,
     record_type: RecordType,

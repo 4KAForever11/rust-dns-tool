@@ -49,6 +49,10 @@ impl OptimisticDnsCache {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.refreshing.clear();
@@ -94,6 +98,7 @@ impl OptimisticDnsCache {
         self.refreshing.remove(&key);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &mut self,
         domain: &str,
@@ -132,6 +137,12 @@ impl OptimisticDnsCache {
                 original_ttl: clamped_ttl,
             },
         );
+    }
+}
+
+impl Default for OptimisticDnsCache {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

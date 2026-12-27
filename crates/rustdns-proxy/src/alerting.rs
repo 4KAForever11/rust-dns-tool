@@ -20,6 +20,7 @@ pub type NativeNotifyCallback = Arc<dyn Fn(String, String) + Send + Sync>;
 
 pub struct AlertDispatcher {
     cooldowns: DashMap<(String, String), Instant>,
+    native_toast_cooldowns: DashMap<String, Instant>,
     history: Mutex<VecDeque<AlertDispatchRecord>>,
     seq: AtomicU64,
     client: reqwest::Client,
@@ -48,6 +49,7 @@ impl AlertDispatcher {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             cooldowns: DashMap::new(),
+            native_toast_cooldowns: DashMap::new(),
             history: Mutex::new(VecDeque::with_capacity(MAX_ALERT_HISTORY)),
             seq: AtomicU64::new(1),
             client,
@@ -134,7 +136,25 @@ impl AlertDispatcher {
         if cfg.windows_toast {
             channels.push("Windows 通知".to_string());
             if let Some(cb) = native_cb {
-                cb(title.clone(), body.clone());
+                // Throttle bursty native OS toast popups per alert kind (15s), except manual test alerts
+                let allow_toast = if kind == "test" {
+                    true
+                } else {
+                    let now = Instant::now();
+                    let min_gap = Duration::from_secs(15);
+                    let ok = self
+                        .native_toast_cooldowns
+                        .get(kind)
+                        .map(|prev| now.duration_since(*prev) >= min_gap)
+                        .unwrap_or(true);
+                    if ok {
+                        self.native_toast_cooldowns.insert(kind.to_string(), now);
+                    }
+                    ok
+                };
+                if allow_toast {
+                    cb(title.clone(), body.clone());
+                }
             }
         }
 

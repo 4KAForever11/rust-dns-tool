@@ -547,9 +547,10 @@ mod win_imp {
                         if !candidate.is_empty() {
                             // Prefer non-CA leaf signer certificate name
                             let low = candidate.to_ascii_lowercase();
-                            if !low.contains("root") && !low.contains("authority") && !low.contains("timestamp") {
-                                best_name = Some(candidate);
-                            } else if best_name.is_none() {
+                            let is_leaf = !low.contains("root")
+                                && !low.contains("authority")
+                                && !low.contains("timestamp");
+                            if is_leaf || best_name.is_none() {
                                 best_name = Some(candidate);
                             }
                         }
@@ -659,14 +660,14 @@ mod win_imp {
             }
 
             let mut has_nonzero_alpha = false;
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px.swap(0, 2); // BGRA -> RGBA
                 if px[3] != 0 {
                     has_nonzero_alpha = true;
                 }
             }
             if !has_nonzero_alpha {
-                for px in bgra.chunks_exact_mut(4) {
+                for px in bgra.as_chunks_mut::<4>().0 {
                     px[3] = 255;
                 }
             }

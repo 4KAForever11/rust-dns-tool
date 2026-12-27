@@ -658,6 +658,7 @@ impl LiveRuntime {
         list
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_log_entry(
         &self,
         domain: String,
@@ -1556,6 +1557,7 @@ impl LocalProxyManager {
     /// 1. Auto-suspend / auto-restore managed Hosts when System Proxy or TUN toggles.
     /// 2. Auto-pause local 127.0.0.1:53 proxy when TUN activates, and auto-resume once TUN turns off.
     /// 3. Refresh live local proxy geo-split / proxied-DoH / Hosts-suspend flags in memory.
+    ///
     /// Returns `(latest_status, optional_notification_message, hosts_changed, proxy_changed)`.
     pub async fn sync_coexistence(&self) -> (ProxyCoexistStatus, Option<String>, bool, bool) {
         let settings = self.store.load_settings();
@@ -2608,7 +2610,7 @@ fn spawn_proxy_listeners(
                                 return;
                             }
                             let qlen = u16::from_be_bytes(len_buf) as usize;
-                            if qlen < 12 || qlen > 65535 {
+                            if !(12..=65535).contains(&qlen) {
                                 return;
                             }
                             let mut qbuf = vec![0u8; qlen];
@@ -2649,7 +2651,7 @@ fn spawn_proxy_listeners(
                                     return;
                                 }
                                 let qlen = u16::from_be_bytes(len_buf) as usize;
-                                if qlen < 12 || qlen > 65535 {
+                                if !(12..=65535).contains(&qlen) {
                                     return;
                                 }
                                 let mut qbuf = vec![0u8; qlen];
@@ -2714,7 +2716,7 @@ fn spawn_proxy_listeners(
                             .lock()
                             .map(|mut b| std::mem::take(&mut *b))
                             .unwrap_or_default();
-                        let apps_changed = if tick_count % 5 == 0 {
+                        let apps_changed = if tick_count.is_multiple_of(5) {
                             rt_log.apps_dirty.swap(false, Ordering::Relaxed)
                         } else {
                             false

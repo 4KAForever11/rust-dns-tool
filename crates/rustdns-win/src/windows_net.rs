@@ -396,16 +396,16 @@ mod imp {
             if hmod.is_null() {
                 return None;
             }
-            let get_p = GetProcAddress(hmod, b"GetInterfaceDnsSettings\0".as_ptr());
-            let set_p = GetProcAddress(hmod, b"SetInterfaceDnsSettings\0".as_ptr());
-            let free_p = GetProcAddress(hmod, b"FreeInterfaceDnsSettings\0".as_ptr());
+            let get_p = GetProcAddress(hmod, c"GetInterfaceDnsSettings".as_ptr() as *const u8);
+            let set_p = GetProcAddress(hmod, c"SetInterfaceDnsSettings".as_ptr() as *const u8);
+            let free_p = GetProcAddress(hmod, c"FreeInterfaceDnsSettings".as_ptr() as *const u8);
 
             match (get_p, set_p, free_p) {
                 (Some(g), Some(s), Some(f)) => Some(Self {
                     hmod,
-                    get_fn: std::mem::transmute(g),
-                    set_fn: std::mem::transmute(s),
-                    free_fn: std::mem::transmute(f),
+                    get_fn: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetInterfaceDnsSettingsFn>(g),
+                    set_fn: std::mem::transmute::<unsafe extern "system" fn() -> isize, SetInterfaceDnsSettingsFn>(s),
+                    free_fn: std::mem::transmute::<unsafe extern "system" fn() -> isize, FreeInterfaceDnsSettingsFn>(f),
                 }),
                 _ => {
                     FreeLibrary(hmod);
@@ -584,11 +584,11 @@ mod imp {
                 return map;
             }
 
-            let open_p = GetProcAddress(hmod, b"WlanOpenHandle\0".as_ptr());
-            let close_p = GetProcAddress(hmod, b"WlanCloseHandle\0".as_ptr());
-            let enum_p = GetProcAddress(hmod, b"WlanEnumInterfaces\0".as_ptr());
-            let query_p = GetProcAddress(hmod, b"WlanQueryInterface\0".as_ptr());
-            let free_p = GetProcAddress(hmod, b"WlanFreeMemory\0".as_ptr());
+            let open_p = GetProcAddress(hmod, c"WlanOpenHandle".as_ptr() as *const u8);
+            let close_p = GetProcAddress(hmod, c"WlanCloseHandle".as_ptr() as *const u8);
+            let enum_p = GetProcAddress(hmod, c"WlanEnumInterfaces".as_ptr() as *const u8);
+            let query_p = GetProcAddress(hmod, c"WlanQueryInterface".as_ptr() as *const u8);
+            let free_p = GetProcAddress(hmod, c"WlanFreeMemory".as_ptr() as *const u8);
 
             if let (Some(op), Some(cl), Some(en), Some(qu), Some(fr)) =
                 (open_p, close_p, enum_p, query_p, free_p)
@@ -727,35 +727,140 @@ mod imp {
         None
     }
 
-    /// Reads Windows System Proxy (`Internet Settings`) or `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`.
-    pub fn notify_automation(hwnd: usize, message: &str) {
-        use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_INFO, NIF_ICON, NIIF_INFO, NIM_ADD, NIM_DELETE};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_INFORMATION};
-        let id = rand::random::<u32>();
-        unsafe {
-            let mut data: NOTIFYICONDATAW = std::mem::zeroed();
-            data.cbSize = std::mem::size_of_val(&data) as u32;
-            data.hWnd = hwnd as _;
-            data.uID = id;
-            data.uFlags = NIF_INFO | NIF_ICON;
-            data.dwInfoFlags = NIIF_INFO;
-            data.hIcon = LoadIconW(std::ptr::null_mut(), IDI_INFORMATION);
-            for (slot,c) in data.szInfoTitle.iter_mut().zip("RustDNS · 网络自动化".encode_utf16()) { *slot = c; }
-            for (slot,c) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) { *slot = c; }
-            if Shell_NotifyIconW(NIM_ADD, &data) == 0 { return; }
+    const AUTOMATION_NOTIFY_UID: u32 = 0x5244_4E53; // "RDNS"
+
+    static ACTIVE_NOTIFY_ICON: std::sync::OnceLock<std::sync::Mutex<Option<(usize, u64)>>> =
+        std::sync::OnceLock::new();
+    static NOTIFY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+    fn active_notify_slot() -> &'static std::sync::Mutex<Option<(usize, u64)>> {
+        ACTIVE_NOTIFY_ICON.get_or_init(|| std::sync::Mutex::new(None))
+    }
+
+    unsafe fn delete_notify_icon_raw(hwnd: usize) {
+        use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
+        let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+        data.cbSize = std::mem::size_of_val(&data) as u32;
+        data.hWnd = hwnd as _;
+        data.uID = AUTOMATION_NOTIFY_UID;
+        Shell_NotifyIconW(NIM_DELETE, &data);
+    }
+
+    /// Synchronously removes the temporary notification icon if one is currently active.
+    /// Must be invoked on app exit / restart / elevation / shutdown so Windows never
+    /// leaves orphaned ghost icons in the system tray overflow.
+    pub fn cleanup_automation_notify_icon() {
+        let active = active_notify_slot()
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some((hwnd, _)) = active {
+            unsafe {
+                delete_notify_icon_raw(hwnd);
+            }
         }
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(12));
+    }
+
+    /// Displays a transient native Windows balloon/toast notification using a SINGLE reused
+    /// `uID` with the app's own icon (never stacking multiple random-ID `IDI_INFORMATION` icons)
+    /// and automatically removes the icon after 5 seconds (or immediately on app exit).
+    pub fn notify_automation(hwnd: usize, message: &str) {
+        use std::sync::atomic::Ordering;
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::Shell::{
+            Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_MODIFY,
+            NOTIFYICONDATAW,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, IDI_APPLICATION};
+
+        if hwnd == 0 || message.trim().is_empty() {
+            return;
+        }
+
+        let seq = NOTIFY_SEQ.fetch_add(1, Ordering::SeqCst);
+
+        let added_or_modified = {
+            let Ok(mut guard) = active_notify_slot().lock() else {
+                return;
+            };
             unsafe {
                 let mut data: NOTIFYICONDATAW = std::mem::zeroed();
                 data.cbSize = std::mem::size_of_val(&data) as u32;
                 data.hWnd = hwnd as _;
-                data.uID = id;
-                Shell_NotifyIconW(NIM_DELETE, &data);
+                data.uID = AUTOMATION_NOTIFY_UID;
+                data.uFlags = NIF_INFO | NIF_ICON | NIF_TIP;
+                data.dwInfoFlags = NIIF_INFO;
+                // Prefer embedded app icon (resource ID 1 from tauri-winres); fall back to generic app icon
+                let hinst = GetModuleHandleW(std::ptr::null());
+                let app_icon = LoadIconW(hinst, std::ptr::without_provenance::<u16>(1));
+                data.hIcon = if !app_icon.is_null() {
+                    app_icon
+                } else {
+                    LoadIconW(std::ptr::null_mut(), IDI_APPLICATION)
+                };
+                for (slot, c) in data.szTip.iter_mut().take(127).zip("RustDNS".encode_utf16()) {
+                    *slot = c;
+                }
+                for (slot, c) in data
+                    .szInfoTitle
+                    .iter_mut()
+                    .take(63)
+                    .zip("RustDNS · 提醒".encode_utf16())
+                {
+                    *slot = c;
+                }
+                for (slot, c) in data.szInfo.iter_mut().take(255).zip(message.encode_utf16()) {
+                    *slot = c;
+                }
+
+                let ok = match *guard {
+                    Some((prev_hwnd, _)) if prev_hwnd == hwnd => {
+                        if Shell_NotifyIconW(NIM_MODIFY, &data) != 0 {
+                            true
+                        } else {
+                            Shell_NotifyIconW(NIM_ADD, &data) != 0
+                        }
+                    }
+                    Some((prev_hwnd, _)) => {
+                        delete_notify_icon_raw(prev_hwnd);
+                        Shell_NotifyIconW(NIM_ADD, &data) != 0
+                    }
+                    None => Shell_NotifyIconW(NIM_ADD, &data) != 0,
+                };
+                if ok {
+                    *guard = Some((hwnd, seq));
+                }
+                ok
+            }
+        };
+
+        if !added_or_modified {
+            return;
+        }
+
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let should_delete = active_notify_slot()
+                .lock()
+                .ok()
+                .map(|mut guard| {
+                    if *guard == Some((hwnd, seq)) {
+                        *guard = None;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if should_delete {
+                unsafe {
+                    delete_notify_icon_raw(hwnd);
+                }
             }
         });
     }
 
+    /// Reads Windows System Proxy (`Internet Settings`) or `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`.
     pub fn read_system_proxy() -> Option<String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         if let Ok(key) =
@@ -850,7 +955,7 @@ mod imp {
             DnsMode::Unknown => String::new(),
         };
         let servers = raw_list
-            .split(|c: char| c == ',' || c == ' ' || c == ';')
+            .split([',', ' ', ';'])
             .map(str::trim)
             .filter(|s| !s.is_empty() && !is_windows_site_local_fallback_ipv6(s))
             .map(str::to_string)
@@ -1444,7 +1549,7 @@ mod imp {
             .name_server
             .as_deref()
             .unwrap_or("")
-            .split(|c: char| c == ',' || c == ' ' || c == ';')
+            .split([',', ' ', ';'])
             .map(str::trim)
             .filter(|s| !s.is_empty() && !is_windows_site_local_fallback_ipv6(s))
             .map(str::to_string)
@@ -1511,7 +1616,7 @@ mod imp {
             .name_server
             .as_deref()
             .unwrap_or("")
-            .split(|c: char| c == ',' || c == ' ' || c == ';')
+            .split([',', ' ', ';'])
             .map(str::trim)
             .filter(|s| !s.is_empty() && !is_windows_site_local_fallback_ipv6(s))
             .collect::<Vec<_>>()
@@ -2012,7 +2117,7 @@ mod imp {
             let dll_name = to_wide_null("dnsapi.dll");
             let hmod = LoadLibraryW(dll_name.as_ptr());
             if !hmod.is_null() {
-                let proc = GetProcAddress(hmod, b"DnsFlushResolverCache\0".as_ptr());
+                let proc = GetProcAddress(hmod, c"DnsFlushResolverCache".as_ptr() as *const u8);
                 let ok = if let Some(fn_ptr) = proc {
                     let flush_fn: extern "system" fn() -> i32 = std::mem::transmute(fn_ptr);
                     flush_fn() != 0
@@ -2178,15 +2283,16 @@ mod imp {
     pub fn relaunch_as_admin() -> Result<OperationOutcome, String> {
         Err("仅支持 Windows 平台提权".to_string())
     }
+    pub fn cleanup_automation_notify_icon() {}
 }
 
 #[cfg(windows)]
 pub use imp::notify_automation;
 pub use imp::{
-    apply_dns, capture_native_interface_backup, detect_active_vpn_or_tun_adapters,
-    detect_adapter_doh_state, flush_dns_cache, get_system_env, is_admin, list_adapters,
-    open_external_url, probe_gateway_arp_mac, read_system_proxy, relaunch_as_admin, reset_dns,
-    restore_native_interface_backup,
+    apply_dns, capture_native_interface_backup, cleanup_automation_notify_icon,
+    detect_active_vpn_or_tun_adapters, detect_adapter_doh_state, flush_dns_cache, get_system_env,
+    is_admin, list_adapters, open_external_url, probe_gateway_arp_mac, read_system_proxy,
+    relaunch_as_admin, reset_dns, restore_native_interface_backup,
 };
 
 #[cfg(test)]

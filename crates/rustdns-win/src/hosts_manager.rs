@@ -1050,7 +1050,7 @@ pub async fn sync_remote_group(
                 match resp.text().await {
                     Ok(body) => {
                         let (parsed, _) = parse_and_validate_hosts(&body);
-                        if parsed.is_empty() && body.trim().len() > 0 && body.to_ascii_lowercase().contains("<html") {
+                        if parsed.is_empty() && !body.trim().is_empty() && body.to_ascii_lowercase().contains("<html") {
                             last_err = "订阅地址返回了 HTML 页面而非 Hosts 文本".to_string();
                             continue;
                         }

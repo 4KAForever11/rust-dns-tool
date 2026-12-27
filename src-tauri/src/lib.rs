@@ -51,6 +51,12 @@ impl AppState {
     }
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct TrayStrings {
     pub tooltip: &'static str,
     pub adapter_prefix: &'static str,
@@ -676,6 +682,7 @@ async fn relaunch_as_admin(app: AppHandle) -> Result<OperationOutcome, String> {
         .map_err(|e| e.to_string())??;
 
     if outcome.ok && !was_admin {
+        windows_net::cleanup_automation_notify_icon();
         let app_clone = app.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1057,6 +1064,7 @@ async fn install_app_update(
     .map_err(|e| e.to_string())??;
 
     if outcome.ok {
+        windows_net::cleanup_automation_notify_icon();
         let app_clone = app.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -1488,6 +1496,7 @@ fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) 
         lparam: LPARAM,
     ) -> LRESULT {
         if msg == WM_QUERYENDSESSION || msg == WM_ENDSESSION {
+            windows_net::cleanup_automation_notify_icon();
             if let Some(mgr) = SHUTDOWN_PROXY_REF.get() {
                 mgr.restore_sync_on_exit();
             }
@@ -1599,6 +1608,7 @@ pub fn run() {
                 // Initial evaluation shortly after startup
                 tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
                 watcher_notify.notify_one();
+                let mut last_notified_coexist_msg: Option<String> = None;
 
                 loop {
                     watcher_notify.notified().await;
@@ -1632,12 +1642,20 @@ pub fn run() {
                             );
                             refresh_tray_menu_async(app_for_watcher.clone());
                         }
-                        #[cfg(windows)]
-                        if let Some(win) = app_for_watcher.get_webview_window("main") {
-                            if let Ok(hwnd) = win.hwnd() {
-                                windows_net::notify_automation(hwnd.0 as usize, msg);
+                        let should_notify = hosts_changed
+                            || proxy_changed
+                            || last_notified_coexist_msg.as_deref() != Some(msg.as_str());
+                        if should_notify {
+                            last_notified_coexist_msg = Some(msg.clone());
+                            #[cfg(windows)]
+                            if let Some(win) = app_for_watcher.get_webview_window("main") {
+                                if let Ok(hwnd) = win.hwnd() {
+                                    windows_net::notify_automation(hwnd.0 as usize, msg);
+                                }
                             }
                         }
+                    } else if !coexist_st.proxy_active {
+                        last_notified_coexist_msg = None;
                     }
 
                     // 2. Auto-Profile network fingerprint rules evaluation
@@ -1747,6 +1765,7 @@ pub fn run() {
                             handle_tray_quick_action(app.clone(), id.to_string());
                         }
                         "quit" => {
+                            windows_net::cleanup_automation_notify_icon();
                             app.state::<AppState>().local_proxy.restore_sync_on_exit();
                             app.exit(0);
                         }
@@ -1894,6 +1913,7 @@ pub fn run() {
         .expect("error while building RustDNS application")
         .run(|app_handle, event| {
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
+                windows_net::cleanup_automation_notify_icon();
                 app_handle.state::<AppState>().local_proxy.restore_sync_on_exit();
             }
         });

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 const MAX_SNAPSHOTS: usize = 30;
 
+#[allow(clippy::too_many_arguments)]
 fn p(
     id: &str,
     group: &str,

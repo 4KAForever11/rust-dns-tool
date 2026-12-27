@@ -146,7 +146,7 @@ pub fn encode_ecs_option(cidr: &str) -> Result<Vec<u8>, DnsProtoError> {
         return Err(DnsProtoError::InvalidEcs(cidr.to_string()));
     }
 
-    let addr_byte_len = ((prefix_len as usize) + 7) / 8;
+    let addr_byte_len = (prefix_len as usize).div_ceil(8);
     let mut addr_bytes = full_bytes[..addr_byte_len].to_vec();
     let rem_bits = prefix_len % 8;
     if rem_bits != 0 && !addr_bytes.is_empty() {
@@ -339,22 +339,22 @@ fn decode_https_svcb(pkt: &[u8], rdata_start: usize, rdlength: usize) -> String 
                 let port = u16::from_be_bytes([val[0], val[1]]);
                 params.push(format!("port={}", port));
             }
-            4 if val.len() % 4 == 0 => {
+            4 if val.len().is_multiple_of(4) => {
                 let ips: Vec<String> = val
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| Ipv4Addr::new(c[0], c[1], c[2], c[3]).to_string())
                     .collect();
                 params.push(format!("ipv4hint={}", ips.join(",")));
             }
             5 => params.push(format!("ech=({}B)", val.len())),
-            6 if val.len() % 16 == 0 => {
+            6 if val.len().is_multiple_of(16) => {
                 let ips: Vec<String> = val
-                    .chunks_exact(16)
-                    .map(|c| {
-                        let mut oct = [0u8; 16];
-                        oct.copy_from_slice(c);
-                        Ipv6Addr::from(oct).to_string()
-                    })
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .map(|c| Ipv6Addr::from(*c).to_string())
                     .collect();
                 params.push(format!("ipv6hint={}", ips.join(",")));
             }
@@ -658,7 +658,7 @@ pub async fn query_tcp_ex(
             .await
             .map_err(|e| DnsProtoError::Network(e.to_string()))?;
         let resp_len = u16::from_be_bytes(resp_len_buf) as usize;
-        if resp_len < 12 || resp_len > 65535 {
+        if !(12..=65535).contains(&resp_len) {
             return Err(DnsProtoError::MalformedPacket(
                 "TCP DNS 响应长度非法".to_string(),
             ));
@@ -789,7 +789,7 @@ pub async fn query_dot_rounds(
                 .await
                 .map_err(|e| DnsProtoError::Network(e.to_string()))?;
             let resp_len = u16::from_be_bytes(len_buf) as usize;
-            if resp_len < 12 || resp_len > 65535 {
+            if !(12..=65535).contains(&resp_len) {
                 return Err(DnsProtoError::MalformedPacket("DoT 响应长度非法".to_string()));
             }
             let mut resp_buf = vec![0u8; resp_len];
@@ -918,7 +918,7 @@ pub async fn query_doq_rounds(
                 .await
                 .map_err(|e| DnsProtoError::Network(e.to_string()))?;
             let resp_len = u16::from_be_bytes(len_buf) as usize;
-            if resp_len < 12 || resp_len > 65535 {
+            if !(12..=65535).contains(&resp_len) {
                 return Err(DnsProtoError::MalformedPacket("DoQ 响应长度非法".to_string()));
             }
             let mut resp_buf = vec![0u8; resp_len];
@@ -1052,7 +1052,7 @@ pub async fn forward_wire_tcp(
             .await
             .map_err(|e| DnsProtoError::Network(e.to_string()))?;
         let resp_len = u16::from_be_bytes(len_buf) as usize;
-        if resp_len < 12 || resp_len > 65535 {
+        if !(12..=65535).contains(&resp_len) {
             return Err(DnsProtoError::MalformedPacket("TCP 上游响应长度非法".to_string()));
         }
         let mut resp = vec![0u8; resp_len];
@@ -1146,7 +1146,7 @@ pub async fn forward_wire_dot(
             .await
             .map_err(|e| DnsProtoError::Network(e.to_string()))?;
         let resp_len = u16::from_be_bytes(len_buf) as usize;
-        if resp_len < 12 || resp_len > 65535 {
+        if !(12..=65535).contains(&resp_len) {
             return Err(DnsProtoError::MalformedPacket("DoT 响应长度非法".to_string()));
         }
         let mut resp = vec![0u8; resp_len];
@@ -1215,7 +1215,7 @@ pub async fn forward_wire_doq(
             .await
             .map_err(|e| DnsProtoError::Network(e.to_string()))?;
         let resp_len = u16::from_be_bytes(len_buf) as usize;
-        if resp_len < 12 || resp_len > 65535 {
+        if !(12..=65535).contains(&resp_len) {
             conn.close(0u32.into(), b"err");
             return Err(DnsProtoError::MalformedPacket("DoQ 响应长度非法".to_string()));
         }

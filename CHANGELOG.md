@@ -1,5 +1,17 @@
 # 更新日志
 
+## [v3.4.2] — 2026-12-27
+
+### 修复：Windows 系统托盘提醒事件残留蓝色 `ⓘ` 幽灵图标
+
+- **彻底根治提醒图标在托盘溢出区堆积不消失的问题 (`windows_net::notify_automation`)**：原实现每次弹出系统提醒都随机生成 `uID` 并添加 `IDI_INFORMATION`（蓝色 `ⓘ`）托盘图标，软件退出/提权重启/热更新或短时间连续触发时 `NIM_DELETE` 无法执行，导致托盘溢出区残留多个蓝色 `ⓘ` 幽灵图标。现改为 **单一固定 `uID` (`0x5244_4E53`) 复用 + 应用自有图标 + 5 秒序号校验自动注销**，并在应用退出（`RunEvent::Exit` / 托盘退出 / 提权重启 / 热更新重启 / Windows 关机 `WM_ENDSESSION`）时全部同步注销。
+- **修复代理共存与安全告警重复弹窗**：在网络事件监听循环中增加 `last_notified_coexist_msg` 去重，避免未发生状态变化时反复弹出相同提示；在 `AlertDispatcher` 中新增按告警类型 15 秒原生态通知节流（历史记录与 Webhook 仍完整保留）。
+
+### 代码全面体检与稳定性修复
+
+- **修复前端事件监听异步卸载竞态 (`src/App.tsx`)**：为所有 `listen()` 异步订阅增加 `disposed` 保护，防止组件重新挂载或热更新时产生重复事件回调与重复 Toast。
+- **全工作区 5 个 Crate 通过 `cargo clippy --workspace --all-targets` 零警告**：清理全部 40+ 项 Clippy 诊断（显式 `transmute` 类型标注、安全 C 字符串字面量、`as_chunks` / `div_ceil` / `is_multiple_of`、`Default` 与 `is_empty` 实现、去除多余 `PathBuf` 堆分配）。
+
 ## [v3.4.1] — 2026-12-27
 
 ### 修复：应用联网画像高命中率与即时识别（Steam / Edge / Chrome）

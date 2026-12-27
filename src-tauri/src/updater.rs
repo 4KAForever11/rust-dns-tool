@@ -626,7 +626,7 @@ pub fn apply_downloaded_update_and_spawn(
     let mut ready = READY.lock().map_err(|_| "更新状态不可用")?;
     let pkg = ready
         .as_ref()
-        .filter(|p| p.path == PathBuf::from(downloaded_path))
+        .filter(|p| p.path == std::path::Path::new(downloaded_path))
         .ok_or("请先下载并验证官方更新包")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let backup = exe.with_extension("exe.old");

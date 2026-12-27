@@ -578,8 +578,8 @@ mod os_events {
             // Intentionally keep hmod & wlan client handle alive for process lifetime
             let hmod = LoadLibraryW(wide.as_ptr());
             if !hmod.is_null() {
-                let open_p = GetProcAddress(hmod, b"WlanOpenHandle\0".as_ptr());
-                let reg_p = GetProcAddress(hmod, b"WlanRegisterNotification\0".as_ptr());
+                let open_p = GetProcAddress(hmod, c"WlanOpenHandle".as_ptr() as *const u8);
+                let reg_p = GetProcAddress(hmod, c"WlanRegisterNotification".as_ptr() as *const u8);
                 if let (Some(op), Some(rg)) = (open_p, reg_p) {
                     let open_fn: WlanOpenHandleFn = std::mem::transmute(op);
                     let reg_fn: WlanRegisterNotificationFn = std::mem::transmute(rg);

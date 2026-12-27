@@ -169,7 +169,7 @@ const BUILTIN_GEOSITE_PRIVATE: &[&str] = &[
 ];
 
 impl CompiledRuleEngine {
-    pub fn compile<'a, I, S>(lines: I) -> Self
+    pub fn compile<I, S>(lines: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -594,7 +594,7 @@ mod tests {
             "/^track\\d+\\.cdn\\.net$/",
             "geosite:category-ads-all",
         ];
-        let engine = CompiledRuleEngine::compile(&rules);
+        let engine = CompiledRuleEngine::compile(rules);
         assert!(engine.is_blocked("banner.ads.example.com"));
         assert!(!engine.is_blocked("safe.ads.example.com"));
         assert!(engine.is_blocked("force.safe.ads.example.com"));

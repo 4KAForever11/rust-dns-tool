@@ -402,27 +402,28 @@ export function App() {
 
   // Listen to System Tray quick switches & Auto-Profile OS network events
   useEffect(() => {
-    let unlistenAdapter: (() => void) | null = null;
-    let unlistenTray: (() => void) | null = null;
-    let unlistenNetCtx: (() => void) | null = null;
-    let unlistenAutoEvt: (() => void) | null = null;
-    let unlistenHosts: (() => void) | null = null;
-    let unlistenProxyLogs: (() => void) | null = null;
-    let unlistenSecAlert: (() => void) | null = null;
-    let unlistenCoexist: (() => void) | null = null;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const track = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisteners.push(fn);
+        }
+      });
+    };
 
-    api
-      .onAdapterUpdated((payload) => {
+    track(
+      api.onAdapterUpdated((payload) => {
         void loadAdapters();
         void api.listSnapshots().then(setSnapshots);
         pushToast(payload.ok ? "ok" : "err", payload.message);
       })
-      .then((fn) => {
-        unlistenAdapter = fn;
-      });
+    );
 
-    api
-      .onTrayActionResult((payload) => {
+    track(
+      api.onTrayActionResult((payload) => {
         if (payload.needsAdmin) {
           pushToast("info", payload.message, {
             label: "立即提权重启",
@@ -432,20 +433,16 @@ export function App() {
           pushToast(payload.ok ? "ok" : "err", payload.message);
         }
       })
-      .then((fn) => {
-        unlistenTray = fn;
-      });
+    );
 
-    api
-      .onNetworkContextUpdated((ctx) => {
+    track(
+      api.onNetworkContextUpdated((ctx) => {
         setNetworkContext(ctx);
       })
-      .then((fn) => {
-        unlistenNetCtx = fn;
-      });
+    );
 
-    api
-      .onAutomationTriggered((entry) => {
+    track(
+      api.onAutomationTriggered((entry) => {
         void api.listAutomationLogs().then(setAutomationLogs);
         if (entry.status === "needs_admin") {
           pushToast("info", entry.message, {
@@ -458,23 +455,19 @@ export function App() {
           pushToast("err", entry.message);
         }
       })
-      .then((fn) => {
-        unlistenAutoEvt = fn;
-      });
+    );
 
-    api
-      .onHostsUpdated((outcome) => {
+    track(
+      api.onHostsUpdated((outcome) => {
         void api.getHostsWorkbench().then(setHostsState);
         if (outcome.ok) {
           pushToast("ok", outcome.message);
         }
       })
-      .then((fn) => {
-        unlistenHosts = fn;
-      });
+    );
 
-    api
-      .onProxyLogBatch((batch) => {
+    track(
+      api.onProxyLogBatch((batch) => {
         setProxyStatus((prev) =>
           prev
             ? {
@@ -496,39 +489,29 @@ export function App() {
           void api.getAppProfiles().then(setAppProfiles);
         }
       })
-      .then((fn) => {
-        unlistenProxyLogs = fn;
-      });
+    );
 
-    api
-      .onSecurityAlert((alert) => {
+    track(
+      api.onSecurityAlert((alert) => {
         pushToast("err", `${alert.title}：${alert.body}`);
         void api.getAlertHistory().then(setAlertHistory);
         void api.getSecurityEvents().then(setSecurityEvents);
       })
-      .then((fn) => {
-        unlistenSecAlert = fn;
-      });
+    );
 
-    api
-      .onProxyCoexistUpdated((st) => {
+    track(
+      api.onProxyCoexistUpdated((st) => {
         setCoexistStatus(st);
         void api.getHostsWorkbench().then(setHostsState);
         void api.getLocalProxyStatus().then(setProxyStatus);
       })
-      .then((fn) => {
-        unlistenCoexist = fn;
-      });
+    );
 
     return () => {
-      if (unlistenAdapter) unlistenAdapter();
-      if (unlistenTray) unlistenTray();
-      if (unlistenNetCtx) unlistenNetCtx();
-      if (unlistenAutoEvt) unlistenAutoEvt();
-      if (unlistenHosts) unlistenHosts();
-      if (unlistenProxyLogs) unlistenProxyLogs();
-      if (unlistenSecAlert) unlistenSecAlert();
-      if (unlistenCoexist) unlistenCoexist();
+      disposed = true;
+      for (const fn of unlisteners) {
+        fn();
+      }
     };
   }, [loadAdapters, pushToast, handleElevate]);
 
