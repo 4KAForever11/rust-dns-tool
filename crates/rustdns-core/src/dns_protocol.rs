@@ -1387,9 +1387,19 @@ mod tests {
     async fn udp_client_automatically_retries_via_tcp_when_truncated() {
         use tokio::net::TcpListener;
 
-        let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = tcp_listener.local_addr().unwrap();
-        let udp_server = UdpSocket::bind(addr).await.unwrap();
+        // On Windows (especially Hyper-V/WinNAT CI runners), TCP and UDP have distinct excluded
+        // ephemeral port ranges, so retry until we obtain a port bindable on BOTH TCP and UDP.
+        let mut bound = None;
+        for _ in 0..32 {
+            let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = tcp.local_addr().unwrap();
+            if let Ok(udp) = UdpSocket::bind(addr).await {
+                bound = Some((tcp, udp, addr));
+                break;
+            }
+        }
+        let (tcp_listener, udp_server, addr) =
+            bound.expect("failed to bind a shared TCP+UDP loopback port after 32 attempts");
 
         let udp_task = tokio::spawn(async move {
             let mut buf = [0u8; 512];
