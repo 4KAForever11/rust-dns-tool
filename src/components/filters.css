@@ -1,0 +1,63 @@
+.filter-dashboard {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.filter-controls,
+.filter-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.filter-controls label {
+  margin-left: auto;
+}
+.filter-controls textarea {
+  flex: 1;
+  min-width: 200px;
+  background: var(--raised);
+  color: var(--text);
+  padding: 10px;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.filter-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.filter-columns > div {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-height: 290px;
+  overflow: auto;
+}
+.filter-line {
+  padding-top: 8px;
+  flex-wrap: nowrap;
+}
+.filter-line span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.filter-line b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.filter-dashboard summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-top: 6px;
+}
+.filter-dashboard pre {
+  white-space: pre-wrap;
+}

@@ -284,6 +284,9 @@ impl TelemetryDb {
                 .filter(|e| e.action == "cache" || e.action == "stale_cache")
                 .count() as i64;
             let add_block = items.iter().filter(|e| e.action == "block").count() as i64;
+            let filter_blocks = items.iter()
+                .filter(|e| e.action == "block" && e.upstream == crate::FILTER_BLOCK_LABEL)
+                .count() as i64;
             let add_threat = items.iter().filter(|e| e.rcode == "REFUSED").count() as i64;
 
             let mut hist = tx
@@ -308,12 +311,13 @@ impl TelemetryDb {
 
             tx.execute(
                 "INSERT INTO hourly_metrics
-                 (hour_bucket, total_queries, cache_hits, blocked_queries, threat_events, speed_pick_saved_ms, p50_ms, p95_ms, p99_ms, latency_hist)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 (hour_bucket, total_queries, cache_hits, blocked_queries, threat_events, speed_pick_saved_ms, p50_ms, p95_ms, p99_ms, latency_hist, filter_blocks)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(hour_bucket) DO UPDATE SET
                    total_queries = total_queries + excluded.total_queries,
                    cache_hits = cache_hits + excluded.cache_hits,
                    blocked_queries = blocked_queries + excluded.blocked_queries,
+                   filter_blocks = COALESCE(filter_blocks, 0) + excluded.filter_blocks,
                    threat_events = threat_events + excluded.threat_events,
                    speed_pick_saved_ms = CASE WHEN excluded.speed_pick_saved_ms > 0 THEN excluded.speed_pick_saved_ms ELSE speed_pick_saved_ms END,
                    p50_ms = excluded.p50_ms,
@@ -330,7 +334,8 @@ impl TelemetryDb {
                     p50,
                     p95,
                     p99,
-                    hist_json
+                    hist_json,
+                    filter_blocks
                 ],
             )
             .map_err(|e| format!("更新 hourly_metrics 失败: {}", e))?;
@@ -346,7 +351,7 @@ impl TelemetryDb {
         let mut stmt = conn
             .prepare(
                 "SELECT hour_bucket, total_queries, cache_hits, blocked_queries, threat_events,
-                        speed_pick_saved_ms, p50_ms, p95_ms, p99_ms
+                        speed_pick_saved_ms, p50_ms, p95_ms, p99_ms, filter_blocks
                  FROM hourly_metrics
                  ORDER BY hour_bucket DESC
                  LIMIT ?1",
@@ -365,6 +370,7 @@ impl TelemetryDb {
                     p50_ms: r.get(6)?,
                     p95_ms: r.get(7)?,
                     p99_ms: r.get(8)?,
+                    filter_blocks: r.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -655,6 +661,15 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("初始化 SQLite Schema 失败: {}", e))?;
 
+    // Existing hours have no breakdown of filtering versus other blocks.
+    let has_filter_blocks: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('hourly_metrics') WHERE name='filter_blocks')",
+        [], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
+    if !has_filter_blocks {
+        conn.execute("ALTER TABLE hourly_metrics ADD COLUMN filter_blocks INTEGER", [])
+            .map_err(|e| e.to_string())?;
+    }
     // Smooth schema migration for pre-v3.5 telemetry.db files lacking `latency_hist`
     let _ = conn.execute(
         "ALTER TABLE hourly_metrics ADD COLUMN latency_hist TEXT NOT NULL DEFAULT ''",
@@ -725,6 +740,22 @@ mod tests {
             process_signer: None,
             attribution_source: Some("socket".to_string()),
         }
+    }
+
+    #[test]
+    fn counts_filter_blocks_separately_from_rate_limits() {
+        let dir = std::env::temp_dir().join(format!("rustdns_filter_{}", rand::random::<u32>()));
+        let db = TelemetryDb::new(dir.join("telemetry.db")).unwrap();
+        let mut entry = mk_entry(1, "ads.example", "test.exe", 1.0);
+        entry.action = "block".into();
+        entry.upstream = "规则引擎拦截".into();
+        db.write_batch(&[entry.clone()], 0.0).unwrap();
+        entry.upstream = "QPS 限流保护".into();
+        db.write_batch(&[entry], 0.0).unwrap();
+        let hourly = db.query_hourly_metrics(24).unwrap();
+        assert_eq!(hourly[0].blocked_queries, 2);
+        assert_eq!(hourly[0].filter_blocks, Some(1));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

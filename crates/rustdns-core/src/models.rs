@@ -941,6 +941,8 @@ pub struct HourlyMetricPoint {
     pub total_queries: u64,
     pub cache_hits: u64,
     pub blocked_queries: u64,
+    #[serde(default)]
+    pub filter_blocks: Option<u64>,
     pub threat_events: u64,
     pub speed_pick_saved_ms: f64,
     pub p50_ms: f64,

@@ -1,0 +1,85 @@
+.insights .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.insights .ins-row,
+.ins-step {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ins-row input,
+.ins-step > div {
+  flex: 1;
+  min-width: 0;
+}
+.ins-row select {
+  width: 110px;
+}
+.insights textarea {
+  font: inherit;
+  color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  border-radius: 8px;
+  padding: 12px;
+}
+.ins-step > b {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  color: var(--accent);
+}
+.ins-step {
+  position: relative;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.ins-step:not(:last-child):after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: calc(50% + 14px);
+  height: calc(100% - 12px);
+  border-left: 1px solid var(--border);
+}
+.ins-answer {
+  background: var(--raised);
+  border-left: 3px solid var(--accent);
+  padding: 14px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.ins-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  font-size: 13px;
+}
+.ins-fields input {
+  width: 100%;
+  margin-top: 6px;
+}
+.ins-history {
+  max-height: 390px;
+  overflow: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ins-history > div {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.insights [role="alert"] {
+  padding: 12px;
+  background: var(--raised);
+  color: var(--danger);
+}

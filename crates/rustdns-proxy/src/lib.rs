@@ -37,7 +37,8 @@ use router::{
 use rule_engine::{CompiledRuleEngine, LiveRuleEngine};
 use rustdns_core::benchmark::{build_doh_http_client_direct, build_doh_http_client_with_proxy};
 use rustdns_core::dns_protocol::query_udp;
-use rustdns_core::mirror;
+mod filters;
+const FILTER_BLOCK_LABEL: &str = "规则引擎拦截";
 use rustdns_core::models::{
     AlertDispatchRecord, AntiLeakStatus, AppDomainStat, AppProcessPolicy, AppProcessSummary,
     AppTimelineEvent, ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol,
@@ -160,7 +161,8 @@ pub fn save_proxy_config(
     fs::create_dir_all(&store.base_dir).map_err(|e| format!("无法创建配置目录: {}", e))?;
     let json = serde_json::to_string_pretty(config)
         .map_err(|e| format!("序列化本地代理配置失败: {}", e))?;
-    fs::write(proxy_config_path(store), json)
+    let tmp=proxy_config_path(store).with_extension(format!("{}.tmp",rand::random::<u64>()));
+    fs::write(&tmp, json).and_then(|_|fs::rename(tmp,proxy_config_path(store)))
         .map_err(|e| format!("保存本地代理配置失败: {}", e))?;
     Ok(config.clone())
 }
@@ -844,6 +846,7 @@ impl LiveRuntime {
     }
 
     fn record_log(&self, entry: ProxyQueryLogEntry) {
+        trace::finish(&entry);
         self.total_queries.fetch_add(1, Ordering::Relaxed);
         let lat_x10 = (entry.latency_ms * 10.0).round().max(0.0) as u64;
         self.latency_sum_x10.fetch_add(lat_x10, Ordering::Relaxed);
@@ -995,13 +998,14 @@ impl LiveRuntime {
         }
 
         // ── Stage 1: 100k+ Reversed-Label Trie Rule Engine (ArcSwap) & Hosts Override (< 0.05ms) ──
-        if allow_block && self.rule_engine.is_blocked(&query.qname) {
+        trace::mark("域名过滤");
+        if allow_block && !filters::paused() && self.rule_engine.is_blocked(&query.qname) {
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
             let entry = self.build_log_entry(
                 query.qname,
                 query.qtype_name,
-                "规则引擎拦截".to_string(),
+                FILTER_BLOCK_LABEL.to_string(),
                 "block",
                 rcode.to_string(),
                 round2(started.elapsed().as_secs_f64() * 1000.0),
@@ -1012,6 +1016,7 @@ impl LiveRuntime {
             return pkt;
         }
 
+        trace::mark("Hosts");
         let hosts_suspended = hot.coexist.hosts_suspended;
 
         if cfg.enable_hosts_override && !hosts_suspended && (query.qtype == 1 || query.qtype == 28) {
@@ -1039,6 +1044,7 @@ impl LiveRuntime {
         }
 
         // ── Stage 1.5: Smart Dual-Stack & Rule-Level `drop_aaaa` Suppression ──
+        trace::mark("双栈选择");
         let rule_drop_aaaa = is_blocked_domain(&query.qname, &cfg.drop_aaaa_rules);
         let dynamic_prefer_v4 = cfg.smart_dual_stack_enabled
             && self
@@ -1076,6 +1082,7 @@ impl LiveRuntime {
                 .unwrap_or(false);
 
         // ── Stage 2: In-Memory Optimistic Cache (Fresh + Hot-Domain Prefetch + Adaptive Stale Grace) ──
+        trace::mark("缓存");
         if cfg.cache_enabled && custom_upstream_override.is_none() {
             let upstream_degraded = !self.health.allow_request(&hot.primary.label);
             let effective_grace =
@@ -1204,6 +1211,7 @@ impl LiveRuntime {
         }
 
         // ── Stages 3 & 4: Singleflight Coalesced Upstream + Circuit Breaker + SpeedPick + HTTPS Rewrite ──
+        trace::mark("上游查询与应答处理");
         let _ = (presets, dhcp_up);
         let route_key = custom_upstream_override
             .as_ref()
@@ -1634,6 +1642,7 @@ pub struct LocalProxyManager {
     alerts: Arc<AlertDispatcher>,
     native_notify: Mutex<Option<NativeNotifyCallback>>,
     paused_for_tun: Mutex<Option<(String, Option<ProxyLogCallback>)>>,
+    filter_sync:tokio::sync::Mutex<()>,
     last_coexist_msg: Mutex<Option<String>>,
 }
 
@@ -1647,6 +1656,7 @@ impl LocalProxyManager {
             alerts: Arc::new(AlertDispatcher::new()),
             native_notify: Mutex::new(None),
             paused_for_tun: Mutex::new(None),
+            filter_sync:tokio::sync::Mutex::new(()),
             last_coexist_msg: Mutex::new(None),
         }
     }
@@ -2006,69 +2016,6 @@ impl LocalProxyManager {
             }
         }
         paths
-    }
-
-    /// Downloads a remote AdGuard/Hosts rule subscription (auto-accelerated via `gh-proxy-next`
-    /// for GitHub URLs), caches it on disk, and performs a zero-drop `ArcSwap` hot reload.
-    pub async fn sync_rule_subscription(&self, sub_id: &str) -> Result<LocalProxyStatus, String> {
-        let mut cfg = load_proxy_config(&self.store);
-        let idx = cfg
-            .rule_subscriptions
-            .iter()
-            .position(|s| s.id == sub_id)
-            .ok_or_else(|| format!("未找到规则订阅: {}", sub_id))?;
-
-        let raw_url = cfg.rule_subscriptions[idx].url.trim().to_string();
-        if !raw_url.starts_with("https://") && !raw_url.starts_with("http://") {
-            return Err("规则订阅地址必须以 https:// 或 http:// 开头".to_string());
-        }
-
-        let settings = self.store.load_settings();
-        let fetch_url = if raw_url.contains("github.com") || raw_url.contains("githubusercontent.com")
-        {
-            mirror::format_mirror_download_url(&settings.update_mirror_url, &raw_url)
-        } else {
-            raw_url.clone()
-        };
-
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(25))
-            .user_agent("RustDNS-RuleEngine/3.2")
-            .build()
-            .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
-
-        let resp_text = match client.get(&fetch_url).send().await {
-            Ok(r) if r.status().is_success() => r
-                .text()
-                .await
-                .map_err(|e| format!("读取规则订阅内容失败: {}", e))?,
-            _ if fetch_url != raw_url => client
-                .get(&raw_url)
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(|e| format!("拉取规则订阅失败: {}", e))?
-                .text()
-                .await
-                .map_err(|e| format!("读取规则订阅内容失败: {}", e))?,
-            Ok(r) => return Err(format!("拉取规则订阅返回状态 {}", r.status())),
-            Err(e) => return Err(format!("拉取规则订阅失败: {}", e)),
-        };
-
-        let cache_path = rule_sub_cache_path(&self.store, sub_id);
-        if let Some(parent) = cache_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&cache_path, &resp_text)
-            .map_err(|e| format!("缓存规则文件失败: {}", e))?;
-
-        let single_compiled = CompiledRuleEngine::compile(resp_text.lines());
-        cfg.rule_subscriptions[idx].enabled = true;
-        cfg.rule_subscriptions[idx].rule_count = single_compiled.total_rules;
-        cfg.rule_subscriptions[idx].last_synced_at = Some(Utc::now().to_rfc3339());
-        cfg.rule_subscriptions[idx].last_error = None;
-
-        self.update_config(cfg)
     }
 
     pub fn is_running(&self) -> bool {
@@ -3116,3 +3063,4 @@ mod tests {
         );
     }
 }
+mod trace;

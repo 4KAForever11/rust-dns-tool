@@ -223,7 +223,7 @@ export function AboutView({
   };
 
   const repoUrl = env?.repoUrl || REPO_HOME_URL;
-  const appVer = env?.appVersion || "3.5.0";
+  const appVer = env?.appVersion || "3.6.0";
 
   return (
     <div className="sheet-inner">

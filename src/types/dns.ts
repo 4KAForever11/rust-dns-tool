@@ -579,6 +579,7 @@ export interface AlertConfig {
 }
 
 export interface HourlyMetricPoint {
+  filterBlocks?: number | null;
   hourBucket: string;
   totalQueries: number;
   cacheHits: number;
@@ -710,6 +711,83 @@ export interface ProcessProfile {
   signed: boolean;
   signer: string | null;
   iconDataUrl: string | null;
+}
+
+export interface HealthCheckItem {
+  id: string;
+  name: string;
+  status: "ok" | "warn" | "error" | string;
+  statusLabel: string;
+  summary: string;
+  detail: string | null;
+  latencyMs: number | null;
+}
+
+export interface HealthFixAction {
+  id: string;
+  title: string;
+  description: string;
+  preview: string;
+  requiresAdmin: boolean;
+  reversible: boolean;
+  defaultSelected: boolean;
+}
+
+export interface NetworkHealthReport {
+  checkedAt: string;
+  adapterName: string;
+  score: number;
+  overallStatus: "ok" | "warn" | "error" | string;
+  summary: string;
+  items: HealthCheckItem[];
+  fixes: HealthFixAction[];
+}
+
+export interface HealthFixExecutionItem {
+  fixId: string;
+  ok: boolean;
+  message: string;
+  undoSnapshotId: string | null;
+}
+
+export interface HealthFixExecutionResult {
+  ok: boolean;
+  summary: string;
+  results: HealthFixExecutionItem[];
+  undoSnapshotId: string | null;
+}
+
+export interface SiteDoctorStep {
+  id: string;
+  title: string;
+  status: "ok" | "warn" | "error" | "info" | string;
+  summary: string;
+  detail: string | null;
+  latencyMs: number | null;
+}
+
+export interface SiteDoctorAction {
+  id: string;
+  label: string;
+  description: string;
+  fixId: string | null;
+  navTab: string | null;
+}
+
+export interface SiteDoctorReport {
+  domain: string;
+  checkedAt: string;
+  severity: "ok" | "warn" | "error" | string;
+  verdictTitle: string;
+  verdictDetail: string;
+  suggestion: string;
+  ipv4Ips: string[];
+  ipv6Ips: string[];
+  ipv4Reachable: boolean;
+  ipv6Reachable: boolean;
+  httpStatus: number | null;
+  steps: SiteDoctorStep[];
+  actions: SiteDoctorAction[];
 }
 
 export interface AppDomainStat {

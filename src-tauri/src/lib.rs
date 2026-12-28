@@ -1,6 +1,8 @@
 pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets, scoring};
 pub use rustdns_proxy as local_proxy;
 pub use rustdns_win::{dns_switch, hosts_manager, net_watcher, port_guard, single_instance, windows_net};
+mod insights;
+pub mod health_doctor;
 pub mod safe_apply;
 pub mod updater;
 
@@ -1032,6 +1034,12 @@ async fn detect_update_route(
 }
 
 #[tauri::command]
+async fn startup_update(state: State<'_, AppState>) -> Result<bool, String> {
+    let settings = state.store.load_settings();
+    updater::startup_version(&settings.update_route_mode, &settings.update_mirror_url).await
+}
+
+#[tauri::command]
 async fn check_app_update(
     state: State<'_, AppState>,
     route_mode: Option<String>,
@@ -1342,6 +1350,12 @@ async fn set_anti_leak_lock(
 }
 
 #[tauri::command]
+async fn filter_tools(state:State<'_,AppState>, action:String, value:String)->Result<serde_json::Value,String>{
+ let mgr=state.local_proxy.clone();
+ tokio::task::spawn_blocking(move||mgr.filter_tools(&action,&value)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn sync_rule_subscription(
     state: State<'_, AppState>,
     sub_id: String,
@@ -1523,6 +1537,40 @@ async fn inspect_process_info(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn run_network_health_check(
+    state: State<'_, AppState>,
+    adapter_name: Option<String>,
+) -> Result<health_doctor::NetworkHealthReport, String> {
+    let store = state.store.clone();
+    let lp = state.local_proxy.clone();
+    Ok(health_doctor::run_network_health_check(&store, &lp, adapter_name).await)
+}
+
+#[tauri::command]
+async fn apply_health_fixes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    adapter_name: String,
+    fix_ids: Vec<String>,
+) -> Result<health_doctor::HealthFixExecutionResult, String> {
+    let store = state.store.clone();
+    let lp = state.local_proxy.clone();
+    let res = health_doctor::apply_health_fixes(&store, &lp, adapter_name, fix_ids).await;
+    refresh_tray_menu_async(app);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn diagnose_website(
+    state: State<'_, AppState>,
+    domain: String,
+) -> Result<health_doctor::SiteDoctorReport, String> {
+    let store = state.store.clone();
+    let lp = state.local_proxy.clone();
+    health_doctor::diagnose_website(&store, &lp, &domain).await
+}
+
 /// Spawns a lightweight hidden Win32 top-level window listening for `WM_QUERYENDSESSION` / `WM_ENDSESSION`
 /// so Windows shutdown/logoff synchronously restores the adapter DNS if the local proxy is running.
 #[cfg(windows)]
@@ -1638,6 +1686,17 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
+            insights::start(app.handle().clone());
+            let filter_app=app.handle().clone();
+            tauri::async_runtime::spawn(async move{
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    let lp=filter_app.state::<AppState>().local_proxy.clone();
+                    if lp.refresh_due_filters().await {
+                        let _=filter_app.emit("filters-updated",());
+                    }
+                }
+            });
             // Wake primary window when a second EXE launch signals the Win32 event
             let app_for_wake = app.handle().clone();
             instance_guard.spawn_wake_listener(move || {
@@ -1939,6 +1998,7 @@ pub fn run() {
             clear_automation_logs,
             open_external_url,
             detect_update_route,
+            startup_update,
             check_app_update,
             download_app_update,
             install_app_update,
@@ -1969,7 +2029,7 @@ pub fn run() {
             scan_dns_bypass,
             get_anti_leak_status,
             set_anti_leak_lock,
-            sync_rule_subscription,
+            filter_tools, sync_rule_subscription,
             get_hourly_metrics,
             search_query_history,
             get_telemetry_db_stats,
@@ -1984,6 +2044,10 @@ pub fn run() {
             suspend_hosts_for_proxy,
             resume_hosts_after_proxy,
             inspect_process_info,
+            insights::trace_path, insights::quality,
+            run_network_health_check,
+            apply_health_fixes,
+            diagnose_website,
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustDNS application")

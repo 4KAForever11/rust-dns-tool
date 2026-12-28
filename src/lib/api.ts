@@ -16,6 +16,7 @@ import type {
   DnsProtocol,
   DnsSnapshot,
   DownloadedUpdateInfo,
+  HealthFixExecutionResult,
   HistoryQueryFilter,
   HostsGroup,
   HostsMatchInfo,
@@ -27,6 +28,7 @@ import type {
   LocalProxyStatus,
   LookupResult,
   NetworkContextSnapshot,
+  NetworkHealthReport,
   NetworkRule,
   OperationOutcome,
   PortCheckResult,
@@ -38,6 +40,7 @@ import type {
   RecordType,
   SafeApplyStateEvent,
   SecurityEvent,
+  SiteDoctorReport,
   SystemEnvInfo,
   TelemetryDbStats,
   TelemetryPrivacyConfig,
@@ -665,7 +668,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "3.5.0",
+      appVersion: "3.6.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -1088,6 +1091,10 @@ export const api = {
           : "检测到中国大陆 IP · 自动使用加速站 (gh-proxy.gdpicp.top)",
       mirrorUrl: mirror,
     };
+  },
+
+  async startupUpdate(): Promise<boolean> {
+    return isTauriRuntime() ? tauriInvoke<boolean>("startup_update") : false;
   },
 
   async checkAppUpdate(
@@ -1656,6 +1663,61 @@ export const api = {
     return format === "json" ? "[]" : "timestamp,domain,qtype,action,rcode,latency_ms,process,upstream,answers\n";
   },
 
+  async runNetworkHealthCheck(
+    adapterName?: string | null
+  ): Promise<NetworkHealthReport> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("run_network_health_check", {
+        adapterName: adapterName ?? null,
+      });
+    }
+    return {
+      checkedAt: new Date().toISOString(),
+      adapterName: adapterName ?? "以太网",
+      score: 92,
+      overallStatus: "warn",
+      summary: "预览模式：9 项体检完成",
+      items: [],
+      fixes: [],
+    };
+  },
+
+  async applyHealthFixes(
+    adapterName: string,
+    fixIds: string[]
+  ): Promise<HealthFixExecutionResult> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("apply_health_fixes", { adapterName, fixIds });
+    }
+    return {
+      ok: true,
+      summary: `预览模式：已执行 ${fixIds.length} 项修复`,
+      results: [],
+      undoSnapshotId: null,
+    };
+  },
+
+  async diagnoseWebsite(domain: string): Promise<SiteDoctorReport> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("diagnose_website", { domain });
+    }
+    return {
+      domain,
+      checkedAt: new Date().toISOString(),
+      severity: "ok",
+      verdictTitle: "预览模式：网站链路正常",
+      verdictDetail: `${domain} 预览诊断正常`,
+      suggestion: "请在桌面端运行真实诊断",
+      ipv4Ips: ["140.82.113.4"],
+      ipv6Ips: [],
+      ipv4Reachable: true,
+      ipv6Reachable: false,
+      httpStatus: 200,
+      steps: [],
+      actions: [],
+    };
+  },
+
   async getBenchmarkStability(): Promise<Record<string, PresetStabilityRecord>> {
     if (isTauriRuntime()) return tauriInvoke("get_benchmark_stability");
     return {};
@@ -1859,6 +1921,7 @@ function buildPreviewHourlyMetrics(hours: number): HourlyMetricPoint[] {
       totalQueries: total,
       cacheHits,
       blockedQueries: blocked,
+      filterBlocks: blocked,
       threatEvents: i === 2 ? 1 : 0,
       speedPickSavedMs: Number((28.5 + Math.abs(wave) * 14.2).toFixed(1)),
       p50Ms: p50,

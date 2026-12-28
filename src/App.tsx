@@ -1,3 +1,6 @@
+import { Home, Setup } from "./components/Home";
+import type {NetworkHealthReport} from "./types/dns";
+import {TraceView,QualityView} from "./components/Insights";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AboutView } from "./components/AboutView";
 import { AppsView } from "./components/AppsView";
@@ -5,6 +8,7 @@ import { AutomationView } from "./components/AutomationView";
 import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DiagnosticsView } from "./components/DiagnosticsView";
+import { HealthDoctorView } from "./components/HealthDoctorView";
 import { HostsView } from "./components/HostsView";
 import { PresetsView } from "./components/PresetsView";
 import { ProxyView } from "./components/ProxyView";
@@ -117,7 +121,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 function initialTabFromHash(): NavTab {
-  if (typeof window === "undefined") return "benchmark";
+  if (typeof window === "undefined") return "home";
   const h = window.location.hash.replace(/^#/, "");
   if (
     h === "benchmark" ||
@@ -134,11 +138,25 @@ function initialTabFromHash(): NavTab {
   ) {
     return h;
   }
-  return "benchmark";
+  return "home";
 }
 
 export function App() {
+  useEffect(()=>{
+    const listener=import("@tauri-apps/api/event").then(({listen})=>listen("filters-updated",()=>void api.getLocalProxyStatus().then(setProxyStatus))).catch(()=>undefined)
+    return ()=>{void listener.then(stop=>stop?.())}
+  },[])
+  const [simple,setSimple]=useState(()=>localStorage.getItem("ui.mode")!=="pro" && initialTabFromHash()==="home");
+  const [setup,setSetup]=useState(()=>!localStorage.getItem("ui.mode") && initialTabFromHash()==="home");
+  const [report,setReport]=useState<NetworkHealthReport|null>(null);
+  const [autoRun,setAutoRun]=useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(initialTabFromHash);
+  function changeMode(value:boolean){
+    localStorage.setItem("ui.mode",value?"simple":"pro");
+    setSimple(value);
+    setActiveTab("home");
+    setAutoRun(false);
+  }
   const [aboutOpened, setAboutOpened] = useState(false);
   useEffect(() => { if (activeTab === "about") setAboutOpened(true); }, [activeTab]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -284,7 +302,7 @@ export function App() {
       setAdapters(list);
       setSelectedAdapter((prev) => {
         if (prev && list.some((a) => a.name === prev)) return prev;
-        return list[0]?.name ?? "";
+        return list.find(a=>a.guid===localStorage.getItem("ui.adapter"))?.name ?? list[0]?.name ?? "";
       });
     } catch (e) {
       pushToast("err", `读取网卡失败：${String(e)}`);
@@ -790,7 +808,7 @@ export function App() {
     ]
   );
 
-  const handleApplyFastest = useCallback(() => {
+  const best = useMemo(() => {
     const scored = presets
       .map((p) => {
         const r = results[p.id];
@@ -802,13 +820,15 @@ export function App() {
       })
       .filter((x): x is NonNullable<typeof x> => x !== null && x.score.eligible)
       .sort((a, b) => b.score.totalScore - a.score.totalScore);
-    const best = scored[0]?.preset;
+    return scored[0]?.preset;
+  },[presets, results, stabilityMap, recommendMode]);
+  const handleApplyFastest = useCallback(()=>{
     if (best) {
       handleApplyPreset(best);
     } else {
       pushToast("info", "请先运行测速，再应用智能推荐 DNS");
     }
-  }, [presets, results, stabilityMap, recommendMode, handleApplyPreset, pushToast]);
+  }, [best, handleApplyPreset, pushToast]);
 
   const handleResetDhcp = useCallback(async () => {
     if (!currentAdapter) return;
@@ -900,10 +920,46 @@ export function App() {
     void api.saveSettings(next);
   }, [settings]);
 
+  const updateGeneration = useRef(0);
+  const recordUpdate = useCallback((available: boolean) => {
+    updateGeneration.current++;
+    setHasUpdateBadge(available);
+    const key = "startupUpdate.3.6.0";
+    localStorage.setItem(key, JSON.stringify({ available, until: Date.now() + 6 * 3600000 }));
+  }, []);
+
+  useEffect(() => {
+    const generation = updateGeneration.current;
+    const timer = window.setTimeout(async () => {
+      if (generation !== updateGeneration.current) return;
+      const key = "startupUpdate.3.6.0";
+      const now = Date.now();
+      try {
+        const cache = JSON.parse(localStorage.getItem(key) || "null");
+        if (cache?.until > now && cache.until <= now + 21600000) {
+          setHasUpdateBadge(cache.available === true);
+          return;
+        }
+      } catch { /* Replace invalid cache below. */ }
+      try {
+        // Reserve a cooldown before I/O, even if the app closes mid-request.
+        localStorage.setItem(key, JSON.stringify({ until: now + 3600000 }));
+        const available = await api.startupUpdate();
+        if (generation !== updateGeneration.current) return;
+        recordUpdate(available);
+        if (available) pushToast("info", "发现 RustDNS 新版本", {
+          label: "查看更新", onClick: () => setActiveTab("about"),
+        });
+      } catch { /* Background failures are silent. Manual checks remain available. */ }
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [pushToast, recordUpdate]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      if(setup || document.querySelector("dialog[open]"))return;
+      if (!simple && e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
         return;
@@ -920,7 +976,7 @@ export function App() {
         void handleStartBenchmark(presets.map((p) => p.id));
         return;
       }
-      if (inInput) return;
+      if (inInput || simple) return;
 
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
@@ -942,7 +998,7 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    paletteOpen,
+    paletteOpen, simple, setup,
     presets,
     selectedPresetId,
     handleStartBenchmark,
@@ -963,7 +1019,7 @@ export function App() {
         onSelectAdapter={setSelectedAdapter}
         onRefreshAdapters={loadAdapters}
         loadingAdapters={loadingAdapters}
-        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenPalette={simple?undefined:() => setPaletteOpen(true)}
         onElevate={handleElevate}
         themeMode={settings.theme}
         onCycleTheme={handleCycleTheme}
@@ -978,7 +1034,8 @@ export function App() {
 
       <Sidebar
         active={activeTab}
-        onSelect={setActiveTab}
+        simple={simple} onMode={changeMode}
+        onSelect={tab=>{setAutoRun(false);setActiveTab(tab)}}
         dict={dict}
         env={env}
         snapshotCount={snapshots.length}
@@ -1037,7 +1094,52 @@ export function App() {
           </div>
         )}
 
-        {activeTab === "benchmark" && (
+        {setup && <Setup adapters={adapters} adapter={currentAdapter} simple={simple} finish={(mode,a)=>{
+          changeMode(mode);
+          if(a){localStorage.setItem("ui.adapter",a.guid); setSelectedAdapter(a.name)}
+          setSetup(false)
+        }}/>}
+        {(activeTab==="home" || activeTab==="restore" || (simple && activeTab==="benchmark")) &&
+          <Home key={activeTab+selectedAdapter} page={activeTab} simple={simple} adapter={currentAdapter} proxy={proxyStatus} coexist={coexistStatus}
+            report={report?.adapterName===selectedAdapter?report:null} presets={presets} best={best} results={results}
+            logs={proxyLogs} events={securityEvents} automation={automationLogs}
+            snapshots={snapshots} busy={applying||!!safeApplySession||togglingProxy} onRestore={handleRollbackSnapshot} onDhcp={handleResetDhcp}
+            running={benchmarking} progress={progress} onTest={()=>handleStartBenchmark(presets.map(p=>p.id))}
+            onCancel={handleCancelBenchmark} onApply={handleApplyFastest}
+            onHealth={()=>{setAutoRun(true);setActiveTab("health")}} onSetup={()=>setSetup(true)}
+            refresh={async()=>{
+              await loadAdapters();
+              const [proxy,coexist,snaps]=await Promise.all([api.getLocalProxyStatus(),api.getProxyCoexistStatus(),api.listSnapshots()]);
+              setProxyStatus(proxy);setCoexistStatus(coexist);setSnapshots(snaps)
+            }}
+            stop={async()=>{
+              if(env && !env.isAdmin){await handleElevate();return}
+              const outcome=await api.stopLocalProxy();
+              setProxyStatus(await api.getLocalProxyStatus()); await loadAdapters();
+              pushToast(outcome.ok?"ok":"err",outcome.message)
+            }}
+          />}
+        {activeTab==="trace" && <TraceView apps={appProfiles}/>}
+        {activeTab==="quality" && <QualityView adapter={selectedAdapter} key={selectedAdapter}/>}
+        {(activeTab === "health" || activeTab==="site") && (
+          <HealthDoctorView key={activeTab+selectedAdapter} initial={activeTab} simple={simple} autoRun={autoRun} onReport={setReport}
+            adapter={currentAdapter}
+            env={env}
+            onNavigate={tab=>{if(simple) changeMode(false);setActiveTab(tab)}}
+            onRollbackSnapshot={handleRollbackSnapshot}
+            onRefreshState={async () => {
+              await loadAdapters();
+              setSnapshots(await api.listSnapshots());
+              setProxyStatus(await api.getLocalProxyStatus());
+              setHostsState(await api.getHostsWorkbench());
+              setCoexistStatus(await api.getProxyCoexistStatus());
+            }}
+            onToast={(kind, text) => pushToast(kind, text)}
+            onElevate={handleElevate}
+          />
+        )}
+
+        {!simple && activeTab === "benchmark" && (
           <BenchmarkView
             dict={dict}
             env={env}
@@ -1497,7 +1599,7 @@ export function App() {
         )}
 
         {activeTab === "security" && (
-          <SecurityView
+          <SecurityView simple={simple}
             dict={dict}
             lang={settings.language}
             env={env}
@@ -1560,6 +1662,7 @@ export function App() {
                 pushToast("err", String(e));
               }
             }}
+            refreshFilters={()=>void api.getLocalProxyStatus().then(setProxyStatus)}
             onSyncRuleSub={async (subId) => {
               setSyncingRuleSubId(subId);
               try {
@@ -1826,7 +1929,7 @@ export function App() {
               setSettings(next);
               void api.saveSettings(next);
             }}
-            onUpdateFound={setHasUpdateBadge}
+            onUpdateFound={recordUpdate}
             onToast={(kind, text) => pushToast(kind, text)}
             onCopied={handleCopied}
           /></div>

@@ -20,7 +20,7 @@ interface TitleBarProps {
   onSelectAdapter: (name: string) => void;
   onRefreshAdapters: () => void;
   loadingAdapters: boolean;
-  onOpenPalette: () => void;
+  onOpenPalette?: () => void;
   onElevate: () => void;
   themeMode: ThemeMode;
   onCycleTheme: () => void;
@@ -121,7 +121,7 @@ export function TitleBar({
 
       {/* Center Command Palette Trigger */}
       <div className="titlebar-center" data-tauri-drag-region>
-        <button
+        {onOpenPalette && <button
           type="button"
           className="cmd-trigger"
           onClick={onOpenPalette}
@@ -130,7 +130,7 @@ export function TitleBar({
           <Search size={13} aria-hidden="true" />
           <span className="cmd-trigger-text">{dict.searchPlaceholder}</span>
           <span className="kbd">Ctrl K</span>
-        </button>
+        </button>}
       </div>
 
       {/* Right: Privilege Pill + Theme Mode + Native Windows Caption Controls */}

@@ -280,18 +280,22 @@ pub fn get_anti_leak_status(whitelisted_apps: Vec<String>) -> AntiLeakStatus {
         use winreg::RegKey;
 
         let mut count = 0usize;
+        let mut locked = false;
         let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
         if let Ok(key) = hklm.open_subkey(
             r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",
         ) {
             for val in key.enum_values().flatten() {
-                let text = String::from_utf8_lossy(&val.1.bytes);
-                if text.contains(ANTI_LEAK_RULE_PREFIX) {
-                    count += 1;
+                let text=String::from_utf16_lossy(&val.1.bytes.chunks_exact(2)
+                    .map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>());
+                if text.split('|').any(|f|f.starts_with("Name=RustDNS_AntiLeak_")) {
+                    count+=1;
+                    locked |= text.contains("|Active=TRUE|") && text.contains("|Action=Block|")
+                        && text.contains("|Name=RustDNS_AntiLeak_Block_Ext53_");
                 }
             }
         }
-        let locked = count > 0;
+
         AntiLeakStatus {
             locked,
             rule_count: count,
@@ -329,6 +333,9 @@ pub fn cleanup_anti_leak_rules() -> OperationOutcome {
             };
         }
 
+        if !windows_net::is_admin(){
+            return OperationOutcome{ok:false,message:"需要管理员权限才能清理防泄漏规则，请提权后再试".into(),detail:None,snapshot_id:None};
+        }
         let static_names = [
             format!("{}Allow_Self", ANTI_LEAK_RULE_PREFIX),
             format!("{}Allow_Local53_UDP", ANTI_LEAK_RULE_PREFIX),
@@ -359,6 +366,10 @@ pub fn cleanup_anti_leak_rules() -> OperationOutcome {
             ]);
         }
 
+        let remaining=get_anti_leak_status(Vec::new()).rule_count;
+        if remaining>0{
+            return OperationOutcome{ok:false,message:format!("仍有 {remaining} 条 RustDNS 防火墙规则未清理"),detail:None,snapshot_id:None};
+        }
         OperationOutcome {
             ok: true,
             message: "已关闭防泄漏严格锁并清理全部 RustDNS_AntiLeak_* 防火墙规则".to_string(),
@@ -391,7 +402,8 @@ pub fn enable_anti_leak_lock(whitelist_exe_paths: &[String]) -> Result<Operation
 
     #[cfg(windows)]
     {
-        let _ = cleanup_anti_leak_rules();
+        let cleanup=cleanup_anti_leak_rules();
+        if !cleanup.ok{return Ok(cleanup)}
         let self_exe = std::env::current_exe()
             .ok()
             .map(|p| p.to_string_lossy().to_string())

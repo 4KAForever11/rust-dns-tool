@@ -356,6 +356,9 @@ async fn fetch_static_latest_manifest(
                     }
                 }
             }
+            Ok(resp) if matches!(resp.status().as_u16(), 403 | 429) => {
+                return Err(format!("更新服务暂时限制请求 {}", resp.status()));
+            }
             Ok(resp) => {
                 last_err = format!("{} 返回状态 {}", endpoint, resp.status());
             }
@@ -365,6 +368,13 @@ async fn fetch_static_latest_manifest(
         }
     }
     Err(last_err)
+}
+
+// Startup never consumes the GitHub REST quota or downloads a binary.
+pub async fn startup_version(mode: &str, mirror: &str) -> Result<bool, String> {
+    let profile = detect_update_network_profile(mode, mirror).await;
+    let manifest = fetch_static_latest_manifest(&profile).await?;
+    Ok(is_newer_version(env!("CARGO_PKG_VERSION"), manifest.version.trim().trim_start_matches(['v', 'V'])))
 }
 
 pub async fn check_for_updates(

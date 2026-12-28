@@ -116,6 +116,12 @@ impl OptimisticDnsCache {
         }
     }
 
+    pub fn peek(&self, domain:&str,qtype:u16)->Option<(Vec<String>,u64)>{
+        let e=self.entries.get(&(self.namespace,domain.to_ascii_lowercase(),qtype))?;
+        let left=(e.original_ttl as u64).saturating_sub(e.stored_at.elapsed().as_secs());
+        (left>0).then(||(e.answers.clone(),left))
+    }
+
     pub fn lookup(&mut self, domain: &str, qtype: u16, stale_grace_secs: u64) -> CacheLookup {
         let key: CacheKey = (self.namespace, domain.to_ascii_lowercase(), qtype);
         let Some(entry) = self.entries.get_mut(&key) else {

@@ -1,5 +1,5 @@
 import {
-  Activity,
+  House, Globe, Activity,
   AppWindow,
   BookmarkCheck,
   FileCode2,
@@ -10,13 +10,15 @@ import {
   RotateCcw,
   Shield,
   SlidersHorizontal,
+  Route, Gauge, Stethoscope,
   Trash2,
   Workflow,
 } from "lucide-react";
 import type { Dict } from "../lib/i18n";
 import type { SystemEnvInfo } from "../types/dns";
 
-export type NavTab =
+export type NavTab = "home"|"site"|"restore"
+  | "trace" | "quality" | "health"
   | "benchmark"
   | "presets"
   | "diagnostics"
@@ -30,6 +32,7 @@ export type NavTab =
   | "about";
 
 interface SidebarProps {
+  simple:boolean; onMode:(simple:boolean)=>void;
   active: NavTab;
   onSelect: (tab: NavTab) => void;
   dict: Dict;
@@ -51,6 +54,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  simple,onMode,
   active,
   onSelect,
   dict,
@@ -86,9 +90,32 @@ export function Sidebar({
         className={`sidebar${mobileOpen ? " open" : ""}`}
         aria-label="Primary navigation"
       >
-        <nav className="nav-group first" aria-label={dict.navGroupWork}>
+        <nav className="nav-group first" aria-label="常用功能">
+          <div className="mode-switch">{["简洁","专业"].map((label,i)=><button key={label} aria-pressed={simple===(i===0)} onClick={()=>{onMode(i===0);onCloseMobile()}}>{label}模式</button>)}</div>
+          <div className="nav-list">
+            <button className="nav-item" aria-current={active==="home"?"page":undefined} onClick={()=>choose("home")}><House/><span>网络首页</span></button>
+            {simple && ([
+              ["benchmark","测速优选",Gauge],["health","网络体检",Stethoscope],["site","网站故障诊断",Globe],["security","广告过滤",Shield],["restore","恢复原始配置",RotateCcw],
+              ["presets","预设与快照",BookmarkCheck],["settings","偏好设置",SlidersHorizontal],["about","关于与更新",Info]
+            ] as const).map(([tab,label,Icon])=><button key={tab} className="nav-item" aria-current={active===tab?"page":undefined} onClick={()=>choose(tab)}><Icon/><span>{label}</span>{tab==="about"&&hasUpdateBadge&&<span className="active-mini-dot" title="发现新版本"/>}</button>)}
+          </div>
+        </nav>
+        {!simple && <>
+        <nav className="nav-group" aria-label={dict.navGroupWork}>
           <div className="nav-group-label">{dict.navGroupWork}</div>
           <div className="nav-list">
+            <button
+              type="button"
+              className="nav-item"
+              aria-current={active === "health" ? "page" : undefined}
+              onClick={() => choose("health")}
+            >
+              <Stethoscope />
+              <span>体检与排障</span>
+            </button>
+            <button className="nav-item" aria-current={active==="trace"?"page":undefined} onClick={()=>choose("trace")}><Route/><span>解析追踪</span></button>
+            <button className="nav-item" aria-current={active==="quality"?"page":undefined} onClick={()=>choose("quality")}><Gauge/><span>智能优选</span>
+            </button>
             <button
               type="button"
               className="nav-item"
@@ -272,6 +299,7 @@ export function Sidebar({
               : "Windows x64"}
           </div>
         </div>
+        </>}
       </aside>
     </>
   );

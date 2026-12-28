@@ -1,3 +1,4 @@
+import {FilterPanel} from "./FilterPanel";
 import {
   AlertTriangle,
   CloudDownload,
@@ -27,6 +28,7 @@ import type {
 import { Copyable } from "./Copyable";
 
 interface SecurityViewProps {
+  simple?: boolean;
   dict: Dict;
   lang: Lang;
   env: SystemEnvInfo | null;
@@ -40,6 +42,7 @@ interface SecurityViewProps {
   onScanBypass: () => Promise<void>;
   onToggleAntiLeak: (enabled: boolean) => Promise<void>;
   onSaveConfig: (config: LocalProxyConfig) => Promise<void>;
+  refreshFilters:()=>void;
   onSyncRuleSub: (subId: string) => Promise<void>;
   onClearSecurityEvents: () => Promise<void>;
   onInspectApp: (processKey: string) => void;
@@ -75,6 +78,7 @@ function eventKindLabel(kind: string): string {
 }
 
 export function SecurityView({
+  simple,
   dict,
   lang,
   env,
@@ -88,6 +92,7 @@ export function SecurityView({
   onScanBypass,
   onToggleAntiLeak,
   onSaveConfig,
+  refreshFilters,
   onSyncRuleSub,
   onClearSecurityEvents,
   onInspectApp,
@@ -169,6 +174,7 @@ export function SecurityView({
 
   return (
     <div className="sheet-inner">
+      {simple ? <h1 className="view-title">广告过滤</h1> : <>
       {/* Header */}
       <div className="page-header">
         <div className="page-title-block">
@@ -569,18 +575,20 @@ export function SecurityView({
         </div>
       )}
 
+      </>}
       {/* Tab 3: 100k+ Rule Engine Subscriptions */}
-      {subTab === "rules" && (
+      {(simple || subTab === "rules") && (
         <section className="panel" aria-label="十万级规则订阅与无锁热重载">
           <div className="panel-head">
             <div>
-              <h2 className="panel-title">规则引擎订阅（反转标签前缀树 + ArcSwap）</h2>
+              <h2 className="panel-title">规则订阅与过滤管理</h2>
               <div className="panel-sub">
-                兼容 AdGuard（||domain^ / @@||allow^ / $important）、Hosts 与 geosite 标签；后台编译完毕后原子指针交换，零阻塞热重载
+                内置 AdGuard DNS 与 anti-AD 可选订阅。先拉取规则，再打开开关。更新前会验证并备份旧版。
               </div>
             </div>
           </div>
 
+          <FilterPanel subs={subscriptions} refresh={refreshFilters}/>
           <form className="sec-sub-form" onSubmit={handleAddSub}>
             <input
               type="text"
