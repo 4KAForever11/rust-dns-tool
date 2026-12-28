@@ -18,12 +18,17 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BENCHMARK_SCENARIOS, protocolBadgeLabel } from "../lib/format";
 import type { Dict } from "../lib/i18n";
+import { RECOMMEND_MODE_OPTIONS, scorePreset } from "../lib/scoring";
 import type {
   AdapterInfo,
   ApplyDnsRequest,
   BenchmarkConfig,
   BenchmarkResult,
   DnsPreset,
+  LocalProxyStatus,
+  PresetScore,
+  PresetStabilityRecord,
+  RecommendMode,
   SystemEnvInfo,
 } from "../types/dns";
 import { AdapterHeroStrip } from "./AdapterHeroStrip";
@@ -32,14 +37,19 @@ import { DetailDrawer } from "./DetailDrawer";
 import { LatencyChart } from "./LatencyChart";
 import { RangeDumbbell } from "./RangeDumbbell";
 
-type SortKey = "latency" | "jitter" | "name" | "loss";
+type SortKey = "score" | "latency" | "jitter" | "name" | "loss";
 
 interface BenchmarkViewProps {
   dict: Dict;
   env: SystemEnvInfo | null;
   adapter: AdapterInfo | null;
+  proxyStatus?: LocalProxyStatus | null;
+  dohAllowFallback?: boolean;
   presets: DnsPreset[];
   results: Record<string, BenchmarkResult>;
+  stabilityMap: Record<string, PresetStabilityRecord>;
+  recommendMode: RecommendMode;
+  onChangeRecommendMode: (mode: RecommendMode) => void;
   benchmarkConfig: BenchmarkConfig;
   favoriteIds: string[];
   onToggleFavorite: (presetId: string) => void;
@@ -69,8 +79,13 @@ export function BenchmarkView({
   dict,
   env,
   adapter,
+  proxyStatus,
+  dohAllowFallback,
   presets,
   results,
+  stabilityMap,
+  recommendMode,
+  onChangeRecommendMode,
   benchmarkConfig,
   favoriteIds,
   onToggleFavorite,
@@ -90,8 +105,8 @@ export function BenchmarkView({
   applying,
 }: BenchmarkViewProps) {
   const [activeGroup, setActiveGroup] = useState<string>("ALL");
-  const [sortKey, setSortKey] = useState<SortKey>("latency");
-  const [sortAsc, setSortAsc] = useState<boolean>(true);
+  const [sortKey, setSortKey] = useState<SortKey>("score");
+  const [sortAsc, setSortAsc] = useState<boolean>(false);
   const [customV4Primary, setCustomV4Primary] = useState("");
   const [customV4Secondary, setCustomV4Secondary] = useState("");
   const [customV6Primary, setCustomV6Primary] = useState("");
@@ -147,6 +162,16 @@ export function BenchmarkView({
     }
   }, [benchmarking, tableHovered, frozenOrder]);
 
+  const scoreMap = useMemo(() => {
+    const map: Record<string, PresetScore> = {};
+    for (const p of presets) {
+      const r = results[p.id];
+      if (!r) continue;
+      map[p.id] = scorePreset(p, r, stabilityMap[p.id], recommendMode);
+    }
+    return map;
+  }, [presets, results, stabilityMap, recommendMode]);
+
   const sortedPresets = useMemo(() => {
     const list = [...filteredPresets];
 
@@ -166,6 +191,17 @@ export function BenchmarkView({
     list.sort((a, b) => {
       const ra = results[a.id];
       const rb = results[b.id];
+      if (sortKey === "score") {
+        const sa = scoreMap[a.id];
+        const sb = scoreMap[b.id];
+        const ea = sa?.eligible ? 1 : 0;
+        const eb = sb?.eligible ? 1 : 0;
+        if (ea !== eb) return eb - ea;
+        const va = sa ? sa.totalScore : -1;
+        const vb = sb ? sb.totalScore : -1;
+        if (va !== vb) return (va - vb) * dir;
+        return (ra?.avgMs ?? 9999) - (rb?.avgMs ?? 9999);
+      }
       if (sortKey === "name") {
         return a.name.localeCompare(b.name, "zh-CN") * dir;
       }
@@ -185,16 +221,16 @@ export function BenchmarkView({
       return (ma - mb) * dir;
     });
     return list;
-  }, [filteredPresets, results, sortKey, sortAsc, frozenOrder]);
+  }, [filteredPresets, results, scoreMap, sortKey, sortAsc, frozenOrder]);
 
   latestRenderedIdsRef.current = sortedPresets.map((p) => p.id);
 
   const scopeStats = useMemo(() => {
     let tested = 0;
     let reachable = 0;
-    let fastestPreset: DnsPreset | null = null;
-    let fastestResult: BenchmarkResult | null = null;
-    let fastestMs = Number.POSITIVE_INFINITY;
+    let bestPreset: DnsPreset | null = null;
+    let bestResult: BenchmarkResult | null = null;
+    let bestScore: PresetScore | null = null;
     const maxSamples: number[] = [];
 
     for (const p of filteredPresets) {
@@ -204,11 +240,15 @@ export function BenchmarkView({
       if (r.avgMs !== null) {
         reachable += 1;
         maxSamples.push(r.maxMs ?? r.avgMs);
-        if (r.avgMs < fastestMs) {
-          fastestMs = r.avgMs;
-          fastestPreset = p;
-          fastestResult = r;
-        }
+      }
+      const sc = scoreMap[p.id];
+      if (
+        sc?.eligible &&
+        (bestScore === null || sc.totalScore > bestScore.totalScore)
+      ) {
+        bestScore = sc;
+        bestPreset = p;
+        bestResult = r;
       }
     }
 
@@ -224,15 +264,23 @@ export function BenchmarkView({
       tested,
       reachable,
       total: filteredPresets.length,
-      fastestPreset,
-      fastestResult,
-      fastestMs: Number.isFinite(fastestMs) ? fastestMs : null,
+      fastestPreset: bestPreset,
+      fastestResult: bestResult,
+      fastestScore: bestScore,
+      fastestMs: bestResult?.avgMs ?? null,
       scaleMax,
     };
-  }, [filteredPresets, results]);
+  }, [filteredPresets, results, scoreMap]);
 
   const isPresetActive = (preset: DnsPreset): boolean => {
     if (!adapter) return false;
+    if (
+      proxyStatus?.running &&
+      (adapter.ipv4Dns[0] === "127.0.0.1" ||
+        proxyStatus.boundAdapter === adapter.name)
+    ) {
+      return proxyStatus.config.primaryPresetId === preset.id;
+    }
     if (preset.protocol === "dot" || preset.protocol === "doq") return false;
     if (preset.protocol === "doh" && !adapter.dohEnabled) return false;
     return Boolean(
@@ -373,11 +421,14 @@ export function BenchmarkView({
         </div>
       </div>
 
-      {/* Hero Adapter Status Strip (Item 4: Adapter type icon, live dot, DHCP/Static, clickable IPv4/IPv6 capsules, DoH lock) */}
+      {/* Hero Adapter Status Strip (Effective protocol, upstream, encryption & fallback status) */}
       <AdapterHeroStrip
         dict={dict}
         adapter={adapter}
         env={env}
+        proxyStatus={proxyStatus}
+        presets={presets}
+        dohAllowFallback={dohAllowFallback}
         onCopied={onCopied}
       />
 
@@ -442,7 +493,34 @@ export function BenchmarkView({
         </div>
       </section>
 
-      {/* Scenario Pack + Anti-Cache + CDN TCP:443 Telemetry Toolbar */}
+      {/* Recommend Mode Selector + Scenario Pack + Anti-Cache + CDN TCP:443 Telemetry Toolbar */}
+      <div className="scenario-bar" role="region" aria-label="智能推荐模式">
+        <div className="scenario-pills" role="radiogroup" aria-label="DNS 智能推荐模式">
+          {RECOMMEND_MODE_OPTIONS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={recommendMode === m.id}
+              className={`scenario-pill${recommendMode === m.id ? " active" : ""}`}
+              title={m.hint}
+              onClick={() => {
+                setFrozenOrder(null);
+                onChangeRecommendMode(m.id);
+                if (m.suggestedScenario && m.suggestedScenario !== benchmarkConfig.scenario) {
+                  onUpdateBenchmarkConfig({ scenario: m.suggestedScenario });
+                }
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <div className="panel-sub" style={{ fontSize: 11.5 }}>
+          {RECOMMEND_MODE_OPTIONS.find((m) => m.id === recommendMode)?.hint}
+        </div>
+      </div>
+
       <div className="scenario-bar" role="region" aria-label="测速场景与校验模式">
         <div className="scenario-pills" role="radiogroup" aria-label="测速场景域名包">
           {BENCHMARK_SCENARIOS.map((sc) => (
@@ -639,6 +717,14 @@ export function BenchmarkView({
             </div>
 
             <div className="best-capsule-metrics mono num">
+              {scopeStats.fastestScore && (
+                <span
+                  className="pill pill-positive"
+                  title={`延迟 ${scopeStats.fastestScore.breakdown.latency} · 成功率 ${scopeStats.fastestScore.breakdown.success} · CDN ${scopeStats.fastestScore.breakdown.cdn} · 抖动 ${scopeStats.fastestScore.breakdown.jitter} · 历史稳定 ${scopeStats.fastestScore.breakdown.stability}`}
+                >
+                  {scopeStats.fastestScore.totalScore.toFixed(1)} 分
+                </span>
+              )}
               <span className={`best-capsule-ms ${getTier(scopeStats.fastestMs)}`}>
                 {scopeStats.fastestMs.toFixed(1)} ms
               </span>
@@ -813,6 +899,7 @@ export function BenchmarkView({
                   .filter(Boolean)
                   .join(" ");
 
+                const score = scoreMap[preset.id];
                 return (
                   <tr
                     key={preset.id}
@@ -847,6 +934,24 @@ export function BenchmarkView({
                           />
                         </button>
                         <span>{preset.name}</span>
+                        {score && score.eligible && (
+                          <span
+                            className="pill pill-neutral mono num"
+                            style={{ fontSize: 10.5 }}
+                            title={`综合评分 ${score.totalScore.toFixed(1)}（延迟 ${score.breakdown.latency} / 成功率 ${score.breakdown.success} / CDN ${score.breakdown.cdn} / 抖动 ${score.breakdown.jitter} / 历史稳定 ${score.breakdown.stability}）`}
+                          >
+                            {score.totalScore.toFixed(0)}分
+                          </span>
+                        )}
+                        {score && !score.eligible && (
+                          <span
+                            className="pill pill-negative"
+                            style={{ fontSize: 10.5 }}
+                            title={score.disqualifyReason ?? "已排除"}
+                          >
+                            已排除
+                          </span>
+                        )}
                         {isActive && (
                           <span className="pill pill-positive">
                             {dict.statusActive}

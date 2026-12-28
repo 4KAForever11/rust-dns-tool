@@ -451,8 +451,10 @@ where
     results
 }
 
-/// Safe Apply connectivity probe: verifies 3 baseline domains against the newly applied DNS
-/// (via DoH if configured, else UDP/TCP:53).
+/// Safe Apply 3-tier graded connectivity probe:
+/// - Tier 1: Direct DNS resolution of 3 baseline domains against the target DNS (>= 2/3 required)
+/// - Tier 2: Real OS system resolution (`tokio::net::lookup_host`) verifying IPv4/IPv6 took effect
+/// - Tier 3: Real HTTPS/TCP:443 handshake to the resolved non-bogon IP
 pub async fn verify_connectivity(
     target_ip: Option<String>,
     doh_url: Option<String>,
@@ -472,7 +474,8 @@ pub async fn verify_connectivity(
     let http_client = Arc::new(build_doh_http_client(2200));
     let mut handles = Vec::with_capacity(check_domains.len());
 
-    for domain in check_domains {
+    // Tier 1: Direct target DNS probes
+    for domain in check_domains.clone() {
         let ip_opt = target_ip.clone();
         let doh_opt = doh_url.clone();
         let client = http_client.clone();
@@ -501,12 +504,20 @@ pub async fn verify_connectivity(
                         .into_iter()
                         .find(|r| r.record_type == "A" || r.record_type == "AAAA")
                         .map(|r| r.value);
+                    let polluted = first_ip
+                        .as_deref()
+                        .map(is_polluted_or_bogon_ip)
+                        .unwrap_or(false);
                     ConnectivityProbeItem {
                         domain,
-                        ok: true,
+                        ok: !polluted,
                         latency_ms: Some(round1(ms)),
                         resolved_ip: first_ip,
-                        error: None,
+                        error: if polluted {
+                            Some("返回疑似污染或保留地址 IP".to_string())
+                        } else {
+                            None
+                        },
                     }
                 }
                 Ok((parsed, ms)) => ConnectivityProbeItem {
@@ -536,6 +547,9 @@ pub async fn verify_connectivity(
 
     let total = probes.len();
     let passed = probes.iter().filter(|p| p.ok).count();
+    let min_required = if total >= 2 { 2 } else { 1 };
+    let direct_dns_ok = passed >= min_required;
+
     let ok_latencies: Vec<f64> = probes
         .iter()
         .filter(|p| p.ok)
@@ -549,12 +563,116 @@ pub async fn verify_connectivity(
         ))
     };
 
+    // Tier 2: Real OS system resolver check (IPv4 / IPv6)
+    let mut ipv4_ok = false;
+    let mut ipv6_ok = false;
+    let mut https_target_ip: Option<IpAddr> = probes
+        .iter()
+        .filter(|p| p.ok)
+        .filter_map(|p| {
+            let s = p.resolved_ip.as_deref()?;
+            if is_polluted_or_bogon_ip(s) {
+                return None;
+            }
+            s.parse::<IpAddr>().ok()
+        })
+        .next();
+
+    for domain in check_domains.iter().take(2) {
+        if let Ok(Ok(addrs)) = tokio::time::timeout(
+            Duration::from_millis(1600),
+            tokio::net::lookup_host((domain.as_str(), 443)),
+        )
+        .await
+        {
+            for sa in addrs {
+                let ip_s = sa.ip().to_string();
+                if !is_polluted_or_bogon_ip(&ip_s) {
+                    if sa.ip().is_ipv4() {
+                        ipv4_ok = true;
+                    } else {
+                        ipv6_ok = true;
+                    }
+                    if https_target_ip.is_none() {
+                        https_target_ip = Some(sa.ip());
+                    }
+                }
+            }
+        }
+        if ipv4_ok {
+            break;
+        }
+    }
+    let system_resolve_ok = ipv4_ok || ipv6_ok;
+
+    // Tier 3: Real HTTPS / TCP:443 reachability check
+    let mut https_ok = false;
+    let mut https_latency_ms = None;
+    if let Some(ip) = https_target_ip {
+        let t0 = std::time::Instant::now();
+        if let Ok(Ok(_stream)) = tokio::time::timeout(
+            Duration::from_millis(1800),
+            tokio::net::TcpStream::connect(std::net::SocketAddr::new(ip, 443)),
+        )
+        .await
+        {
+            https_ok = true;
+            https_latency_ms = Some(round1(t0.elapsed().as_secs_f64() * 1000.0));
+        }
+    }
+
+    let (ok, grade, summary) = if direct_dns_ok && system_resolve_ok && https_ok {
+        (
+            true,
+            "pass".to_string(),
+            format!(
+                "三级校验全通过（直连 {}/{} · 系统解析{} · HTTPS {:.0}ms）",
+                passed,
+                total,
+                if ipv6_ok { " IPv4/v6" } else { " IPv4" },
+                https_latency_ms.unwrap_or(0.0)
+            ),
+        )
+    } else if direct_dns_ok && (system_resolve_ok || https_ok) {
+        (
+            true,
+            "degraded".to_string(),
+            format!(
+                "基础可用但部分降级（直连 {}/{} · 系统解析:{} · HTTPS:{}）",
+                passed,
+                total,
+                if system_resolve_ok { "正常" } else { "延迟" },
+                if https_ok { "正常" } else { "超时" }
+            ),
+        )
+    } else {
+        (
+            false,
+            "fail".to_string(),
+            format!(
+                "连通性校验未通过（直连 {}/{} · 系统解析:{} · HTTPS:{}）",
+                passed,
+                total,
+                if system_resolve_ok { "正常" } else { "失败" },
+                if https_ok { "正常" } else { "失败" }
+            ),
+        )
+    };
+
     ConnectivityCheckResult {
-        ok: passed > 0,
+        ok,
         passed,
         total,
         avg_ms,
         probes,
+        direct_dns_ok,
+        system_resolve_ok,
+        ipv4_ok,
+        ipv6_ok,
+        https_ok,
+        https_latency_ms,
+        grade,
+        summary,
     }
 }
 

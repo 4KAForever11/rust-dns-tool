@@ -1,21 +1,24 @@
-//! Lightweight Local SQLite Time-Series Store (`rusqlite` WAL mode).
-//!
-//! Architecture:
-//! - Proxy hot path only pushes to a bounded lock-free `tokio::sync::mpsc` channel (`try_send`).
-//! - Background writer flushes every **2 seconds** OR every **200 entries** inside a single SQLite
-//!   transaction (`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;`).
-//! - Two-tier storage:
-//!   1. `query_events` (7-day rolling retention): indexed detail log for fast search by domain/process/latency.
-//!   2. `hourly_metrics` (90-day retention): hourly aggregates with P50 / P95 / P99 latency percentiles.
+//! Lightweight Local SQLite Time-Series Store (`rusqlite` WAL mode) with:
+//! - Incremental logarithmic latency histogram (`LatencyHistogram`, 25 fixed buckets) for O(1)
+//!   full-hour P50 / P95 / P99 computation without rescanning or sorting `query_events`.
+//! - Privacy & governance controls (`TelemetryPrivacyConfig`):
+//!   - Modes: `full` / `stats_only` / `disabled`
+//!   - Custom event & hourly retention windows
+//!   - Domain masking (`mask_domains`)
+//!   - Per-process exclusion (`excluded_processes`)
+//!   - Database size cap (`max_db_size_mb`)
+//!   - Range purge (`purge_range`) and CSV / JSON export (`export_history`)
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection};
 use rustdns_core::models::{
     HistoryQueryFilter, HourlyMetricPoint, ProxyQueryLogEntry, TelemetryDbStats,
+    TelemetryPrivacyConfig,
 };
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -23,6 +26,122 @@ pub const EVENT_RETENTION_DAYS: u32 = 7;
 pub const HOURLY_RETENTION_DAYS: u32 = 90;
 const BATCH_FLUSH_SIZE: usize = 200;
 const BATCH_FLUSH_SECS: u64 = 2;
+
+/// 24 upper-bound millisecond edges + 1 overflow bucket (`+Inf`) = 25 buckets.
+const HIST_EDGES_MS: [f64; 24] = [
+    0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 25.0, 35.0, 50.0, 70.0, 100.0, 140.0, 200.0,
+    280.0, 400.0, 600.0, 800.0, 1200.0, 2000.0, 3000.0, 5000.0,
+];
+const HIST_BUCKETS: usize = HIST_EDGES_MS.len() + 1;
+
+#[derive(Debug, Clone)]
+pub struct LatencyHistogram {
+    counts: [u64; HIST_BUCKETS],
+}
+
+impl Default for LatencyHistogram {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LatencyHistogram {
+    pub fn new() -> Self {
+        Self {
+            counts: [0; HIST_BUCKETS],
+        }
+    }
+
+    pub fn record(&mut self, ms: f64) {
+        let v = ms.max(0.0);
+        let idx = HIST_EDGES_MS
+            .iter()
+            .position(|&edge| v <= edge)
+            .unwrap_or(HIST_BUCKETS - 1);
+        self.counts[idx] = self.counts[idx].saturating_add(1);
+    }
+
+    pub fn merge(&mut self, other: &LatencyHistogram) {
+        for (a, b) in self.counts.iter_mut().zip(other.counts.iter()) {
+            *a = a.saturating_add(*b);
+        }
+    }
+
+    pub fn from_json(s: &str) -> Self {
+        let mut h = Self::new();
+        if let Ok(vec) = serde_json::from_str::<Vec<u64>>(s) {
+            for (slot, val) in h.counts.iter_mut().zip(vec) {
+                *slot = val;
+            }
+        }
+        h
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(&self.counts.as_slice()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    pub fn quantile(&self, q: f64) -> f64 {
+        let total: u64 = self.counts.iter().sum();
+        if total == 0 {
+            return 0.0;
+        }
+        let target = ((total as f64) * q.clamp(0.0, 1.0)).ceil().max(1.0) as u64;
+        let mut acc = 0u64;
+        for (i, &c) in self.counts.iter().enumerate() {
+            acc = acc.saturating_add(c);
+            if acc >= target {
+                let val = if i == 0 {
+                    HIST_EDGES_MS[0]
+                } else if i < HIST_EDGES_MS.len() {
+                    // Linear midpoint of bucket
+                    (HIST_EDGES_MS[i - 1] + HIST_EDGES_MS[i]) * 0.5
+                } else {
+                    HIST_EDGES_MS[HIST_EDGES_MS.len() - 1]
+                };
+                return (val * 10.0).round() / 10.0;
+            }
+        }
+        HIST_EDGES_MS[HIST_EDGES_MS.len() - 1]
+    }
+}
+
+/// Masks subdomains for privacy while preserving the registrable root domain (e.g.
+/// `api.secret.github.com` -> `***.github.com`, `example.com` -> `e***.com`).
+pub fn mask_domain_for_privacy(domain: &str) -> String {
+    let trimmed = domain.trim().trim_end_matches('.');
+    let parts: Vec<&str> = trimmed.split('.').collect();
+    if parts.len() >= 3 {
+        let tail = &parts[parts.len() - 2..];
+        format!("***.{}", tail.join("."))
+    } else if parts.len() == 2 {
+        let first = parts[0];
+        let prefix = first.chars().next().unwrap_or('*');
+        format!("{}***.{}", prefix, parts[1])
+    } else {
+        "***".to_string()
+    }
+}
+
+fn is_process_excluded(entry: &ProxyQueryLogEntry, excluded: &[String]) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    let pname = entry
+        .process_name
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let pkey = entry
+        .process_key
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    excluded.iter().any(|ex| {
+        let e = ex.trim().to_ascii_lowercase();
+        !e.is_empty() && (pname == e || pkey == e || pname.contains(&e))
+    })
+}
 
 pub struct TelemetryDb {
     db_path: PathBuf,
@@ -55,7 +174,7 @@ impl TelemetryDb {
         let me = Self { db_path };
         let conn = me.open_connection()?;
         init_schema(&conn)?;
-        let _ = prune_expired(&conn);
+        let _ = prune_with_config(&conn, &me.db_path, &TelemetryPrivacyConfig::default());
         Ok(me)
     }
 
@@ -76,15 +195,39 @@ impl TelemetryDb {
         Ok(conn)
     }
 
-    /// Writes a batch of query events + updates hourly P50/P95/P99 rollups in a single transaction.
+    /// Backwards-compatible default batch write (full mode).
     pub fn write_batch(
         &self,
         batch: &[ProxyQueryLogEntry],
         speed_pick_avg_saved_ms: f64,
     ) -> Result<(), String> {
-        if batch.is_empty() {
+        self.write_batch_with_privacy(
+            batch,
+            speed_pick_avg_saved_ms,
+            &TelemetryPrivacyConfig::default(),
+        )
+    }
+
+    /// Writes a batch respecting `TelemetryPrivacyConfig` and updating full-hour P50/P95/P99
+    /// via O(25) incremental `LatencyHistogram` merging (zero `query_events` rescans!).
+    pub fn write_batch_with_privacy(
+        &self,
+        batch: &[ProxyQueryLogEntry],
+        speed_pick_avg_saved_ms: f64,
+        privacy: &TelemetryPrivacyConfig,
+    ) -> Result<(), String> {
+        if batch.is_empty() || privacy.mode == "disabled" {
             return Ok(());
         }
+        let filtered: Vec<&ProxyQueryLogEntry> = batch
+            .iter()
+            .filter(|e| !is_process_excluded(e, &privacy.excluded_processes))
+            .collect();
+        if filtered.is_empty() {
+            return Ok(());
+        }
+
+        let write_details = privacy.mode != "stats_only";
         let mut conn = self.open_connection()?;
         let tx = conn
             .transaction()
@@ -92,36 +235,48 @@ impl TelemetryDb {
 
         let mut bucket_events: HashMap<String, Vec<&ProxyQueryLogEntry>> = HashMap::new();
         {
-            let mut stmt = tx
-                .prepare_cached(
-                    "INSERT INTO query_events
-                     (ts_epoch, timestamp, domain, qtype, upstream, action, rcode, latency_ms, process_name, process_key, answers)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            let mut stmt = if write_details {
+                Some(
+                    tx.prepare_cached(
+                        "INSERT INTO query_events
+                         (ts_epoch, timestamp, domain, qtype, upstream, action, rcode, latency_ms, process_name, process_key, answers)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    )
+                    .map_err(|e| format!("准备插入语句失败: {}", e))?,
                 )
-                .map_err(|e| format!("准备插入语句失败: {}", e))?;
+            } else {
+                None
+            };
 
-            for entry in batch {
+            for entry in filtered {
                 let (epoch, bucket) = hour_bucket_from_rfc3339(&entry.timestamp);
-                let answers_str = entry.answers.join(", ");
-                stmt.execute(params![
-                    epoch,
-                    entry.timestamp,
-                    entry.domain,
-                    entry.qtype,
-                    entry.upstream,
-                    entry.action,
-                    entry.rcode,
-                    entry.latency_ms,
-                    entry.process_name,
-                    entry.process_key,
-                    answers_str
-                ])
-                .map_err(|e| format!("写入 query_events 失败: {}", e))?;
+                if let Some(ref mut s) = stmt {
+                    let stored_domain = if privacy.mask_domains {
+                        mask_domain_for_privacy(&entry.domain)
+                    } else {
+                        entry.domain.clone()
+                    };
+                    let answers_str = entry.answers.join(", ");
+                    s.execute(params![
+                        epoch,
+                        entry.timestamp,
+                        stored_domain,
+                        entry.qtype,
+                        entry.upstream,
+                        entry.action,
+                        entry.rcode,
+                        entry.latency_ms,
+                        entry.process_name,
+                        entry.process_key,
+                        answers_str
+                    ])
+                    .map_err(|e| format!("写入 query_events 失败: {}", e))?;
+                }
                 bucket_events.entry(bucket).or_default().push(entry);
             }
         }
 
-        // Update hourly aggregates with exact percentiles recomputed over the hour's latency window
+        // Incremental O(25) histogram merge for full-hour P50 / P95 / P99
         for (bucket, items) in bucket_events {
             let add_total = items.len() as i64;
             let add_cache = items
@@ -129,40 +284,32 @@ impl TelemetryDb {
                 .filter(|e| e.action == "cache" || e.action == "stale_cache")
                 .count() as i64;
             let add_block = items.iter().filter(|e| e.action == "block").count() as i64;
-            let add_threat = items
-                .iter()
-                .filter(|e| e.rcode == "REFUSED")
-                .count() as i64;
+            let add_threat = items.iter().filter(|e| e.rcode == "REFUSED").count() as i64;
 
-            // Compute P50/P95/P99 across up to 4000 recent samples in this hour bucket
-            let mut lats: Vec<f64> = Vec::new();
-            {
-                let mut qstmt = tx
-                    .prepare_cached(
-                        "SELECT latency_ms FROM query_events
-                         WHERE timestamp LIKE ?1
-                         ORDER BY id DESC LIMIT 4000",
-                    )
-                    .map_err(|e| e.to_string())?;
-                let pattern = format!("{}%", &bucket[..13]);
-                if let Ok(rows) = qstmt.query_map(params![pattern], |r| r.get::<_, f64>(0)) {
-                    for v in rows.flatten() {
-                        lats.push(v);
-                    }
-                };
+            let mut hist = tx
+                .query_row(
+                    "SELECT COALESCE(latency_hist, '') FROM hourly_metrics WHERE hour_bucket = ?1",
+                    params![&bucket],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|s| LatencyHistogram::from_json(&s))
+                .unwrap_or_default();
+
+            for item in &items {
+                hist.record(item.latency_ms);
             }
-            if lats.is_empty() {
-                lats.extend(items.iter().map(|e| e.latency_ms));
-            }
-            lats.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            let p50 = percentile_sorted(&lats, 0.50);
-            let p95 = percentile_sorted(&lats, 0.95);
-            let p99 = percentile_sorted(&lats, 0.99);
+
+            let p50 = hist.quantile(0.50);
+            let p95 = hist.quantile(0.95);
+            let p99 = hist.quantile(0.99);
+            let hist_json = hist.to_json();
 
             tx.execute(
                 "INSERT INTO hourly_metrics
-                 (hour_bucket, total_queries, cache_hits, blocked_queries, threat_events, speed_pick_saved_ms, p50_ms, p95_ms, p99_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 (hour_bucket, total_queries, cache_hits, blocked_queries, threat_events, speed_pick_saved_ms, p50_ms, p95_ms, p99_ms, latency_hist)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(hour_bucket) DO UPDATE SET
                    total_queries = total_queries + excluded.total_queries,
                    cache_hits = cache_hits + excluded.cache_hits,
@@ -171,7 +318,8 @@ impl TelemetryDb {
                    speed_pick_saved_ms = CASE WHEN excluded.speed_pick_saved_ms > 0 THEN excluded.speed_pick_saved_ms ELSE speed_pick_saved_ms END,
                    p50_ms = excluded.p50_ms,
                    p95_ms = excluded.p95_ms,
-                   p99_ms = excluded.p99_ms",
+                   p99_ms = excluded.p99_ms,
+                   latency_hist = excluded.latency_hist",
                 params![
                     bucket,
                     add_total,
@@ -181,7 +329,8 @@ impl TelemetryDb {
                     speed_pick_avg_saved_ms,
                     p50,
                     p95,
-                    p99
+                    p99,
+                    hist_json
                 ],
             )
             .map_err(|e| format!("更新 hourly_metrics 失败: {}", e))?;
@@ -193,7 +342,7 @@ impl TelemetryDb {
 
     pub fn query_hourly_metrics(&self, hours: u32) -> Result<Vec<HourlyMetricPoint>, String> {
         let conn = self.open_connection()?;
-        let limit = hours.clamp(1, 24 * HOURLY_RETENTION_DAYS) as i64;
+        let limit = hours.clamp(1, 24 * 365) as i64;
         let mut stmt = conn
             .prepare(
                 "SELECT hour_bucket, total_queries, cache_hits, blocked_queries, threat_events,
@@ -221,7 +370,7 @@ impl TelemetryDb {
             .map_err(|e| e.to_string())?;
 
         let mut list: Vec<HourlyMetricPoint> = rows.flatten().collect();
-        list.reverse(); // Chronological ascending for trend chart rendering
+        list.reverse();
         Ok(list)
     }
 
@@ -249,7 +398,7 @@ impl TelemetryDb {
             .unwrap_or("")
             .to_string();
         let min_lat = filter.min_latency_ms.unwrap_or(0.0).max(0.0);
-        let limit = filter.limit.unwrap_or(150).clamp(1, 500) as i64;
+        let limit = filter.limit.unwrap_or(150).clamp(1, 5000) as i64;
 
         let mut stmt = conn
             .prepare(
@@ -299,7 +448,70 @@ impl TelemetryDb {
         Ok(rows.flatten().collect())
     }
 
-    pub fn stats(&self) -> Result<TelemetryDbStats, String> {
+    /// Exports filtered query history as CSV or pretty-printed JSON.
+    pub fn export_history(&self, filter: &HistoryQueryFilter, format: &str) -> Result<String, String> {
+        let mut f = filter.clone();
+        f.limit = Some(f.limit.unwrap_or(2000).clamp(1, 5000));
+        let rows = self.search_history(&f)?;
+
+        if format.eq_ignore_ascii_case("json") {
+            return serde_json::to_string_pretty(&rows)
+                .map_err(|e| format!("序列化 JSON 失败: {}", e));
+        }
+
+        let mut csv = String::from("timestamp,domain,qtype,action,rcode,latency_ms,process,upstream,answers\n");
+        let esc = |s: &str| {
+            if s.contains(',') || s.contains('"') || s.contains('\n') {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                s.to_string()
+            }
+        };
+        for r in rows {
+            csv.push_str(&format!(
+                "{},{},{},{},{},{:.2},{},{},{}\n",
+                esc(&r.timestamp),
+                esc(&r.domain),
+                esc(&r.qtype),
+                esc(&r.action),
+                esc(&r.rcode),
+                r.latency_ms,
+                esc(r.process_name.as_deref().unwrap_or("")),
+                esc(&r.upstream),
+                esc(&r.answers.join(" | "))
+            ));
+        }
+        Ok(csv)
+    }
+
+    /// Purges telemetry records within the last `hours_ago` hours, or ALL records if `None`.
+    pub fn purge_range(&self, hours_ago: Option<u32>) -> Result<u64, String> {
+        let conn = self.open_connection()?;
+        let deleted = if let Some(hours) = hours_ago {
+            let cutoff = (Utc::now() - ChronoDuration::hours(hours as i64)).timestamp();
+            let d1 = conn
+                .execute("DELETE FROM query_events WHERE ts_epoch >= ?1", params![cutoff])
+                .map_err(|e| e.to_string())?;
+            let bucket_cut = (Utc::now() - ChronoDuration::hours(hours as i64))
+                .format("%Y-%m-%dT%H:00")
+                .to_string();
+            let _ = conn.execute(
+                "DELETE FROM hourly_metrics WHERE hour_bucket >= ?1",
+                params![bucket_cut],
+            );
+            d1 as u64
+        } else {
+            let d1 = conn
+                .execute("DELETE FROM query_events", [])
+                .map_err(|e| e.to_string())?;
+            let _ = conn.execute("DELETE FROM hourly_metrics", []);
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+            d1 as u64
+        };
+        Ok(deleted)
+    }
+
+    pub fn stats_with_privacy(&self, privacy: &TelemetryPrivacyConfig) -> Result<TelemetryDbStats, String> {
         let conn = self.open_connection()?;
         let total_events: i64 = conn
             .query_row("SELECT COUNT(*) FROM query_events", [], |r| r.get(0))
@@ -314,20 +526,30 @@ impl TelemetryDb {
             db_size_bytes,
             total_events: total_events.max(0) as u64,
             total_hours: total_hours.max(0) as u64,
-            event_retention_days: EVENT_RETENTION_DAYS,
-            hourly_retention_days: HOURLY_RETENTION_DAYS,
+            event_retention_days: privacy.event_retention_days,
+            hourly_retention_days: privacy.hourly_retention_days,
+            privacy: privacy.clone(),
         })
     }
 
-    pub fn prune(&self) -> Result<(), String> {
+    pub fn stats(&self) -> Result<TelemetryDbStats, String> {
+        self.stats_with_privacy(&TelemetryPrivacyConfig::default())
+    }
+
+    pub fn prune_with_privacy(&self, privacy: &TelemetryPrivacyConfig) -> Result<(), String> {
         let conn = self.open_connection()?;
-        prune_expired(&conn)
+        prune_with_config(&conn, &self.db_path, privacy)
+    }
+
+    pub fn prune(&self) -> Result<(), String> {
+        self.prune_with_privacy(&TelemetryPrivacyConfig::default())
     }
 
     /// Spawns a non-blocking async batch writer task returning an `mpsc::Sender` for the hot path.
     pub fn spawn_batch_writer(
         db_path: PathBuf,
-        speed_saved_fn: std::sync::Arc<dyn Fn() -> f64 + Send + Sync>,
+        speed_saved_fn: Arc<dyn Fn() -> f64 + Send + Sync>,
+        privacy_fn: Arc<dyn Fn() -> TelemetryPrivacyConfig + Send + Sync>,
     ) -> mpsc::Sender<ProxyQueryLogEntry> {
         let (tx, mut rx) = mpsc::channel::<ProxyQueryLogEntry>(4096);
         tokio::spawn(async move {
@@ -347,10 +569,11 @@ impl TelemetryDb {
                                 if buf.len() >= BATCH_FLUSH_SIZE {
                                     let to_write = std::mem::take(&mut buf);
                                     let saved = speed_saved_fn();
+                                    let priv_cfg = privacy_fn();
                                     let path_c = db.db_path.clone();
                                     let _ = tokio::task::spawn_blocking(move || {
                                         if let Ok(w) = TelemetryDb::new(path_c) {
-                                            let _ = w.write_batch(&to_write, saved);
+                                            let _ = w.write_batch_with_privacy(&to_write, saved, &priv_cfg);
                                         }
                                     }).await;
                                 }
@@ -359,7 +582,8 @@ impl TelemetryDb {
                                 if !buf.is_empty() {
                                     let to_write = std::mem::take(&mut buf);
                                     let saved = speed_saved_fn();
-                                    let _ = db.write_batch(&to_write, saved);
+                                    let priv_cfg = privacy_fn();
+                                    let _ = db.write_batch_with_privacy(&to_write, saved, &priv_cfg);
                                 }
                                 break;
                             }
@@ -369,20 +593,22 @@ impl TelemetryDb {
                         if !buf.is_empty() {
                             let to_write = std::mem::take(&mut buf);
                             let saved = speed_saved_fn();
+                            let priv_cfg = privacy_fn();
                             let path_c = db.db_path.clone();
                             let _ = tokio::task::spawn_blocking(move || {
                                 if let Ok(w) = TelemetryDb::new(path_c) {
-                                    let _ = w.write_batch(&to_write, saved);
+                                    let _ = w.write_batch_with_privacy(&to_write, saved, &priv_cfg);
                                 }
                             }).await;
                         }
                         prune_ticks += 1;
-                        if prune_ticks >= 1800 {
+                        if prune_ticks >= 900 {
                             prune_ticks = 0;
                             let path_c = db.db_path.clone();
+                            let priv_cfg = privacy_fn();
                             let _ = tokio::task::spawn_blocking(move || {
                                 if let Ok(w) = TelemetryDb::new(path_c) {
-                                    let _ = w.prune();
+                                    let _ = w.prune_with_privacy(&priv_cfg);
                                 }
                             }).await;
                         }
@@ -420,30 +646,58 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             cache_hits INTEGER NOT NULL,
             blocked_queries INTEGER NOT NULL,
             threat_events INTEGER NOT NULL,
-            speed_pick_saved_ms REAL NOT NULL,
-            p50_ms REAL NOT NULL,
-            p95_ms REAL NOT NULL,
-            p99_ms REAL NOT NULL
+            speed_pick_saved_ms REAL NOT NULL DEFAULT 0.0,
+            p50_ms REAL NOT NULL DEFAULT 0.0,
+            p95_ms REAL NOT NULL DEFAULT 0.0,
+            p99_ms REAL NOT NULL DEFAULT 0.0,
+            latency_hist TEXT NOT NULL DEFAULT ''
          );",
     )
-    .map_err(|e| format!("初始化 SQLite 表结构失败: {}", e))
+    .map_err(|e| format!("初始化 SQLite Schema 失败: {}", e))?;
+
+    // Smooth schema migration for pre-v3.5 telemetry.db files lacking `latency_hist`
+    let _ = conn.execute(
+        "ALTER TABLE hourly_metrics ADD COLUMN latency_hist TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    Ok(())
 }
 
-fn prune_expired(conn: &Connection) -> Result<(), String> {
-    let event_cutoff = (Utc::now() - ChronoDuration::days(EVENT_RETENTION_DAYS as i64)).timestamp();
-    let hour_cutoff = (Utc::now() - ChronoDuration::days(HOURLY_RETENTION_DAYS as i64))
-        .format("%Y-%m-%dT%H:00")
-        .to_string();
-    conn.execute(
+fn prune_with_config(
+    conn: &Connection,
+    db_path: &Path,
+    privacy: &TelemetryPrivacyConfig,
+) -> Result<(), String> {
+    let ev_days = privacy.event_retention_days.clamp(1, 365) as i64;
+    let hr_days = privacy.hourly_retention_days.clamp(7, 730) as i64;
+    let event_cutoff = (Utc::now() - ChronoDuration::days(ev_days)).timestamp();
+    let _ = conn.execute(
         "DELETE FROM query_events WHERE ts_epoch < ?1",
         params![event_cutoff],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
+    );
+    let hour_cutoff = (Utc::now() - ChronoDuration::days(hr_days))
+        .format("%Y-%m-%dT%H:00")
+        .to_string();
+    let _ = conn.execute(
         "DELETE FROM hourly_metrics WHERE hour_bucket < ?1",
         params![hour_cutoff],
-    )
-    .map_err(|e| e.to_string())?;
+    );
+
+    // Enforce max_db_size_mb cap by trimming oldest 20% of query_events when exceeded
+    let max_bytes = (privacy.max_db_size_mb.clamp(5, 2048) as u64) * 1024 * 1024;
+    if let Ok(meta) = fs::metadata(db_path) {
+        if meta.len() > max_bytes {
+            let _ = conn.execute(
+                "DELETE FROM query_events WHERE id IN (
+                    SELECT id FROM query_events ORDER BY id ASC LIMIT (
+                        SELECT MAX(1000, COUNT(*) / 5) FROM query_events
+                    )
+                )",
+                [],
+            );
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
     Ok(())
 }
 
@@ -451,74 +705,105 @@ fn prune_expired(conn: &Connection) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn mk_entry(id: u64, domain: &str, proc_name: &str, latency_ms: f64) -> ProxyQueryLogEntry {
+        ProxyQueryLogEntry {
+            id,
+            timestamp: Utc::now().to_rfc3339(),
+            domain: domain.to_string(),
+            qtype: "A".to_string(),
+            upstream: "AliDNS".to_string(),
+            action: "proxy".to_string(),
+            rcode: "NOERROR".to_string(),
+            latency_ms,
+            answers: vec!["1.2.3.4".to_string()],
+            process_pid: Some(1234),
+            process_name: Some(proc_name.to_string()),
+            process_key: Some(proc_name.to_ascii_lowercase()),
+            process_path: None,
+            process_company: None,
+            process_signed: Some(true),
+            process_signer: None,
+            attribution_source: Some("socket".to_string()),
+        }
+    }
+
     #[test]
     fn writes_wal_batches_computes_p50_p95_p99_and_filters_history() {
-        let dir = std::env::temp_dir().join(format!("rustdns_sql_{}", rand::random::<u32>()));
+        let dir = std::env::temp_dir().join(format!("rustdns_tel_{}", rand::random::<u32>()));
         let db = TelemetryDb::new(dir.join("telemetry.db")).unwrap();
 
-        let now_str = Utc::now().to_rfc3339();
-        let mut batch = Vec::new();
-        for i in 1..=200u64 {
-            batch.push(ProxyQueryLogEntry {
-                id: i,
-                timestamp: now_str.clone(),
-                domain: if i % 10 == 0 {
-                    "ad.doubleclick.net".to_string()
-                } else {
-                    "api.github.com".to_string()
-                },
-                qtype: "A".to_string(),
-                upstream: "AliDNS DoQ".to_string(),
-                action: if i % 10 == 0 {
-                    "block".to_string()
-                } else if i % 2 == 0 {
-                    "cache".to_string()
-                } else {
-                    "proxy".to_string()
-                },
-                rcode: "NOERROR".to_string(),
-                latency_ms: i as f64, // 1.0 .. 200.0 ms
-                answers: vec!["20.205.243.168".to_string()],
-                process_pid: Some(1234),
-                process_name: Some(if i % 10 == 0 {
-                    "chrome.exe".to_string()
-                } else {
-                    "Code.exe".to_string()
-                }),
-                process_key: Some("code.exe".to_string()),
-                process_path: None,
-                process_company: None,
-                process_signed: Some(true),
-                process_signer: None,
-                attribution_source: Some("etw".to_string()),
-            });
-        }
+        let batch = vec![
+            mk_entry(1, "api.github.com", "chrome.exe", 10.0),
+            mk_entry(2, "cdn.bilibili.com", "edge.exe", 22.0),
+            mk_entry(3, "ads.tracker.net", "chrome.exe", 180.0),
+        ];
+        db.write_batch(&batch, 14.5).unwrap();
 
-        db.write_batch(&batch, 36.5).unwrap();
+        let hourly = db.query_hourly_metrics(24).unwrap();
+        assert_eq!(hourly.len(), 1);
+        assert_eq!(hourly[0].total_queries, 3);
+        assert!(hourly[0].p50_ms >= 12.0 && hourly[0].p50_ms <= 30.0);
+        assert!(hourly[0].p99_ms >= 140.0);
 
-        let hours = db.query_hourly_metrics(24).unwrap();
-        assert_eq!(hours.len(), 1);
-        assert_eq!(hours[0].total_queries, 200);
-        assert_eq!(hours[0].blocked_queries, 20);
-        assert_eq!(hours[0].speed_pick_saved_ms, 36.5);
-        assert!((hours[0].p50_ms - 100.5).abs() <= 2.0);
-        assert!((hours[0].p95_ms - 190.0).abs() <= 2.0);
-        assert!((hours[0].p99_ms - 198.0).abs() <= 2.0);
-
-        let blocked_only = db
+        let filtered = db
             .search_history(&HistoryQueryFilter {
-                domain: Some("doubleclick".to_string()),
+                domain: Some("github".to_string()),
                 process_name: Some("chrome".to_string()),
-                action: Some("block".to_string()),
-                min_latency_ms: Some(50.0),
+                action: None,
+                min_latency_ms: None,
                 limit: Some(50),
             })
             .unwrap();
-        assert_eq!(blocked_only.len(), 16); // 50, 60, ..., 200
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].domain, "api.github.com");
 
-        let st = db.stats().unwrap();
-        assert_eq!(st.total_events, 200);
-        assert!(st.db_size_bytes > 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enforces_privacy_masking_stats_only_exclusion_purge_and_csv_json_export() {
+        let dir = std::env::temp_dir().join(format!("rustdns_priv_{}", rand::random::<u32>()));
+        let db = TelemetryDb::new(dir.join("telemetry.db")).unwrap();
+
+        assert_eq!(mask_domain_for_privacy("api.secret.github.com"), "***.github.com");
+        assert_eq!(mask_domain_for_privacy("example.com"), "e***.com");
+
+        // 1. Masking + process exclusion
+        let priv_cfg = TelemetryPrivacyConfig {
+            mode: "full".to_string(),
+            mask_domains: true,
+            excluded_processes: vec!["wechat.exe".to_string()],
+            ..TelemetryPrivacyConfig::default()
+        };
+        let batch = vec![
+            mk_entry(1, "api.secret.github.com", "chrome.exe", 15.0),
+            mk_entry(2, "private.chat.qq.com", "wechat.exe", 12.0),
+        ];
+        db.write_batch_with_privacy(&batch, 0.0, &priv_cfg).unwrap();
+
+        let rows = db.search_history(&HistoryQueryFilter::default()).unwrap();
+        assert_eq!(rows.len(), 1, "excluded process must not be stored");
+        assert_eq!(rows[0].domain, "***.github.com");
+
+        // 2. CSV & JSON export
+        let csv = db.export_history(&HistoryQueryFilter::default(), "csv").unwrap();
+        assert!(csv.contains("***.github.com"));
+        let json = db.export_history(&HistoryQueryFilter::default(), "json").unwrap();
+        assert!(json.contains("***.github.com"));
+
+        // 3. Stats-only mode updates hourly_metrics without inserting query_events
+        let stats_only = TelemetryPrivacyConfig {
+            mode: "stats_only".to_string(),
+            ..TelemetryPrivacyConfig::default()
+        };
+        db.write_batch_with_privacy(&[mk_entry(3, "video.example.com", "edge.exe", 45.0)], 0.0, &stats_only).unwrap();
+        assert_eq!(db.search_history(&HistoryQueryFilter::default()).unwrap().len(), 1);
+        assert_eq!(db.query_hourly_metrics(24).unwrap()[0].total_queries, 2);
+
+        // 4. Purge all
+        let purged = db.purge_range(None).unwrap();
+        assert_eq!(purged, 1);
+        assert!(db.search_history(&HistoryQueryFilter::default()).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -8,7 +8,7 @@ import { DiagnosticsView } from "./components/DiagnosticsView";
 import { HostsView } from "./components/HostsView";
 import { PresetsView } from "./components/PresetsView";
 import { ProxyView } from "./components/ProxyView";
-import { SafeApplyBar, type SafeApplySession } from "./components/SafeApplyBar";
+import { SafeApplyBar } from "./components/SafeApplyBar";
 import { SecurityView } from "./components/SecurityView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type NavTab } from "./components/Sidebar";
@@ -21,6 +21,7 @@ import {
 } from "./components/Toast";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
+import { scorePreset } from "./lib/scoring";
 import type {
   AdapterInfo,
   AlertDispatchRecord,
@@ -43,9 +44,12 @@ import type {
   NetworkContextSnapshot,
   NetworkRule,
   PortCheckResult,
+  PresetStabilityRecord,
   ProxyCoexistConfig,
   ProxyCoexistStatus,
   ProxyQueryLogEntry,
+  RecommendMode,
+  SafeApplyStateEvent,
   SecurityEvent,
   SystemEnvInfo,
   TelemetryDbStats,
@@ -189,7 +193,12 @@ export function App() {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [applying, setApplying] = useState(false);
   const [safeApplySession, setSafeApplySession] =
-    useState<SafeApplySession | null>(null);
+    useState<SafeApplyStateEvent | null>(null);
+  const [stabilityMap, setStabilityMap] = useState<
+    Record<string, PresetStabilityRecord>
+  >({});
+  const [recommendMode, setRecommendMode] =
+    useState<RecommendMode>("balanced");
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const toastSeq = useRef(1);
@@ -308,6 +317,8 @@ export function App() {
           tStats,
           aHistory,
           cStatus,
+          stabMap,
+          saState,
         ] = await Promise.all([
           api.getSystemEnv(),
           api.getSettings(),
@@ -328,6 +339,8 @@ export function App() {
           api.getTelemetryDbStats(),
           api.getAlertHistory(),
           api.getProxyCoexistStatus(),
+          api.getBenchmarkStability(),
+          api.getSafeApplyState(),
         ]);
         if (!active) return;
         setEnv(sysEnv);
@@ -349,6 +362,8 @@ export function App() {
         setTelemetryStats(tStats);
         setAlertHistory(aHistory);
         setCoexistStatus(cStatus);
+        setStabilityMap(stabMap);
+        if (saState) setSafeApplySession(saState);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
       }
@@ -507,6 +522,19 @@ export function App() {
       })
     );
 
+    track(
+      api.onSafeApplyState((evt) => {
+        if (evt.phase === "kept" || evt.phase === "rolled_back") {
+          setSafeApplySession(null);
+          void loadAdapters();
+          void api.listSnapshots().then(setSnapshots);
+          void api.getLocalProxyStatus().then(setProxyStatus);
+        } else {
+          setSafeApplySession(evt);
+        }
+      })
+    );
+
     return () => {
       disposed = true;
       for (const fn of unlisteners) {
@@ -589,17 +617,11 @@ export function App() {
           await loadAdapters();
           const snaps = await api.listSnapshots();
           setSnapshots(snaps);
-          const undoId = outcome.snapshotId ?? snaps[0]?.id ?? null;
+          void api.getLocalProxyStatus().then(setProxyStatus);
+          // Strictly bind undo to THIS operation's snapshot (never fall back to unrelated snaps[0])
+          const undoId = outcome.snapshotId ?? null;
 
-          if (settings.safeApplyEnabled && undoId) {
-            setSafeApplySession({
-              label: req.label,
-              adapterName: req.adapterName,
-              snapshotId: undoId,
-              targetIp: req.ipv4Primary ?? req.ipv6Primary,
-              dohUrl: req.dohUrl,
-            });
-          } else {
+          if (!settings.safeApplyEnabled) {
             pushToast(
               "ok",
               outcome.message,
@@ -630,41 +652,38 @@ export function App() {
     ]
   );
 
-  const handleVerifySafeApply = useCallback(
-    (targetIp: string | null, dohUrl: string | null) =>
-      api.verifyDnsConnectivity(targetIp, dohUrl, []),
-    []
-  );
-
-  const handleKeepSafeApply = useCallback(() => {
-    if (safeApplySession) {
-      pushToast("ok", `已确认保留「${safeApplySession.label}」DNS 配置`);
-    }
-    setSafeApplySession(null);
-  }, [safeApplySession, pushToast]);
-
-  const handleRollbackSafeApply = useCallback(
-    async (reason: "user" | "timeout" | "probe_failed") => {
-      const current = safeApplySession;
-      setSafeApplySession(null);
-      if (!current) return;
+  const handleKeepSafeApply = useCallback(
+    async (sessionId: string) => {
       try {
-        const outcome = await api.rollbackSnapshot(current.snapshotId);
-        if (outcome.ok) {
-          await loadAdapters();
-        }
-        const reasonMsg =
-          reason === "probe_failed"
-            ? `新 DNS「${current.label}」连通性探活失败，已自动回滚至切换前配置`
-            : reason === "timeout"
-            ? `15 秒未确认保留，已自动回滚至切换前配置`
-            : `已手动回滚至切换前配置`;
-        pushToast(reason === "probe_failed" ? "err" : "info", reasonMsg);
+        const out = await api.confirmSafeApply(sessionId);
+        setSafeApplySession(null);
+        pushToast(out.ok ? "ok" : "err", out.message);
+        void api.getLocalProxyStatus().then(setProxyStatus);
       } catch (e) {
-        pushToast("err", `自动回滚失败：${String(e)}`);
+        pushToast("err", `确认保留失败：${String(e)}`);
       }
     },
-    [safeApplySession, loadAdapters, pushToast]
+    [pushToast]
+  );
+
+  const handleRollbackSafeApply = useCallback(
+    async (sessionId: string) => {
+      try {
+        const out = await api.rollbackSafeApply(
+          sessionId,
+          "已手动回滚至切换前配置"
+        );
+        setSafeApplySession(null);
+        if (out.ok) {
+          await loadAdapters();
+          void api.getLocalProxyStatus().then(setProxyStatus);
+        }
+        pushToast(out.ok ? "info" : "err", out.message);
+      } catch (e) {
+        pushToast("err", `回滚失败：${String(e)}`);
+      }
+    },
+    [loadAdapters, pushToast]
   );
 
   const handleToggleFavorite = useCallback(
@@ -699,8 +718,45 @@ export function App() {
   );
 
   const handleApplyPreset = useCallback(
-    (preset: DnsPreset) => {
+    async (preset: DnsPreset) => {
       if (!currentAdapter) return;
+      if (env && !env.isAdmin) {
+        pushToast("info", "修改网卡 DNS 需要管理员权限", {
+          label: "立即提权重启",
+          onClick: () => void handleElevate(),
+        });
+        return;
+      }
+
+      const needsSmartProxyRoute =
+        preset.protocol === "dot" ||
+        preset.protocol === "doq" ||
+        preset.protocol === "tcp" ||
+        (preset.protocol === "doh" && !(env?.dohSupported ?? false));
+
+      if (needsSmartProxyRoute) {
+        setApplying(true);
+        try {
+          const outcome = await api.applyPresetSmart(
+            currentAdapter.name,
+            preset.id
+          );
+          if (outcome.ok) {
+            await loadAdapters();
+            setProxyStatus(await api.getLocalProxyStatus());
+            setSnapshots(await api.listSnapshots());
+            pushToast("ok", outcome.message);
+          } else {
+            pushToast("err", outcome.message);
+          }
+        } catch (e) {
+          pushToast("err", `应用预设失败：${String(e)}`);
+        } finally {
+          setApplying(false);
+        }
+        return;
+      }
+
       const isPureIpv6 = preset.primary.includes(":");
       const hasIpv6Target = isPureIpv6 || Boolean(preset.ipv6Primary);
       const isDoh = preset.protocol === "doh" && Boolean(preset.dohUrl);
@@ -723,24 +779,36 @@ export function App() {
       };
       void handleApplyRequest(req);
     },
-    [currentAdapter, handleApplyRequest, settings.dohAllowFallback]
+    [
+      currentAdapter,
+      env,
+      handleApplyRequest,
+      handleElevate,
+      loadAdapters,
+      pushToast,
+      settings.dohAllowFallback,
+    ]
   );
 
   const handleApplyFastest = useCallback(() => {
-    const best = presets
-      .filter(
-        (p) =>
-          results[p.id]?.avgMs !== null && results[p.id]?.avgMs !== undefined
-      )
-      .sort(
-        (a, b) => (results[a.id].avgMs ?? 9999) - (results[b.id].avgMs ?? 9999)
-      )[0];
+    const scored = presets
+      .map((p) => {
+        const r = results[p.id];
+        if (!r) return null;
+        return {
+          preset: p,
+          score: scorePreset(p, r, stabilityMap[p.id], recommendMode),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null && x.score.eligible)
+      .sort((a, b) => b.score.totalScore - a.score.totalScore);
+    const best = scored[0]?.preset;
     if (best) {
       handleApplyPreset(best);
     } else {
-      pushToast("info", "请先运行测速，再应用最优 DNS");
+      pushToast("info", "请先运行测速，再应用智能推荐 DNS");
     }
-  }, [presets, results, handleApplyPreset, pushToast]);
+  }, [presets, results, stabilityMap, recommendMode, handleApplyPreset, pushToast]);
 
   const handleResetDhcp = useCallback(async () => {
     if (!currentAdapter) return;
@@ -974,8 +1042,13 @@ export function App() {
             dict={dict}
             env={env}
             adapter={currentAdapter}
+            proxyStatus={proxyStatus}
+            dohAllowFallback={settings.dohAllowFallback}
             presets={presets}
             results={results}
+            stabilityMap={stabilityMap}
+            recommendMode={recommendMode}
+            onChangeRecommendMode={setRecommendMode}
             benchmarkConfig={settings.benchmark}
             favoriteIds={settings.favoriteIds}
             onToggleFavorite={handleToggleFavorite}
@@ -1786,7 +1859,6 @@ export function App() {
 
       <SafeApplyBar
         session={safeApplySession}
-        onVerify={handleVerifySafeApply}
         onKeep={handleKeepSafeApply}
         onRollback={handleRollbackSafeApply}
       />

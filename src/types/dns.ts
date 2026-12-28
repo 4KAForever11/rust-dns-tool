@@ -75,6 +75,33 @@ export interface BenchmarkProgressEvent {
   result: BenchmarkResult;
 }
 
+export type RecommendMode = "balanced" | "gaming" | "video" | "dev" | "privacy";
+
+export interface PresetStabilityRecord {
+  presetId: string;
+  samples: number;
+  stabilityScore: number;
+  emaLatencyMs: number | null;
+  lastUpdated: string;
+}
+
+export interface PresetScoreBreakdown {
+  latency: number;
+  success: number;
+  cdn: number;
+  jitter: number;
+  stability: number;
+}
+
+export interface PresetScore {
+  presetId: string;
+  totalScore: number;
+  eligible: boolean;
+  disqualifyReason: string | null;
+  breakdown: PresetScoreBreakdown;
+  summary: string;
+}
+
 export interface ConnectivityProbeItem {
   domain: string;
   ok: boolean;
@@ -89,6 +116,27 @@ export interface ConnectivityCheckResult {
   total: number;
   avgMs: number | null;
   probes: ConnectivityProbeItem[];
+  directDnsOk?: boolean;
+  systemResolveOk?: boolean;
+  ipv4Ok?: boolean;
+  ipv6Ok?: boolean;
+  httpsOk?: boolean;
+  httpsLatencyMs?: number | null;
+  grade?: string;
+  summary?: string;
+}
+
+export interface SafeApplyStateEvent {
+  sessionId: string;
+  phase: "probing" | "confirming" | "rolling_back" | "kept" | "rolled_back" | "recovered";
+  adapterName: string;
+  label: string;
+  snapshotId: string;
+  secondsLeft: number;
+  totalSeconds: number;
+  probeResult: ConnectivityCheckResult | null;
+  message: string | null;
+  wasLocalProxyRunning: boolean;
 }
 
 export interface AdapterInfo {
@@ -550,6 +598,15 @@ export interface HistoryQueryFilter {
   limit?: number | null;
 }
 
+export interface TelemetryPrivacyConfig {
+  mode: "full" | "stats_only" | "disabled" | string;
+  eventRetentionDays: number;
+  hourlyRetentionDays: number;
+  maskDomains: boolean;
+  excludedProcesses: string[];
+  maxDbSizeMb: number;
+}
+
 export interface TelemetryDbStats {
   dbPath: string;
   dbSizeBytes: number;
@@ -557,6 +614,7 @@ export interface TelemetryDbStats {
   totalHours: number;
   eventRetentionDays: number;
   hourlyRetentionDays: number;
+  privacy?: TelemetryPrivacyConfig;
 }
 
 export interface AlertDispatchRecord {
@@ -660,6 +718,19 @@ export interface AppDomainStat {
   blocked: number;
   lastAction: string;
   lastSeenAt: string;
+  firstSeenAt?: string;
+  isNewDomain?: boolean;
+  attributionSource?: string;
+}
+
+export interface AppTimelineEvent {
+  timestamp: string;
+  domain: string;
+  action: string;
+  source: string;
+  confidence: string;
+  latencyMs: number | null;
+  isNewDomain: boolean;
 }
 
 export interface AppProcessPolicy {
@@ -682,14 +753,20 @@ export interface AppProcessSummary {
   iconDataUrl: string | null;
   recentPids: number[];
   totalQueries: number;
+  measuredQueries?: number;
+  observedEvents?: number;
   blockedQueries: number;
   cacheHits: number;
   errorQueries: number;
   etwAttributed: number;
   socketAttributed: number;
   avgLatencyMs: number;
+  hasMeasuredLatency?: boolean;
+  confidence?: "high" | "medium" | "low" | string;
+  newDomainCount?: number;
   lastSeenAt: string;
   topDomains: AppDomainStat[];
+  recentTimeline?: AppTimelineEvent[];
   policy: AppProcessPolicy;
 }
 

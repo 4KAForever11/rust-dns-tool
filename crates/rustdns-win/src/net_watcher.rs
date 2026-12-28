@@ -409,28 +409,45 @@ pub fn evaluate_and_execute_rules(
             store.add_snapshot(snap)?;
         }
 
-        // 5. Execute DNS switch via zero-console Win32 SetInterfaceDnsSettings
+        // 5. Execute DNS switch via unified dns_switch engine (consistent with GUI/Tray/CLI)
         match rule.action.kind {
-            ActionKind::EnableLocalProxy => windows_net::apply_dns(&ApplyDnsRequest {
-                adapter_name: adapter.name.clone(),
-                ipv4_primary: Some("127.0.0.1".into()),
-                ipv4_secondary: None,
-                ipv6_primary: None,
-                ipv6_secondary: None,
-                ipv4_reset_dhcp: false,
-                ipv6_reset_dhcp: false,
-                doh_url: None,
-                doh_allow_fallback: None,
-                clear_doh_ips: adapter.ipv4_dns.clone(),
-                label: "本地 DNS 代理 (IPv4)".into(),
-            }),
-            ActionKind::ResetDhcp => windows_net::reset_dns(&adapter.name),
+            ActionKind::EnableLocalProxy => crate::dns_switch::execute_dns_switch(
+                store,
+                &ApplyDnsRequest {
+                    adapter_name: adapter.name.clone(),
+                    ipv4_primary: Some("127.0.0.1".into()),
+                    ipv4_secondary: None,
+                    ipv6_primary: None,
+                    ipv6_secondary: None,
+                    ipv4_reset_dhcp: false,
+                    ipv6_reset_dhcp: false,
+                    doh_url: None,
+                    doh_allow_fallback: None,
+                    clear_doh_ips: adapter.ipv4_dns.clone(),
+                    label: "本地 DNS 代理 (IPv4)".into(),
+                },
+                false,
+                false,
+                settings.auto_flush_cache,
+            ),
+            ActionKind::ResetDhcp => crate::dns_switch::execute_dns_reset(
+                store,
+                &adapter.name,
+                false,
+                settings.auto_flush_cache,
+            ),
             ActionKind::ApplyPreset => {
                 let pid = rule.action.preset_id.as_deref().unwrap_or("");
                 if let Some(preset) = presets.iter().find(|p| p.id == pid) {
                     let req =
                         build_preset_apply_request(adapter, preset, settings.doh_allow_fallback);
-                    windows_net::apply_dns(&req)
+                    crate::dns_switch::execute_dns_switch(
+                        store,
+                        &req,
+                        false,
+                        false,
+                        settings.auto_flush_cache,
+                    )
                 } else {
                     Err(format!("规则关联的预设 ({}) 不存在", pid))
                 }
@@ -440,9 +457,6 @@ pub fn evaluate_and_execute_rules(
 
     match result {
         Ok(outcome) if outcome.ok => {
-            if settings.auto_flush_cache {
-                let _ = windows_net::flush_dns_cache();
-            }
             if let Ok(mut g) = dedup_key_state.lock() {
                 *g = Some(format!("ok:{}:{}", rule.id, iface.adapter_guid));
             }

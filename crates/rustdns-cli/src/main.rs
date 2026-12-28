@@ -1,10 +1,9 @@
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use rustdns_core::benchmark::{run_benchmark_batch, scenario_domains};
 use rustdns_core::diagnostics::{compare_resolvers, lookup_domain};
 use rustdns_core::models::{
     AdapterInfo, ApplyDnsRequest, BenchmarkConfig, BenchmarkResult, DnsPreset, DnsProtocol,
-    DnsSnapshot, HostsGroupKind, RecordType,
+    HostsGroupKind, RecordType,
 };
 use rustdns_core::presets::AppStore;
 use rustdns_proxy::LocalProxyManager;
@@ -319,29 +318,6 @@ fn print_json<T: serde::Serialize>(val: &T) {
     }
 }
 
-fn save_backup_snapshot(store: &AppStore, adapter: &AdapterInfo, reason: String, target: Option<String>) {
-    let (doh_enabled, doh_url) =
-        windows_net::detect_adapter_doh_state(&adapter.guid, &adapter.ipv4_dns, &adapter.ipv6_dns);
-    let (native_v4, native_v6) = windows_net::capture_native_interface_backup(&adapter.guid);
-    let snap = DnsSnapshot {
-        id: format!("snap-cli-{:08x}", rand::random::<u32>()),
-        created_at: Utc::now().to_rfc3339(),
-        adapter_name: adapter.name.clone(),
-        adapter_guid: Some(adapter.guid.clone()),
-        reason,
-        ipv4_mode: adapter.ipv4_dns_mode,
-        ipv4_dns: adapter.ipv4_dns.clone(),
-        ipv6_mode: adapter.ipv6_dns_mode,
-        ipv6_dns: adapter.ipv6_dns.clone(),
-        doh_enabled,
-        doh_url,
-        target_summary: target,
-        native_v4,
-        native_v6,
-    };
-    let _ = store.add_snapshot(snap);
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -614,19 +590,13 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
                 ));
             };
 
-            if !no_backup {
-                save_backup_snapshot(
-                    &store,
-                    &chosen_adapter,
-                    format!("CLI 切换至 {} 前自动备份", req.label),
-                    Some(req.label.clone()),
-                );
-            }
-
-            let outcome = windows_net::apply_dns(&req)?;
-            if outcome.ok {
-                let _ = windows_net::flush_dns_cache();
-            }
+            let outcome = rustdns_win::dns_switch::execute_dns_switch(
+                &store,
+                &req,
+                !no_backup,
+                false,
+                true,
+            )?;
             if as_json {
                 print_json(&outcome);
             } else {
@@ -646,16 +616,12 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
             }
             let adapters = windows_net::list_adapters()?;
             let chosen_adapter = pick_adapter(&adapters, adapter.as_deref())?;
-            save_backup_snapshot(
+            let outcome = rustdns_win::dns_switch::execute_dns_reset(
                 &store,
-                &chosen_adapter,
-                "CLI 恢复 DHCP 前自动备份".to_string(),
-                Some("DHCP 自动获取".to_string()),
-            );
-            let outcome = windows_net::reset_dns(&chosen_adapter.name)?;
-            if outcome.ok {
-                let _ = windows_net::flush_dns_cache();
-            }
+                &chosen_adapter.name,
+                true,
+                true,
+            )?;
             if as_json {
                 print_json(&outcome);
             } else {

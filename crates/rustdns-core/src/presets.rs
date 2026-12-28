@@ -757,6 +757,41 @@ impl AppStore {
         self.base_dir.join("automation_logs.json")
     }
 
+    fn stability_path(&self) -> PathBuf {
+        self.base_dir.join("benchmark_stability.json")
+    }
+
+    pub fn load_stability_history(
+        &self,
+    ) -> HashMap<String, crate::models::PresetStabilityRecord> {
+        fs::read_to_string(self.stability_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn record_benchmark_stability(
+        &self,
+        results: &[BenchmarkResult],
+    ) -> HashMap<String, crate::models::PresetStabilityRecord> {
+        let mut map = self.load_stability_history();
+        let now = chrono::Utc::now().to_rfc3339();
+        for res in results {
+            let updated = crate::scoring::update_stability_record(
+                map.get(&res.preset_id),
+                res,
+                &now,
+            );
+            map.insert(res.preset_id.clone(), updated);
+        }
+        if self.ensure_dir().is_ok() {
+            if let Ok(data) = serde_json::to_string_pretty(&map) {
+                let _ = fs::write(self.stability_path(), data);
+            }
+        }
+        map
+    }
+
     pub fn list_all_presets(&self) -> Vec<DnsPreset> {
         let mut all = builtin_presets();
         all.extend(self.load_custom_presets());

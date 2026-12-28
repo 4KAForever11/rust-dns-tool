@@ -16,9 +16,12 @@ pub use rustdns_win::process_info;
 pub use rustdns_win::proxy_coexist;
 
 use alerting::{AlertDispatcher, NativeNotifyCallback};
+use arc_swap::ArcSwap;
 use cache::{CacheLookup, OptimisticDnsCache};
 use chrono::Utc;
 use dashmap::DashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use etw_dns::{AttributedProcess, DnsProcessCorrelator};
 use health::UpstreamHealthTracker;
 use packet::{
@@ -37,11 +40,11 @@ use rustdns_core::dns_protocol::query_udp;
 use rustdns_core::mirror;
 use rustdns_core::models::{
     AlertDispatchRecord, AntiLeakStatus, AppDomainStat, AppProcessPolicy, AppProcessSummary,
-    ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, EtwTelemetry,
-    HistoryQueryFilter, HourlyMetricPoint, LocalProxyConfig, LocalProxyStatus, OperationOutcome,
-    PortCheckResult, ProcessProfile, ProxyActiveLock, ProxyCoexistStatus, ProxyQueryLogEntry,
-    ProxyStats, RecordType, RuleEngineStats, SecurityEvent, SpeedPickMode, TelemetryDbStats,
-    UpstreamHealthSummary,
+    AppTimelineEvent, ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol,
+    DnsSnapshot, EtwTelemetry, HistoryQueryFilter, HourlyMetricPoint, LocalProxyConfig,
+    LocalProxyStatus, OperationOutcome, PortCheckResult, ProcessProfile, ProxyActiveLock,
+    ProxyCoexistStatus, ProxyQueryLogEntry, ProxyStats, RecordType, RuleEngineStats, SecurityEvent,
+    SpeedPickMode, TelemetryDbStats, TelemetryPrivacyConfig, UpstreamHealthSummary,
 };
 use rustdns_core::presets::AppStore;
 use rustdns_win::{hosts_manager, windows_net};
@@ -166,14 +169,18 @@ struct AppTrafficBucket {
     profile: ProcessProfile,
     recent_pids: Vec<u32>,
     total_queries: u64,
+    measured_queries: u64,
+    observed_events: u64,
     blocked_queries: u64,
     cache_hits: u64,
     error_queries: u64,
     etw_attributed: u64,
     socket_attributed: u64,
     latency_sum_x10: u64,
+    new_domain_count: u64,
     last_seen_at: String,
     domains: HashMap<String, AppDomainStat>,
+    timeline: VecDeque<AppTimelineEvent>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -208,15 +215,89 @@ fn compute_live_coexist_runtime(store: &AppStore) -> LiveCoexistRuntime {
     }
 }
 
+/// Immutable read-only hot-path snapshot swapped atomically via `ArcSwap`.
+/// Eliminates all Mutex locking and full config/preset Vec cloning on every DNS query.
+struct ProxyHotSnapshot {
+    config: LocalProxyConfig,
+    presets: Vec<DnsPreset>,
+    primary: ResolvedUpstream,
+    secondary: Option<ResolvedUpstream>,
+    global: Option<ResolvedUpstream>,
+    coexist: LiveCoexistRuntime,
+    cache_namespace: u64,
+}
+
+fn resolve_upstreams_for_snapshot(
+    cfg: &LocalProxyConfig,
+    presets: &[DnsPreset],
+) -> (
+    ResolvedUpstream,
+    Option<ResolvedUpstream>,
+    Option<ResolvedUpstream>,
+) {
+    let fallback_primary = ResolvedUpstream {
+        label: "阿里 AliDNS DoH (DoH)".to_string(),
+        protocol: DnsProtocol::Doh,
+        ip: Some(IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5))),
+        doh_url: Some("https://dns.alidns.com/dns-query".to_string()),
+        sni: Some("dns.alidns.com".to_string()),
+    };
+    let primary = presets
+        .iter()
+        .find(|p| p.id == cfg.primary_preset_id)
+        .and_then(ResolvedUpstream::from_preset)
+        .unwrap_or(fallback_primary);
+    let secondary = cfg
+        .secondary_preset_id
+        .as_deref()
+        .and_then(|id| presets.iter().find(|p| p.id == id))
+        .and_then(ResolvedUpstream::from_preset);
+    let global = cfg
+        .global_preset_id
+        .as_deref()
+        .and_then(|id| presets.iter().find(|p| p.id == id))
+        .and_then(ResolvedUpstream::from_preset);
+    (primary, secondary, global)
+}
+
+fn compute_cache_namespace(cfg: &LocalProxyConfig, coexist: &LiveCoexistRuntime) -> u64 {
+    let mut h = DefaultHasher::new();
+    cfg.primary_preset_id.hash(&mut h);
+    cfg.secondary_preset_id.hash(&mut h);
+    cfg.global_preset_id.hash(&mut h);
+    cfg.enable_geo_split.hash(&mut h);
+    coexist.force_geo_split.hash(&mut h);
+    coexist.proxy_global_doh.hash(&mut h);
+    coexist.system_proxy.hash(&mut h);
+    coexist.hosts_suspended.hash(&mut h);
+    h.finish()
+}
+
+fn build_hot_snapshot(
+    config: LocalProxyConfig,
+    presets: Vec<DnsPreset>,
+    coexist: LiveCoexistRuntime,
+) -> Arc<ProxyHotSnapshot> {
+    let (primary, secondary, global) = resolve_upstreams_for_snapshot(&config, &presets);
+    let cache_namespace = compute_cache_namespace(&config, &coexist);
+    Arc::new(ProxyHotSnapshot {
+        config,
+        presets,
+        primary,
+        secondary,
+        global,
+        coexist,
+        cache_namespace,
+    })
+}
+
 struct LiveRuntime {
     store: AppStore,
-    config: Mutex<LocalProxyConfig>,
-    presets: Mutex<Vec<DnsPreset>>,
+    hot: Arc<ArcSwap<ProxyHotSnapshot>>,
     dhcp_upstream: Mutex<Option<ResolvedUpstream>>,
     hosts_text_cache: Mutex<(String, Instant)>,
     http_client: reqwest::Client,
     proxy_http_cache: Mutex<(Option<String>, Option<reqwest::Client>)>,
-    coexist_state: Mutex<LiveCoexistRuntime>,
     cache: Mutex<OptimisticDnsCache>,
     logs: Mutex<VecDeque<ProxyQueryLogEntry>>,
     pending_batch: Mutex<Vec<ProxyQueryLogEntry>>,
@@ -267,28 +348,32 @@ impl LiveRuntime {
         let hosts_raw = fs::read_to_string(hosts_manager::system_hosts_path()).unwrap_or_default();
         let compiled_rules = compile_combined_rule_engine(&store, &config);
         let speed_pick = Arc::new(SpeedPickEngine::new());
+        let coexist_initial = compute_live_coexist_runtime(&store);
+        let hot_snap = build_hot_snapshot(config, presets, coexist_initial);
+        let hot_arc = Arc::new(ArcSwap::new(hot_snap));
+        let mut initial_cache = OptimisticDnsCache::new();
+        initial_cache.switch_namespace(hot_arc.load().cache_namespace);
+
         let db_tx = if enable_db_writer {
             let sp_ref = Arc::clone(&speed_pick);
+            let hot_ref = Arc::clone(&hot_arc);
             Some(TelemetryDb::spawn_batch_writer(
                 telemetry_db_path(&store),
                 Arc::new(move || sp_ref.stats().1),
+                Arc::new(move || hot_ref.load().config.telemetry_privacy.clone()),
             ))
         } else {
             None
         };
 
-        let coexist_initial = compute_live_coexist_runtime(&store);
-
         Self {
             store,
-            config: Mutex::new(config),
-            presets: Mutex::new(presets),
+            hot: hot_arc,
             dhcp_upstream: Mutex::new(dhcp_up),
             hosts_text_cache: Mutex::new((hosts_raw, Instant::now())),
             http_client: build_doh_http_client_direct(3000),
             proxy_http_cache: Mutex::new((None, None)),
-            coexist_state: Mutex::new(coexist_initial),
-            cache: Mutex::new(OptimisticDnsCache::new()),
+            cache: Mutex::new(initial_cache),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             pending_batch: Mutex::new(Vec::with_capacity(64)),
             correlator,
@@ -351,7 +436,9 @@ impl LiveRuntime {
         }
 
         // Dispatch proactive alert with cooldown deduplication for high-severity events
-        if let Ok(cfg) = self.config.lock() {
+        {
+            let hot = self.hot.load();
+            let cfg = &hot.config;
             let should_alert = match kind {
                 "dga" | "tunnel" => cfg.alerts.alert_on_dga_tunnel,
                 "rebinding" => cfg.alerts.alert_on_rebinding,
@@ -402,15 +489,15 @@ impl LiveRuntime {
         attr: &AttributedProcess,
         domain: &str,
         action: &str,
-        latency_ms: f64,
+        measured_latency_ms: Option<f64>,
         timestamp: &str,
     ) {
         let key = attr.profile.process_key.clone();
-        let lat_x10 = (latency_ms * 10.0).round().max(0.0) as u64;
         let dom_norm = domain.to_ascii_lowercase();
         self.apps_dirty.store(true, Ordering::Relaxed);
+        let is_observed_only = measured_latency_ms.is_none();
         // Mark `(process_key, domain)` recently attributed so direct ETW callback doesn't double count
-        if action != "etw" && action != "system_proxy" {
+        if !is_observed_only {
             if self.etw_direct_dedup.len() > 4096 {
                 let cutoff = Instant::now() - Duration::from_secs(5);
                 self.etw_direct_dedup.retain(|_, ts| *ts >= cutoff);
@@ -424,20 +511,38 @@ impl LiveRuntime {
                 profile: attr.profile.clone(),
                 recent_pids: vec![attr.profile.pid],
                 total_queries: 0,
+                measured_queries: 0,
+                observed_events: 0,
                 blocked_queries: 0,
                 cache_hits: 0,
                 error_queries: 0,
                 etw_attributed: 0,
                 socket_attributed: 0,
                 latency_sum_x10: 0,
+                new_domain_count: 0,
                 last_seen_at: timestamp.to_string(),
                 domains: HashMap::new(),
+                timeline: VecDeque::with_capacity(32),
             })
         });
 
+        let (source_label, confidence) = match (action, attr.source, is_observed_only) {
+            ("system_proxy", _, _) => ("system_proxy", "low"),
+            (_, "socket", false) => ("socket", "high"),
+            (_, "etw", false) => ("etw", "high"),
+            (_, "etw", true) => ("etw_observed", "medium"),
+            _ => (attr.source, "medium"),
+        };
+
         if let Ok(mut b) = bucket_ref.lock() {
             b.total_queries += 1;
-            b.latency_sum_x10 += lat_x10;
+            if let Some(lat) = measured_latency_ms {
+                b.measured_queries += 1;
+                let lat_x10 = (lat * 10.0).round().max(0.0) as u64;
+                b.latency_sum_x10 += lat_x10;
+            } else {
+                b.observed_events += 1;
+            }
             b.last_seen_at = timestamp.to_string();
             if !b.recent_pids.contains(&attr.profile.pid) {
                 if b.recent_pids.len() >= 8 {
@@ -457,22 +562,29 @@ impl LiveRuntime {
                 _ => {}
             }
             // Keep domain stats bounded at 256 per process
-            if b.domains.len() >= 256 && !b.domains.contains_key(&dom_norm) {
-                if let Some(evict_key) = b
-                    .domains
-                    .iter()
-                    .min_by_key(|(_, st)| st.queries)
-                    .map(|(k, _)| k.clone())
-                {
-                    b.domains.remove(&evict_key);
+            let is_new = !b.domains.contains_key(&dom_norm);
+            if is_new {
+                b.new_domain_count += 1;
+                if b.domains.len() >= 256 {
+                    if let Some(evict_key) = b
+                        .domains
+                        .iter()
+                        .min_by_key(|(_, st)| st.queries)
+                        .map(|(k, _)| k.clone())
+                    {
+                        b.domains.remove(&evict_key);
+                    }
                 }
             }
             let dstat = b.domains.entry(dom_norm.clone()).or_insert_with(|| AppDomainStat {
-                domain: dom_norm,
+                domain: dom_norm.clone(),
                 queries: 0,
                 blocked: 0,
                 last_action: action.to_string(),
                 last_seen_at: timestamp.to_string(),
+                first_seen_at: timestamp.to_string(),
+                is_new_domain: true,
+                attribution_source: source_label.to_string(),
             });
             dstat.queries += 1;
             if action == "block" {
@@ -480,6 +592,23 @@ impl LiveRuntime {
             }
             dstat.last_action = action.to_string();
             dstat.last_seen_at = timestamp.to_string();
+            dstat.attribution_source = source_label.to_string();
+            if dstat.queries > 3 {
+                dstat.is_new_domain = false;
+            }
+
+            if b.timeline.len() >= 30 {
+                b.timeline.pop_front();
+            }
+            b.timeline.push_back(AppTimelineEvent {
+                timestamp: timestamp.to_string(),
+                domain: dom_norm,
+                action: action.to_string(),
+                source: source_label.to_string(),
+                confidence: confidence.to_string(),
+                latency_ms: measured_latency_ms.map(round2),
+                is_new_domain: is_new,
+            });
         };
     }
 
@@ -533,7 +662,13 @@ impl LiveRuntime {
                 profile,
                 source: "etw",
             };
-            self.record_app_hit(&attr, &dom_norm, &backfilled_action, lat, &Utc::now().to_rfc3339());
+            self.record_app_hit(
+                &attr,
+                &dom_norm,
+                &backfilled_action,
+                Some(lat),
+                &Utc::now().to_rfc3339(),
+            );
             return;
         }
 
@@ -554,17 +689,14 @@ impl LiveRuntime {
             profile,
             source: "etw",
         };
-        self.record_app_hit(&attr, &dom_norm, "etw", 0.5, &Utc::now().to_rfc3339());
+        // Observed ETW cache hit: pass `None` latency so it NEVER pollutes measured average latency!
+        self.record_app_hit(&attr, &dom_norm, "etw", None, &Utc::now().to_rfc3339());
     }
 
     /// Observes active apps (Chrome, Edge, Steam, etc.) tunneling directly through the Windows
     /// System Proxy port (e.g. Clash Verge `127.0.0.1:7897`), ensuring they appear in App Profiles.
     fn poll_system_proxy_clients(&self) {
-        let proxy_url = self
-            .coexist_state
-            .lock()
-            .ok()
-            .and_then(|c| c.system_proxy.clone());
+        let proxy_url = self.hot.load().coexist.system_proxy.clone();
         let Some(url) = proxy_url else {
             return;
         };
@@ -589,11 +721,12 @@ impl LiveRuntime {
                     profile: prof,
                     source: "socket",
                 };
+                // Observed System Proxy TCP connection: pass `None` latency so it never pollutes avg!
                 self.record_app_hit(
                     &attr,
                     &label,
                     "system_proxy",
-                    0.2,
+                    None,
                     &Utc::now().to_rfc3339(),
                 );
             }
@@ -614,11 +747,20 @@ impl LiveRuntime {
                 top_domains.sort_by(|a, c| c.queries.cmp(&a.queries).then_with(|| a.domain.cmp(&c.domain)));
                 top_domains.truncate(15);
 
-                let avg_ms = if b.total_queries > 0 {
-                    ((b.latency_sum_x10 as f64 / 10.0) / (b.total_queries as f64) * 10.0).round()
+                let has_measured_latency = b.measured_queries > 0;
+                let avg_ms = if has_measured_latency {
+                    ((b.latency_sum_x10 as f64 / 10.0) / (b.measured_queries as f64) * 10.0)
+                        .round()
                         / 10.0
                 } else {
                     0.0
+                };
+                let confidence = if b.measured_queries > 0 {
+                    "high"
+                } else if b.etw_attributed > 0 {
+                    "medium"
+                } else {
+                    "low"
                 };
                 let key_low = b.profile.process_key.to_ascii_lowercase();
                 let policy = policies
@@ -637,14 +779,20 @@ impl LiveRuntime {
                     icon_data_url: b.profile.icon_data_url.clone(),
                     recent_pids: b.recent_pids.clone(),
                     total_queries: b.total_queries,
+                    measured_queries: b.measured_queries,
+                    observed_events: b.observed_events,
                     blocked_queries: b.blocked_queries,
                     cache_hits: b.cache_hits,
                     error_queries: b.error_queries,
                     etw_attributed: b.etw_attributed,
                     socket_attributed: b.socket_attributed,
                     avg_latency_ms: avg_ms,
+                    has_measured_latency,
+                    confidence: confidence.to_string(),
+                    new_domain_count: b.new_domain_count,
                     last_seen_at: b.last_seen_at.clone(),
                     top_domains,
+                    recent_timeline: b.timeline.iter().rev().cloned().collect(),
                     policy,
                 });
             }
@@ -672,7 +820,7 @@ impl LiveRuntime {
     ) -> ProxyQueryLogEntry {
         let timestamp = Utc::now().to_rfc3339();
         if let Some(a) = attr {
-            self.record_app_hit(a, &domain, action, latency_ms, &timestamp);
+            self.record_app_hit(a, &domain, action, Some(latency_ms), &timestamp);
         }
         ProxyQueryLogEntry {
             id: self.log_seq.fetch_add(1, Ordering::Relaxed),
@@ -745,44 +893,6 @@ impl LiveRuntime {
         }
     }
 
-    fn resolve_configured_upstreams(
-        &self,
-        cfg: &LocalProxyConfig,
-        presets: &[DnsPreset],
-    ) -> (
-        ResolvedUpstream,
-        Option<ResolvedUpstream>,
-        Option<ResolvedUpstream>,
-    ) {
-        let fallback_primary = ResolvedUpstream {
-            label: "阿里 AliDNS DoH (DoH)".to_string(),
-            protocol: DnsProtocol::Doh,
-            ip: Some(IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5))),
-            doh_url: Some("https://dns.alidns.com/dns-query".to_string()),
-            sni: Some("dns.alidns.com".to_string()),
-        };
-
-        let primary = presets
-            .iter()
-            .find(|p| p.id == cfg.primary_preset_id)
-            .and_then(ResolvedUpstream::from_preset)
-            .unwrap_or(fallback_primary);
-
-        let secondary = cfg
-            .secondary_preset_id
-            .as_deref()
-            .and_then(|id| presets.iter().find(|p| p.id == id))
-            .and_then(ResolvedUpstream::from_preset);
-
-        let global = cfg
-            .global_preset_id
-            .as_deref()
-            .and_then(|id| presets.iter().find(|p| p.id == id))
-            .and_then(ResolvedUpstream::from_preset);
-
-        (primary, secondary, global)
-    }
-
     fn lookup_hosts_ip(&self, domain: &str) -> Option<(IpAddr, String)> {
         let live_hosts = {
             let mut guard = self.hosts_text_cache.lock().ok()?;
@@ -819,16 +929,10 @@ impl LiveRuntime {
             .as_ref()
             .and_then(|a| self.policy_for_process(&a.profile.process_key));
 
-        let cfg = self
-            .config
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let presets = self
-            .presets
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        // Lock-free atomic read of hot-path config, presets, resolved upstreams, and coexist state
+        let hot = self.hot.load();
+        let cfg = &hot.config;
+        let presets = &hot.presets;
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
 
         let allow_block = app_policy.as_ref().map(|p| p.block_trackers).unwrap_or(true);
@@ -908,11 +1012,7 @@ impl LiveRuntime {
             return pkt;
         }
 
-        let hosts_suspended = self
-            .coexist_state
-            .lock()
-            .map(|c| c.hosts_suspended)
-            .unwrap_or(false);
+        let hosts_suspended = hot.coexist.hosts_suspended;
 
         if cfg.enable_hosts_override && !hosts_suspended && (query.qtype == 1 || query.qtype == 28) {
             if let Some((ip, grp_name)) = self.lookup_hosts_ip(&query.qname) {
@@ -975,12 +1075,15 @@ impl LiveRuntime {
                 .map(|p| p.prefer_speed_pick)
                 .unwrap_or(false);
 
-        // ── Stage 2: In-Memory Optimistic Cache (Fresh + Stale-While-Revalidate) ──
+        // ── Stage 2: In-Memory Optimistic Cache (Fresh + Hot-Domain Prefetch + Adaptive Stale Grace) ──
         if cfg.cache_enabled && custom_upstream_override.is_none() {
+            let upstream_degraded = !self.health.allow_request(&hot.primary.label);
+            let effective_grace =
+                OptimisticDnsCache::adaptive_stale_grace(cfg.stale_grace_secs, upstream_degraded);
             let lookup = self
                 .cache
                 .lock()
-                .map(|mut c| c.lookup(&query.qname, query.qtype, cfg.stale_grace_secs))
+                .map(|mut c| c.lookup(&query.qname, query.qtype, effective_grace))
                 .unwrap_or(CacheLookup::Miss);
 
             match lookup {
@@ -990,8 +1093,23 @@ impl LiveRuntime {
                     rcode_name,
                     mut answers,
                     mut upstream_label,
+                    should_prefetch_bg,
                 } => {
                     self.cache_hits.fetch_add(1, Ordering::Relaxed);
+                    if should_prefetch_bg {
+                        let rt_bg = Arc::clone(self);
+                        let q_bytes_bg = raw_query.to_vec();
+                        let dom_bg = query.qname.clone();
+                        let qt_bg = query.qtype;
+                        tokio::spawn(async move {
+                            let _ = rt_bg
+                                .resolve_via_upstream(&q_bytes_bg, &dom_bg, qt_bg, true, None)
+                                .await;
+                            if let Ok(mut c) = rt_bg.cache.lock() {
+                                c.finish_bg_refresh(&dom_bg, qt_bg);
+                            }
+                        });
+                    }
                     let mut resp =
                         rewrite_response_txid_and_ttl(&raw_wire, query.txid, elapsed_secs, None);
                     if cfg.speed_pick.enabled && (query.qtype == 1 || query.qtype == 28) {
@@ -1305,23 +1423,19 @@ impl LiveRuntime {
         is_bg_refresh: bool,
         custom_override: Option<ResolvedUpstream>,
     ) -> Result<UpstreamFlightResult, String> {
-        let cfg = self
-            .config
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let presets = self
-            .presets
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let hot = self.hot.load();
+        let cfg = &hot.config;
+        let presets = &hot.presets;
+        let coexist = &hot.coexist;
+        let primary = &hot.primary;
+        let secondary = &hot.secondary;
+        let global = &hot.global;
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
-        let coexist = self
-            .coexist_state
+        let query_epoch = self
+            .cache
             .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let (primary, secondary, global) = self.resolve_configured_upstreams(&cfg, &presets);
+            .map(|c| c.current_epoch())
+            .unwrap_or(1);
 
         let is_custom = custom_override.is_some();
         let route = if let Some(target) = custom_override {
@@ -1329,10 +1443,10 @@ impl LiveRuntime {
         } else {
             decide_upstream_route_ex(
                 domain,
-                &cfg,
-                &presets,
+                cfg,
+                presets,
                 dhcp_up.as_ref(),
-                &primary,
+                primary,
                 secondary.as_ref(),
                 global.as_ref(),
                 coexist.force_geo_split,
@@ -1373,7 +1487,7 @@ impl LiveRuntime {
                         // TLS/proxy hiccup, fall back to primary/secondary instead of returning SERVFAIL!
                         match forward_with_hedged_race(
                             &self.http_client,
-                            &primary,
+                            primary,
                             secondary.as_ref(),
                             cfg.hedged_enabled,
                             cfg.hedged_delay_ms,
@@ -1442,7 +1556,7 @@ impl LiveRuntime {
                     };
                     match forward_with_hedged_race(
                         &self.http_client,
-                        &primary,
+                        primary,
                         effective_sec,
                         cfg.hedged_enabled,
                         cfg.hedged_delay_ms,
@@ -1479,7 +1593,9 @@ impl LiveRuntime {
             && (rcode_name == "NOERROR" || rcode_name == "NXDOMAIN")
         {
             if let Ok(mut c) = self.cache.lock() {
-                c.insert(
+                // Epoch-checked write: discard stale pre-switch responses so they never pollute new cache!
+                c.insert_checked(
+                    query_epoch,
                     domain,
                     qtype,
                     raw_resp.clone(),
@@ -1554,20 +1670,21 @@ impl LocalProxyManager {
         let next = compute_live_coexist_runtime(&self.store);
         if let Ok(guard) = self.session.lock() {
             if let Some(sess) = guard.as_ref() {
-                let mut changed = false;
-                if let Ok(mut st) = sess.runtime.coexist_state.lock() {
-                    if st.hosts_suspended != next.hosts_suspended
-                        || st.force_geo_split != next.force_geo_split
-                        || st.proxy_global_doh != next.proxy_global_doh
-                        || st.system_proxy != next.system_proxy
-                    {
-                        changed = true;
-                        *st = next;
-                    }
-                }
+                let cur = sess.runtime.hot.load();
+                let changed = cur.coexist.hosts_suspended != next.hosts_suspended
+                    || cur.coexist.force_geo_split != next.force_geo_split
+                    || cur.coexist.proxy_global_doh != next.proxy_global_doh
+                    || cur.coexist.system_proxy != next.system_proxy;
                 if changed {
+                    let swapped = build_hot_snapshot(
+                        cur.config.clone(),
+                        cur.presets.clone(),
+                        next,
+                    );
+                    let new_ns = swapped.cache_namespace;
+                    sess.runtime.hot.store(swapped);
                     if let Ok(mut c) = sess.runtime.cache.lock() {
-                        c.clear();
+                        c.switch_namespace(new_ns);
                     }
                 }
             }
@@ -1683,8 +1800,35 @@ impl LocalProxyManager {
     }
 
     pub fn get_telemetry_db_stats(&self) -> Result<TelemetryDbStats, String> {
+        let cfg = load_proxy_config(&self.store);
         let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
-        db.stats()
+        db.stats_with_privacy(&cfg.telemetry_privacy)
+    }
+
+    pub fn update_telemetry_privacy(
+        &self,
+        privacy: TelemetryPrivacyConfig,
+    ) -> Result<TelemetryDbStats, String> {
+        let mut cfg = load_proxy_config(&self.store);
+        cfg.telemetry_privacy = privacy.clone();
+        let _ = self.update_config(cfg)?;
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        let _ = db.prune_with_privacy(&privacy);
+        db.stats_with_privacy(&privacy)
+    }
+
+    pub fn purge_telemetry_range(&self, hours_ago: Option<u32>) -> Result<u64, String> {
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        db.purge_range(hours_ago)
+    }
+
+    pub fn export_telemetry_history(
+        &self,
+        filter: &HistoryQueryFilter,
+        format: &str,
+    ) -> Result<String, String> {
+        let db = TelemetryDb::new(telemetry_db_path(&self.store))?;
+        db.export_history(filter, format)
     }
 
     pub fn get_alert_history(&self) -> Vec<AlertDispatchRecord> {
@@ -1745,14 +1889,20 @@ impl LocalProxyManager {
                 icon_data_url: None,
                 recent_pids: Vec::new(),
                 total_queries: 0,
+                measured_queries: 0,
+                observed_events: 0,
                 blocked_queries: 0,
                 cache_hits: 0,
                 error_queries: 0,
                 etw_attributed: 0,
                 socket_attributed: 0,
                 avg_latency_ms: 0.0,
+                has_measured_latency: false,
+                confidence: "low".to_string(),
+                new_domain_count: 0,
                 last_seen_at: String::new(),
                 top_domains: Vec::new(),
+                recent_timeline: Vec::new(),
                 policy: pol,
             })
             .collect();
@@ -1928,6 +2078,17 @@ impl LocalProxyManager {
             .unwrap_or(false)
     }
 
+    pub fn is_bound_to_adapter(&self, adapter_name: &str) -> bool {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.as_ref()
+                    .map(|s| s.bound_adapter.eq_ignore_ascii_case(adapter_name))
+            })
+            .unwrap_or(false)
+    }
+
     pub fn check_port(&self, port: Option<u16>) -> PortCheckResult {
         let p = port.unwrap_or_else(|| load_proxy_config(&self.store).listen_port);
         if self.is_running() {
@@ -2034,16 +2195,15 @@ impl LocalProxyManager {
         if let Ok(guard) = self.session.lock() {
             if let Some(sess) = guard.as_ref() {
                 sess.runtime.rule_engine.hot_swap(compiled);
-                if let Ok(mut cfg) = sess.runtime.config.lock() {
-                    *cfg = saved;
-                }
-                if let Ok(mut pr) = sess.runtime.presets.lock() {
-                    *pr = self.store.list_all_presets();
-                }
-                // Clear cache, speed-pick IPs, proxied HTTP pool & circuit breaker on config update
-                // so newly switched upstreams take effect instantaneously without stale entries.
+                let cur_coexist = sess.runtime.hot.load().coexist.clone();
+                let new_presets = self.store.list_all_presets();
+                let swapped = build_hot_snapshot(saved, new_presets, cur_coexist);
+                let new_ns = swapped.cache_namespace;
+                sess.runtime.hot.store(swapped);
+                // Switch namespace & bump epoch so stale pre-switch responses are rejected
                 if let Ok(mut c) = sess.runtime.cache.lock() {
                     c.clear();
+                    c.switch_namespace(new_ns);
                 }
                 sess.runtime.speed_pick.clear();
                 sess.runtime.health.reset_all();
@@ -2902,5 +3062,57 @@ mod tests {
 
         let _ = tx.send(true);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn perf_benchmark_cache_hit_p99_qps_and_memory_cap() {
+        let mut cache = OptimisticDnsCache::new();
+        let ep = cache.switch_namespace(0xCAFE_BABE);
+
+        // Insert 6,000 distinct domains (> MAX_CACHE_ENTRIES = 4096) to verify bounded memory cap
+        let sample_wire = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        for i in 0..6000usize {
+            cache.insert_checked(
+                ep,
+                &format!("svc-{}.bench.local", i),
+                1,
+                sample_wire.clone(),
+                "NOERROR".to_string(),
+                vec!["10.0.0.1".to_string()],
+                "Bench".to_string(),
+                300,
+            );
+        }
+        assert!(
+            cache.len() <= cache::MAX_CACHE_ENTRIES,
+            "cache size {} must stay bounded <= {}",
+            cache.len(),
+            cache::MAX_CACHE_ENTRIES
+        );
+
+        // Benchmark 5,000 hot cache hits and compute P99 latency & QPS
+        let mut latencies_us: Vec<u128> = Vec::with_capacity(5000);
+        let t_total = Instant::now();
+        let mut hits = 0usize;
+        for i in 0..5000usize {
+            let dom = format!("svc-{}.bench.local", 5900 + (i % 100));
+            let t0 = Instant::now();
+            if matches!(cache.lookup(&dom, 1, 3600), CacheLookup::Fresh { .. }) {
+                hits += 1;
+            }
+            latencies_us.push(t0.elapsed().as_micros());
+        }
+        let elapsed_s = t_total.elapsed().as_secs_f64().max(1e-6);
+        let qps = (5000.0 / elapsed_s) as u64;
+        latencies_us.sort_unstable();
+        let p99_us = latencies_us[(latencies_us.len() * 99) / 100];
+
+        assert_eq!(hits, 5000);
+        assert!(
+            p99_us < 5000,
+            "cache hit P99 latency should be < 5ms, got {}us (QPS={})",
+            p99_us,
+            qps
+        );
     }
 }

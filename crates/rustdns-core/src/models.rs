@@ -151,6 +151,48 @@ pub struct BenchmarkResult {
     pub tested_at: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RecommendMode {
+    #[default]
+    Balanced,
+    Gaming,
+    Video,
+    Dev,
+    Privacy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetStabilityRecord {
+    pub preset_id: String,
+    pub samples: u32,
+    pub stability_score: f64,
+    pub ema_latency_ms: Option<f64>,
+    pub last_updated: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetScoreBreakdown {
+    pub latency: f64,
+    pub success: f64,
+    pub cdn: f64,
+    pub jitter: f64,
+    pub stability: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetScore {
+    pub preset_id: String,
+    pub total_score: f64,
+    pub eligible: bool,
+    pub disqualify_reason: Option<String>,
+    pub breakdown: PresetScoreBreakdown,
+    pub summary: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectivityProbeItem {
@@ -169,6 +211,38 @@ pub struct ConnectivityCheckResult {
     pub total: usize,
     pub avg_ms: Option<f64>,
     pub probes: Vec<ConnectivityProbeItem>,
+    #[serde(default)]
+    pub direct_dns_ok: bool,
+    #[serde(default)]
+    pub system_resolve_ok: bool,
+    #[serde(default)]
+    pub ipv4_ok: bool,
+    #[serde(default)]
+    pub ipv6_ok: bool,
+    #[serde(default)]
+    pub https_ok: bool,
+    #[serde(default)]
+    pub https_latency_ms: Option<f64>,
+    #[serde(default)]
+    pub grade: String,
+    #[serde(default)]
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeApplyStateEvent {
+    pub session_id: String,
+    /// "probing" | "confirming" | "rolling_back" | "kept" | "rolled_back" | "recovered"
+    pub phase: String,
+    pub adapter_name: String,
+    pub label: String,
+    pub snapshot_id: String,
+    pub seconds_left: u32,
+    pub total_seconds: u32,
+    pub probe_result: Option<ConnectivityCheckResult>,
+    pub message: Option<String>,
+    pub was_local_proxy_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -813,6 +887,8 @@ pub struct LocalProxyConfig {
     pub rule_subscriptions: Vec<RuleSubscription>,
     #[serde(default)]
     pub alerts: AlertConfig,
+    #[serde(default)]
+    pub telemetry_privacy: TelemetryPrivacyConfig,
 }
 
 fn default_alert_cooldown_secs() -> u64 {
@@ -887,6 +963,53 @@ pub struct HistoryQueryFilter {
     pub limit: Option<usize>,
 }
 
+fn default_telemetry_mode() -> String {
+    "full".to_string()
+}
+
+fn default_event_retention_days() -> u32 {
+    7
+}
+
+fn default_hourly_retention_days() -> u32 {
+    90
+}
+
+fn default_max_db_size_mb() -> u32 {
+    100
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryPrivacyConfig {
+    /// "full" (events + hourly stats) | "stats_only" (hourly stats only) | "disabled" (no history)
+    #[serde(default = "default_telemetry_mode")]
+    pub mode: String,
+    #[serde(default = "default_event_retention_days")]
+    pub event_retention_days: u32,
+    #[serde(default = "default_hourly_retention_days")]
+    pub hourly_retention_days: u32,
+    #[serde(default)]
+    pub mask_domains: bool,
+    #[serde(default)]
+    pub excluded_processes: Vec<String>,
+    #[serde(default = "default_max_db_size_mb")]
+    pub max_db_size_mb: u32,
+}
+
+impl Default for TelemetryPrivacyConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_telemetry_mode(),
+            event_retention_days: default_event_retention_days(),
+            hourly_retention_days: default_hourly_retention_days(),
+            mask_domains: false,
+            excluded_processes: Vec::new(),
+            max_db_size_mb: default_max_db_size_mb(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryDbStats {
@@ -896,6 +1019,8 @@ pub struct TelemetryDbStats {
     pub total_hours: u64,
     pub event_retention_days: u32,
     pub hourly_retention_days: u32,
+    #[serde(default)]
+    pub privacy: TelemetryPrivacyConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1059,6 +1184,7 @@ impl Default for LocalProxyConfig {
                 },
             ],
             alerts: AlertConfig::default(),
+            telemetry_privacy: TelemetryPrivacyConfig::default(),
         }
     }
 }
@@ -1230,6 +1356,24 @@ pub struct AppDomainStat {
     pub blocked: u64,
     pub last_action: String,
     pub last_seen_at: String,
+    #[serde(default)]
+    pub first_seen_at: String,
+    #[serde(default)]
+    pub is_new_domain: bool,
+    #[serde(default)]
+    pub attribution_source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppTimelineEvent {
+    pub timestamp: String,
+    pub domain: String,
+    pub action: String,
+    pub source: String,
+    pub confidence: String,
+    pub latency_ms: Option<f64>,
+    pub is_new_domain: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1274,14 +1418,26 @@ pub struct AppProcessSummary {
     pub icon_data_url: Option<String>,
     pub recent_pids: Vec<u32>,
     pub total_queries: u64,
+    #[serde(default)]
+    pub measured_queries: u64,
+    #[serde(default)]
+    pub observed_events: u64,
     pub blocked_queries: u64,
     pub cache_hits: u64,
     pub error_queries: u64,
     pub etw_attributed: u64,
     pub socket_attributed: u64,
     pub avg_latency_ms: f64,
+    #[serde(default)]
+    pub has_measured_latency: bool,
+    #[serde(default)]
+    pub confidence: String,
+    #[serde(default)]
+    pub new_domain_count: u64,
     pub last_seen_at: String,
     pub top_domains: Vec<AppDomainStat>,
+    #[serde(default)]
+    pub recent_timeline: Vec<AppTimelineEvent>,
     pub policy: AppProcessPolicy,
 }
 

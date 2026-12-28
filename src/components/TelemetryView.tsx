@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
 import type { Dict } from "../lib/i18n";
 import type {
   AlertConfig,
@@ -653,6 +654,130 @@ export function TelemetryView({
                 />
               </span>
             )}
+          </div>
+
+          <div className="history-filter-bar" style={{ marginBottom: 10 }}>
+            <select
+              aria-label="历史存储模式"
+              value={dbStats?.privacy?.mode ?? "full"}
+              onChange={(e) => {
+                const cur = dbStats?.privacy ?? {
+                  mode: "full",
+                  eventRetentionDays: 7,
+                  hourlyRetentionDays: 90,
+                  maskDomains: false,
+                  excludedProcesses: [],
+                  maxDbSizeMb: 100,
+                };
+                void api
+                  .updateTelemetryPrivacy({ ...cur, mode: e.target.value })
+                  .then(() => onRefresh());
+              }}
+            >
+              <option value="full">模式：完整记录（明细 + 小时统计）</option>
+              <option value="stats_only">模式：仅保存小时统计（零明细）</option>
+              <option value="disabled">模式：完全关闭历史记录</option>
+            </select>
+
+            <button
+              type="button"
+              className={`btn btn-sm${dbStats?.privacy?.maskDomains ? " btn-primary" : ""}`}
+              title="开启后将子域名脱敏为 ***.example.com 存储"
+              onClick={() => {
+                const cur = dbStats?.privacy ?? {
+                  mode: "full",
+                  eventRetentionDays: 7,
+                  hourlyRetentionDays: 90,
+                  maskDomains: false,
+                  excludedProcesses: [],
+                  maxDbSizeMb: 100,
+                };
+                void api
+                  .updateTelemetryPrivacy({
+                    ...cur,
+                    maskDomains: !cur.maskDomains,
+                  })
+                  .then(() => onRefresh());
+              }}
+            >
+              {dbStats?.privacy?.maskDomains ? "域名脱敏：已开" : "域名脱敏：关"}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const filter = {
+                  domain: domainFilter.trim() || null,
+                  processName: processFilter.trim() || null,
+                  action: actionFilter || null,
+                  minLatencyMs: Number(minLatencyFilter) > 0 ? Number(minLatencyFilter) : null,
+                  limit: 2000,
+                };
+                void api.exportTelemetryHistory(filter, "csv").then((csv) => {
+                  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `rustdns-history-${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                });
+              }}
+            >
+              导出 CSV
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const filter = {
+                  domain: domainFilter.trim() || null,
+                  processName: processFilter.trim() || null,
+                  action: actionFilter || null,
+                  minLatencyMs: Number(minLatencyFilter) > 0 ? Number(minLatencyFilter) : null,
+                  limit: 2000,
+                };
+                void api.exportTelemetryHistory(filter, "json").then((json) => {
+                  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `rustdns-history-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                });
+              }}
+            >
+              导出 JSON
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                void api.purgeTelemetryRange(24).then(() => {
+                  void onRefresh();
+                  runHistorySearch();
+                });
+              }}
+            >
+              清除近 24h
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                void api.purgeTelemetryRange(null).then(() => {
+                  void onRefresh();
+                  runHistorySearch();
+                });
+              }}
+            >
+              清空全部历史
+            </button>
           </div>
 
           <div className="history-filter-bar">

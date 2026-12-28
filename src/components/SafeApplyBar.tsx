@@ -6,103 +6,36 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { ConnectivityCheckResult } from "../types/dns";
-
-export interface SafeApplySession {
-  label: string;
-  adapterName: string;
-  snapshotId: string;
-  targetIp: string | null;
-  dohUrl: string | null;
-}
+import type { SafeApplyStateEvent } from "../types/dns";
 
 interface SafeApplyBarProps {
-  session: SafeApplySession | null;
-  onVerify: (
-    targetIp: string | null,
-    dohUrl: string | null
-  ) => Promise<ConnectivityCheckResult>;
-  onKeep: () => void;
-  onRollback: (reason: "user" | "timeout" | "probe_failed") => Promise<void>;
+  session: SafeApplyStateEvent | null;
+  onKeep: (sessionId: string) => Promise<void>;
+  onRollback: (sessionId: string) => Promise<void>;
 }
 
-const COUNTDOWN_SECONDS = 15;
-
+/**
+ * Pure reactive presenter for the Rust-owned Safe Apply state machine.
+ * Countdown, 3-tier graded connectivity probe, crash recovery, and auto-rollback
+ * all run authoritatively in `src-tauri/src/safe_apply.rs`.
+ */
 export function SafeApplyBar({
   session,
-  onVerify,
   onKeep,
   onRollback,
 }: SafeApplyBarProps) {
-  const [phase, setPhase] = useState<"probing" | "confirming" | "rolling_back">(
-    "probing"
-  );
-  const [probeResult, setProbeResult] = useState<ConnectivityCheckResult | null>(
-    null
-  );
-  const [secondsLeft, setSecondsLeft] = useState<number>(COUNTDOWN_SECONDS);
-  const handledRef = useRef(false);
+  if (
+    !session ||
+    session.phase === "kept" ||
+    session.phase === "rolled_back"
+  ) {
+    return null;
+  }
 
-  // Trigger real DNS connectivity probe whenever a new SafeApplySession starts
-  useEffect(() => {
-    if (!session) return;
-    let cancelled = false;
-    handledRef.current = false;
-    setPhase("probing");
-    setProbeResult(null);
-    setSecondsLeft(COUNTDOWN_SECONDS);
-
-    (async () => {
-      try {
-        const res = await onVerify(session.targetIp, session.dohUrl);
-        if (cancelled || handledRef.current) return;
-        setProbeResult(res);
-        if (!res.ok) {
-          handledRef.current = true;
-          setPhase("rolling_back");
-          await onRollback("probe_failed");
-        } else {
-          setPhase("confirming");
-        }
-      } catch {
-        if (cancelled || handledRef.current) return;
-        handledRef.current = true;
-        setPhase("rolling_back");
-        await onRollback("probe_failed");
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [session, onVerify, onRollback]);
-
-  // 15-second auto-rollback countdown during confirming phase
-  useEffect(() => {
-    if (!session || phase !== "confirming") return;
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          if (!handledRef.current) {
-            handledRef.current = true;
-            setPhase("rolling_back");
-            void onRollback("timeout");
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [session, phase, onRollback]);
-
-  if (!session) return null;
-
+  const { phase, secondsLeft, totalSeconds, probeResult } = session;
   const pct =
-    phase === "confirming"
-      ? Math.max(0, Math.min(100, (secondsLeft / COUNTDOWN_SECONDS) * 100))
+    phase === "confirming" && totalSeconds > 0
+      ? Math.max(0, Math.min(100, (secondsLeft / totalSeconds) * 100))
       : 100;
 
   return (
@@ -110,7 +43,7 @@ export function SafeApplyBar({
       className={`safe-apply-bar phase-${phase}`}
       role="alertdialog"
       aria-live="assertive"
-      aria-label="Safe Apply 连通性校验与确认"
+      aria-label="Safe Apply 后端三级连通性校验与确认"
     >
       <div className="safe-apply-progress">
         <div
@@ -131,22 +64,85 @@ export function SafeApplyBar({
             )}
             <span>
               {phase === "probing"
-                ? `正在校验新 DNS「${session.label}」的连通性…`
+                ? `正在执行三级连通性校验「${session.label}」…`
                 : phase === "rolling_back"
-                ? `正在自动回滚「${session.adapterName}」至切换前配置…`
-                : `已切换至「${session.label}」· 连通性校验通过`}
+                ? `正在自动回滚「${session.adapterName}」至安全快照…`
+                : probeResult?.grade === "degraded"
+                ? `已切换至「${session.label}」· 基础可用（部分降级）`
+                : `已切换至「${session.label}」· 三级校验通过`}
             </span>
+            {session.wasLocalProxyRunning && (
+              <span
+                className="probe-chip ok"
+                style={{ marginLeft: 6, fontSize: 11 }}
+                title="旧本地 53 端口代理保持热备，确认保留后再释放；若回滚则无缝恢复"
+              >
+                旧代理热备中
+              </span>
+            )}
           </div>
 
           {phase === "confirming" && (
             <span className="safe-apply-timer mono num">
-              {secondsLeft}s 后自动回滚
+              {secondsLeft}s 后后端自动回滚
             </span>
           )}
         </div>
 
         {probeResult && (
           <div className="safe-apply-probes mono num">
+            <span
+              className={`probe-chip ${probeResult.directDnsOk ? "ok" : "fail"}`}
+              title="Tier 1：目标 DNS 直连多域名解析（需 ≥ 2/3 通过）"
+            >
+              {probeResult.directDnsOk ? (
+                <CheckCircle2 size={11} />
+              ) : (
+                <XCircle size={11} />
+              )}
+              <span>
+                直连 {probeResult.passed}/{probeResult.total}
+              </span>
+            </span>
+
+            <span
+              className={`probe-chip ${
+                probeResult.systemResolveOk ? "ok" : "fail"
+              }`}
+              title="Tier 2：Windows 系统实际解析器校验（IPv4/IPv6）"
+            >
+              {probeResult.systemResolveOk ? (
+                <CheckCircle2 size={11} />
+              ) : (
+                <XCircle size={11} />
+              )}
+              <span>
+                系统解析
+                {probeResult.ipv6Ok
+                  ? " v4/v6"
+                  : probeResult.ipv4Ok
+                  ? " v4"
+                  : ""}
+              </span>
+            </span>
+
+            <span
+              className={`probe-chip ${probeResult.httpsOk ? "ok" : "fail"}`}
+              title="Tier 3：目标 IP TCP:443 HTTPS 真实连通性校验"
+            >
+              {probeResult.httpsOk ? (
+                <CheckCircle2 size={11} />
+              ) : (
+                <XCircle size={11} />
+              )}
+              <span>
+                HTTPS
+                {probeResult.httpsLatencyMs != null
+                  ? ` ${probeResult.httpsLatencyMs.toFixed(0)}ms`
+                  : ""}
+              </span>
+            </span>
+
             {probeResult.probes.map((p) => (
               <span
                 key={p.domain}
@@ -156,7 +152,9 @@ export function SafeApplyBar({
                 {p.ok ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
                 <span>{p.domain.replace(/^www\./, "")}</span>
                 {p.latencyMs !== null && (
-                  <span className="probe-chip-ms">{p.latencyMs.toFixed(0)}ms</span>
+                  <span className="probe-chip-ms">
+                    {p.latencyMs.toFixed(0)}ms
+                  </span>
                 )}
               </span>
             ))}
@@ -168,12 +166,7 @@ export function SafeApplyBar({
             type="button"
             className="btn btn-sm btn-danger"
             disabled={phase === "rolling_back"}
-            onClick={() => {
-              if (handledRef.current) return;
-              handledRef.current = true;
-              setPhase("rolling_back");
-              void onRollback("user");
-            }}
+            onClick={() => void onRollback(session.sessionId)}
           >
             <RotateCcw size={12} />
             <span>立即回滚</span>
@@ -183,10 +176,7 @@ export function SafeApplyBar({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => {
-                handledRef.current = true;
-                onKeep();
-              }}
+              onClick={() => void onKeep(session.sessionId)}
             >
               <ShieldCheck size={12} />
               <span>保留此配置</span>

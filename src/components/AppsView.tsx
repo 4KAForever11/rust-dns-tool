@@ -65,6 +65,7 @@ export function AppsView({
     initialSelectedKey ?? null
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
 
   useEffect(() => {
     if (initialSelectedKey) {
@@ -429,14 +430,38 @@ export function AppsView({
 
                 <div className="apps-detail-stats num">
                   <span>
-                    平均延迟 <strong>{currentApp.avgLatencyMs.toFixed(1)} ms</strong>
+                    实测均延迟{" "}
+                    <strong>
+                      {currentApp.hasMeasuredLatency
+                        ? `${currentApp.avgLatencyMs.toFixed(1)} ms`
+                        : "未实测"}
+                    </strong>
+                  </span>
+                  <span>
+                    实测 / 观测{" "}
+                    <strong>
+                      {currentApp.measuredQueries ?? currentApp.totalQueries} /{" "}
+                      {currentApp.observedEvents ?? 0}
+                    </strong>
                   </span>
                   <span>
                     拦截占比 <strong>{blockRate}%</strong>
                   </span>
-                  <span>
-                    归因：ETW {currentApp.etwAttributed} / Socket{" "}
-                    {currentApp.socketAttributed}
+                  <span
+                    className={`pill ${
+                      currentApp.confidence === "high"
+                        ? "pill-positive"
+                        : currentApp.confidence === "medium"
+                        ? "pill-accent"
+                        : "pill-neutral"
+                    }`}
+                    title="高可信：直连 Socket/ETW 实测 DNS 查询；中可信：ETW 系统缓存观测；低可信：系统代理连接观测"
+                  >
+                    {currentApp.confidence === "high"
+                      ? "高可信归因"
+                      : currentApp.confidence === "medium"
+                      ? "中可信 · ETW观测"
+                      : "低可信 · 代理观测"}
                   </span>
                   {currentApp.lastSeenAt && (
                     <span>
@@ -539,12 +564,90 @@ export function AppsView({
                 </div>
               </div>
 
-              {/* Top Domains Table */}
+              {/* Top Domains / App Timeline Switcher */}
               <div className="apps-domains-section">
-                <div className="apps-section-title">
-                  该进程 Top 访问域名（{currentApp.topDomains.length}）
+                <div
+                  className="apps-section-title"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <span>
+                    {showTimeline
+                      ? `应用联网时间线（最近 ${currentApp.recentTimeline?.length ?? 0} 条）`
+                      : `该进程 Top 访问域名（${currentApp.topDomains.length}${
+                          (currentApp.newDomainCount ?? 0) > 0
+                            ? ` · 新发现 ${currentApp.newDomainCount}`
+                            : ""
+                        }）`}
+                  </span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm${!showTimeline ? " btn-primary" : ""}`}
+                      onClick={() => setShowTimeline(false)}
+                    >
+                      Top 域名
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm${showTimeline ? " btn-primary" : ""}`}
+                      onClick={() => setShowTimeline(true)}
+                    >
+                      联网时间线
+                    </button>
+                  </div>
                 </div>
-                {currentApp.topDomains.length === 0 ? (
+                {showTimeline ? (
+                  (currentApp.recentTimeline?.length ?? 0) === 0 ? (
+                    <div className="empty-box">暂无该进程的时间线记录</div>
+                  ) : (
+                    <div className="apps-domain-table">
+                      <div className="apps-domain-head">
+                        <span>域名</span>
+                        <span className="num-col">实测延迟</span>
+                        <span className="num-col">来源</span>
+                        <span>时间</span>
+                        <span className="act-col">状态</span>
+                      </div>
+                      {(currentApp.recentTimeline ?? []).map((ev, idx) => (
+                        <div
+                          key={`${ev.timestamp}-${ev.domain}-${idx}`}
+                          className="apps-domain-row"
+                        >
+                          <span className="mono apps-domain-name" title={ev.domain}>
+                            {ev.isNewDomain && (
+                              <span
+                                className="pill pill-accent"
+                                style={{ marginRight: 5, fontSize: 10 }}
+                              >
+                                NEW
+                              </span>
+                            )}
+                            <Copyable
+                              value={ev.domain}
+                              onCopied={onCopied}
+                              titlePrefix={dict.clickToCopy}
+                            />
+                          </span>
+                          <span className="mono num num-col">
+                            {ev.latencyMs !== null ? `${ev.latencyMs.toFixed(1)}ms` : "观测"}
+                          </span>
+                          <span className="mono num-col">{ev.source}</span>
+                          <span className="panel-sub">
+                            {formatRelativeTime(ev.timestamp, lang)}
+                          </span>
+                          <span>
+                            <span className="pill pill-neutral">{ev.action}</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : currentApp.topDomains.length === 0 ? (
                   <div className="empty-box">暂无该进程的域名记录</div>
                 ) : (
                   <div className="apps-domain-table">
@@ -558,6 +661,15 @@ export function AppsView({
                     {currentApp.topDomains.map((d) => (
                       <div key={d.domain} className="apps-domain-row">
                         <span className="mono apps-domain-name" title={d.domain}>
+                          {d.isNewDomain && (
+                            <span
+                              className="pill pill-accent"
+                              style={{ marginRight: 5, fontSize: 10 }}
+                              title={`首次发现于 ${d.firstSeenAt ?? d.lastSeenAt}`}
+                            >
+                              NEW
+                            </span>
+                          )}
                           <Copyable
                             value={d.domain}
                             onCopied={onCopied}

@@ -1,6 +1,7 @@
-pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets};
+pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets, scoring};
 pub use rustdns_proxy as local_proxy;
-pub use rustdns_win::{hosts_manager, net_watcher, port_guard, single_instance, windows_net};
+pub use rustdns_win::{dns_switch, hosts_manager, net_watcher, port_guard, single_instance, windows_net};
+pub mod safe_apply;
 pub mod updater;
 
 use chrono::Utc;
@@ -11,8 +12,10 @@ use models::{
     DnsSnapshot, DownloadedUpdateInfo, HistoryQueryFilter, HostsGroup, HostsMatchInfo,
     HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, HourlyMetricPoint, LocalProxyConfig,
     LocalProxyStatus, LookupResult, NetworkContextSnapshot, NetworkRule, OperationOutcome,
-    PortCheckResult, ProcessProfile, ProxyCoexistStatus, ProxyQueryLogEntry, RecordType,
-    SecurityEvent, SystemEnvInfo, TelemetryDbStats, UpdateCheckResult, UpdateNetworkProfile,
+    PortCheckResult, PresetScore, PresetStabilityRecord, ProcessProfile, ProxyCoexistStatus,
+    ProxyQueryLogEntry, RecommendMode, RecordType, SafeApplyStateEvent, SecurityEvent,
+    SystemEnvInfo, TelemetryDbStats, TelemetryPrivacyConfig, UpdateCheckResult,
+    UpdateNetworkProfile,
 };
 use presets::AppStore;
 use single_instance::SingleInstanceGuard;
@@ -34,12 +37,14 @@ pub struct AppState {
     pub automation_dedup: Arc<Mutex<Option<String>>>,
     pub watcher_notify: Arc<Notify>,
     pub local_proxy: Arc<local_proxy::LocalProxyManager>,
+    pub safe_apply: Arc<safe_apply::SafeApplyManager>,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let store = AppStore::new(AppStore::default_app_dir());
         let local_proxy = Arc::new(local_proxy::LocalProxyManager::new(store.clone()));
+        let safe_apply = Arc::new(safe_apply::SafeApplyManager::new(store.clone()));
         Self {
             store,
             cancel_token: Mutex::new(Arc::new(AtomicBool::new(false))),
@@ -47,6 +52,7 @@ impl AppState {
             automation_dedup: Arc::new(Mutex::new(None)),
             watcher_notify: Arc::new(Notify::new()),
             local_proxy,
+            safe_apply,
         }
     }
 }
@@ -334,17 +340,17 @@ fn handle_tray_quick_action(app: AppHandle, action_id: String) {
         let adapter_name = adapter.name.clone();
 
         if action_id == "reset_dhcp" {
-            if settings.auto_backup_before_apply {
-                let _ = snapshot_adapter(
-                    &store,
-                    &adapter_name,
-                    "托盘快捷恢复 DHCP".to_string(),
-                    Some("DHCP 自动获取".to_string()),
-                );
-            }
-            if let Ok(outcome) = windows_net::reset_dns(&adapter_name) {
-                if outcome.ok && settings.auto_flush_cache {
-                    let _ = windows_net::flush_dns_cache();
+            let was_proxy = state.local_proxy.is_bound_to_adapter(&adapter_name);
+            if let Ok(outcome) = dns_switch::execute_dns_reset(
+                &store,
+                &adapter_name,
+                settings.auto_backup_before_apply,
+                settings.auto_flush_cache,
+            ) {
+                if outcome.ok && was_proxy {
+                    let _ = state
+                        .local_proxy
+                        .detach_session_for_direct_switch(&adapter_name);
                 }
                 let _ = app.emit("adapter-updated", serde_json::json!({
                     "ok": outcome.ok,
@@ -360,22 +366,23 @@ fn handle_tray_quick_action(app: AppHandle, action_id: String) {
             let Some(preset) = presets.into_iter().find(|p| p.id == preset_id) else {
                 return;
             };
-            if settings.auto_backup_before_apply {
-                let _ = snapshot_adapter(
-                    &store,
-                    &adapter_name,
-                    format!("托盘切换至 {}", preset.name),
-                    Some(preset.primary.clone()),
-                );
-            }
+            let was_proxy = state.local_proxy.is_bound_to_adapter(&adapter_name);
             let req = build_apply_request_from_preset(
-                adapter_name,
+                adapter_name.clone(),
                 &preset,
                 settings.doh_allow_fallback,
             );
-            if let Ok(outcome) = windows_net::apply_dns(&req) {
-                if outcome.ok && settings.auto_flush_cache {
-                    let _ = windows_net::flush_dns_cache();
+            if let Ok(outcome) = dns_switch::execute_dns_switch(
+                &store,
+                &req,
+                settings.auto_backup_before_apply,
+                false,
+                settings.auto_flush_cache,
+            ) {
+                if outcome.ok && was_proxy && req.ipv4_primary.as_deref() != Some("127.0.0.1") {
+                    let _ = state
+                        .local_proxy
+                        .detach_session_for_direct_switch(&adapter_name);
                 }
                 let _ = app.emit("adapter-updated", serde_json::json!({
                     "ok": outcome.ok,
@@ -385,42 +392,6 @@ fn handle_tray_quick_action(app: AppHandle, action_id: String) {
             refresh_tray_menu_async(app);
         }
     });
-}
-
-fn snapshot_adapter(
-    store: &AppStore,
-    adapter_name: &str,
-    reason: String,
-    target_summary: Option<String>,
-) -> Result<(DnsSnapshot, Vec<DnsSnapshot>), String> {
-    let adapters = windows_net::list_adapters()?;
-    let target = adapters
-        .into_iter()
-        .find(|a| a.name == adapter_name)
-        .ok_or_else(|| format!("未找到名为「{}」的网络适配器", adapter_name))?;
-
-    let (doh_enabled, doh_url) =
-        windows_net::detect_adapter_doh_state(&target.guid, &target.ipv4_dns, &target.ipv6_dns);
-    let (native_v4, native_v6) = windows_net::capture_native_interface_backup(&target.guid);
-
-    let snap = DnsSnapshot {
-        id: format!("snap-{:08x}", rand::random::<u32>()),
-        created_at: Utc::now().to_rfc3339(),
-        adapter_name: target.name,
-        adapter_guid: Some(target.guid),
-        reason,
-        ipv4_mode: target.ipv4_dns_mode,
-        ipv4_dns: target.ipv4_dns,
-        ipv6_mode: target.ipv6_dns_mode,
-        ipv6_dns: target.ipv6_dns,
-        doh_enabled,
-        doh_url,
-        target_summary,
-        native_v4,
-        native_v6,
-    };
-    let all = store.add_snapshot(snap.clone())?;
-    Ok((snap, all))
 }
 
 fn apply_native_window_appearance(window: &tauri::WebviewWindow, resolved_theme: &str) {
@@ -524,9 +495,26 @@ async fn start_benchmark(
             cache.insert(r.preset_id.clone(), r.clone());
         }
         let _ = state.store.save_cache(&cache);
+        let _ = state.store.record_benchmark_stability(&results);
     }
 
     Ok(results)
+}
+
+#[tauri::command]
+fn get_benchmark_stability(state: State<'_, AppState>) -> HashMap<String, PresetStabilityRecord> {
+    state.store.load_stability_history()
+}
+
+#[tauri::command]
+fn rank_benchmark_presets(
+    state: State<'_, AppState>,
+    results: HashMap<String, BenchmarkResult>,
+    mode: RecommendMode,
+) -> Vec<PresetScore> {
+    let presets = state.store.list_all_presets();
+    let stability = state.store.load_stability_history();
+    scoring::rank_presets(&presets, &results, &stability, mode)
 }
 
 #[tauri::command]
@@ -569,65 +557,176 @@ async fn apply_dns(
     if req_clone.doh_allow_fallback.is_none() {
         req_clone.doh_allow_fallback = Some(settings.doh_allow_fallback);
     }
-    let is_loopback_target = req_clone.ipv4_primary.as_deref() == Some("127.0.0.1");
-    if !is_loopback_target {
-        state
-            .local_proxy
-            .detach_session_for_direct_switch(&req_clone.adapter_name);
-    }
 
+    let is_loopback_target = req_clone.ipv4_primary.as_deref() == Some("127.0.0.1");
+    let was_local_proxy_running =
+        !is_loopback_target && state.local_proxy.is_bound_to_adapter(&req_clone.adapter_name);
+    let use_safe_apply = settings.safe_apply_enabled && !is_loopback_target;
+
+    // IMPORTANT: Keep local proxy alive in standby until new DNS is verified & confirmed!
     let outcome = tokio::task::spawn_blocking(move || {
-        let mut created_snap_id: Option<String> = None;
-        if windows_net::is_admin() && settings.auto_backup_before_apply {
-            let reason = format!("切换至 {}", req_clone.label);
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(p4) = req_clone
-                .ipv4_primary
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                parts.push(p4.trim().to_string());
-            }
-            if let Some(s4) = req_clone
-                .ipv4_secondary
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                parts.push(s4.trim().to_string());
-            }
-            if parts.is_empty() {
-                if let Some(p6) = req_clone
-                    .ipv6_primary
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    parts.push(p6.trim().to_string());
-                }
-            }
-            let target_summary = if parts.is_empty() {
-                Some(req_clone.label.clone())
-            } else {
-                Some(parts.join(", "))
-            };
-            if let Ok((snap, _)) =
-                snapshot_adapter(&store, &req_clone.adapter_name, reason, target_summary)
-            {
-                created_snap_id = Some(snap.id);
-            }
-        }
-        let mut outcome = windows_net::apply_dns(&req_clone)?;
-        if outcome.ok {
-            outcome.snapshot_id = created_snap_id;
-            if settings.auto_flush_cache {
-                let _ = windows_net::flush_dns_cache_with_settle();
-                outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
-            }
-        }
-        Ok::<OperationOutcome, String>(outcome)
+        dns_switch::execute_dns_switch(
+            &store,
+            &req_clone,
+            settings.auto_backup_before_apply,
+            use_safe_apply,
+            settings.auto_flush_cache,
+        )
     })
     .await
     .map_err(|e| e.to_string())??;
 
+    if outcome.ok {
+        if use_safe_apply {
+            if let Some(snap_id) = outcome.snapshot_id.clone() {
+                let target_ip = request.ipv4_primary.clone().or(request.ipv6_primary.clone());
+                let _ = state.safe_apply.start_session(
+                    app.clone(),
+                    request.adapter_name.clone(),
+                    request.label.clone(),
+                    snap_id,
+                    target_ip,
+                    request.doh_url.clone(),
+                    was_local_proxy_running,
+                );
+            }
+        } else if was_local_proxy_running {
+            let _ = state
+                .local_proxy
+                .detach_session_for_direct_switch(&request.adapter_name);
+        }
+    }
+
+    refresh_tray_menu_async(app);
+    Ok(outcome)
+}
+
+/// Unified protocol-aware preset application:
+/// - `Udp` -> direct system adapter DNS (with Safe Apply)
+/// - `Doh` -> Windows 11 native DoH when supported; auto-routes via local 53-port proxy on Win10
+/// - `Dot` / `Doq` / `Tcp` -> auto-configures and starts (or hot-swaps) the local 53-port proxy
+///   so the effective protocol strictly matches what was benchmarked.
+#[tauri::command]
+async fn apply_preset_smart(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    adapter_name: String,
+    preset_id: String,
+) -> Result<OperationOutcome, String> {
+    let presets = state.store.list_all_presets();
+    let preset = presets
+        .into_iter()
+        .find(|p| p.id == preset_id)
+        .ok_or_else(|| format!("未找到预设 ({})", preset_id))?;
+
+    let env = tokio::task::spawn_blocking(windows_net::get_system_env)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let needs_local_proxy = match preset.protocol {
+        DnsProtocol::Dot | DnsProtocol::Doq | DnsProtocol::Tcp => true,
+        DnsProtocol::Doh => !env.doh_supported || preset.doh_url.is_none(),
+        DnsProtocol::Udp => false,
+    };
+
+    if !needs_local_proxy {
+        let settings = state.store.load_settings();
+        let req = build_apply_request_from_preset(
+            adapter_name,
+            &preset,
+            settings.doh_allow_fallback,
+        );
+        return apply_dns(app, state, req).await;
+    }
+
+    if !windows_net::is_admin() {
+        return Ok(OperationOutcome {
+            ok: false,
+            message: format!(
+                "启用 {} 协议预设「{}」需自动启动本地 53 端口代理，请先点击右上角「提权重启」",
+                format!("{:?}", preset.protocol).to_uppercase(),
+                preset.name
+            ),
+            detail: None,
+            snapshot_id: None,
+        });
+    }
+
+    // Configure local proxy primary upstream to this exact preset
+    let mut cfg = local_proxy::load_proxy_config(&state.store);
+    cfg.primary_preset_id = preset.id.clone();
+    state.local_proxy.update_config(cfg)?;
+
+    let proto_label = format!("{:?}", preset.protocol).to_uppercase();
+    if state.local_proxy.is_running() {
+        refresh_tray_menu_async(app);
+        return Ok(OperationOutcome {
+            ok: true,
+            message: format!(
+                "已热切换本地代理主上游为「{}」({} 协议即时生效)",
+                preset.name, proto_label
+            ),
+            detail: Some(format!("127.0.0.1:53 -> {} ({})", preset.name, proto_label)),
+            snapshot_id: None,
+        });
+    }
+
+    let app_for_emit = app.clone();
+    let on_batch: local_proxy::ProxyLogCallback = Arc::new(move |batch| {
+        let _ = app_for_emit.emit("proxy-log-batch", &batch);
+    });
+    let mut outcome = state
+        .local_proxy
+        .start(adapter_name.clone(), Some(on_batch))
+        .await?;
+    if outcome.ok {
+        let extra = if preset.protocol == DnsProtocol::Doh && !env.doh_supported {
+            "（当前为 Windows 10，已自动经本地代理实现真 DoH 加密）"
+        } else {
+            ""
+        };
+        outcome.message = format!(
+            "已自动启动本地代理并启用 {} 上游「{}」{}",
+            proto_label, preset.name, extra
+        );
+        refresh_tray_menu_async(app);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn get_safe_apply_state(state: State<'_, AppState>) -> Option<SafeApplyStateEvent> {
+    state.safe_apply.current_state()
+}
+
+#[tauri::command]
+async fn confirm_safe_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Result<OperationOutcome, String> {
+    let sa = state.safe_apply.clone();
+    let lp = state.local_proxy.clone();
+    let outcome = tokio::task::spawn_blocking(move || sa.confirm_keep(session_id.as_deref(), &lp))
+        .await
+        .map_err(|e| e.to_string())??;
+    refresh_tray_menu_async(app);
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn rollback_safe_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+    reason: Option<String>,
+) -> Result<OperationOutcome, String> {
+    let sa = state.safe_apply.clone();
+    let msg = reason.unwrap_or_else(|| "已手动回滚至切换前配置".to_string());
+    let outcome =
+        tokio::task::spawn_blocking(move || sa.trigger_rollback(session_id.as_deref(), &msg))
+            .await
+            .map_err(|e| e.to_string())??;
     refresh_tray_menu_async(app);
     Ok(outcome)
 }
@@ -643,35 +742,25 @@ async fn reset_dns(
     if let Ok(mut guard) = state.selected_adapter.lock() {
         *guard = Some(adapter_name.clone());
     }
-
-    state
-        .local_proxy
-        .detach_session_for_direct_switch(&adapter_name);
+    let was_proxy = state.local_proxy.is_bound_to_adapter(&adapter_name);
+    let adapter_for_detach = adapter_name.clone();
 
     let outcome = tokio::task::spawn_blocking(move || {
-        let mut created_snap_id: Option<String> = None;
-        if windows_net::is_admin() && settings.auto_backup_before_apply {
-            if let Ok((snap, _)) = snapshot_adapter(
-                &store,
-                &adapter_name,
-                "恢复 DHCP 自动获取".to_string(),
-                Some("DHCP 自动获取".to_string()),
-            ) {
-                created_snap_id = Some(snap.id);
-            }
-        }
-        let mut outcome = windows_net::reset_dns(&adapter_name)?;
-        if outcome.ok {
-            outcome.snapshot_id = created_snap_id;
-            if settings.auto_flush_cache {
-                let _ = windows_net::flush_dns_cache_with_settle();
-                outcome.message = format!("{}，并已刷新系统 DNS 缓存", outcome.message);
-            }
-        }
-        Ok::<OperationOutcome, String>(outcome)
+        dns_switch::execute_dns_reset(
+            &store,
+            &adapter_name,
+            settings.auto_backup_before_apply,
+            settings.auto_flush_cache,
+        )
     })
     .await
     .map_err(|e| e.to_string())??;
+
+    if outcome.ok && was_proxy {
+        let _ = state
+            .local_proxy
+            .detach_session_for_direct_switch(&adapter_for_detach);
+    }
 
     refresh_tray_menu_async(app);
     Ok(outcome)
@@ -743,7 +832,7 @@ async fn create_manual_snapshot(
 ) -> Result<Vec<DnsSnapshot>, String> {
     let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        snapshot_adapter(&store, &adapter_name, "手动创建快照".to_string(), None)
+        dns_switch::capture_adapter_snapshot(&store, &adapter_name, "手动创建快照".to_string(), None)
             .map(|(_, all)| all)
     })
     .await
@@ -759,89 +848,7 @@ async fn rollback_snapshot(
     let store = state.store.clone();
     let settings = state.store.load_settings();
     let outcome = tokio::task::spawn_blocking(move || {
-        let snaps = store.load_snapshots();
-        let snap = snaps
-            .into_iter()
-            .find(|s| s.id == snapshot_id)
-            .ok_or_else(|| "未找到对应的配置快照".to_string())?;
-
-        // v2.0 Primary rollback path: restore raw Win32 DNS_INTERFACE_SETTINGS3 directly if captured
-        if snap.native_v4.is_some() || snap.native_v6.is_some() {
-            let guid = snap.adapter_guid.clone().or_else(|| {
-                windows_net::list_adapters()
-                    .ok()
-                    .and_then(|list| list.into_iter().find(|a| a.name == snap.adapter_name))
-                    .map(|a| a.guid)
-            });
-            if let Some(guid_str) = guid.filter(|g| !g.trim().is_empty()) {
-                if let Ok(native_outcome) = windows_net::restore_native_interface_backup(
-                    &snap.adapter_name,
-                    &guid_str,
-                    snap.native_v4.as_ref(),
-                    snap.native_v6.as_ref(),
-                ) {
-                    if native_outcome.ok {
-                        let _ = windows_net::flush_dns_cache_with_settle();
-                        return Ok(native_outcome);
-                    }
-                }
-                // If native Win32 rollback reported an error, fall through smoothly to legacy rollback below!
-            }
-        }
-
-        // Legacy fallback for pre-v2.0 snapshots or older Windows 10 builds
-        let current_ips: Vec<String> = windows_net::list_adapters()
-            .ok()
-            .and_then(|list| list.into_iter().find(|a| a.name == snap.adapter_name))
-            .map(|a| a.ipv4_dns.into_iter().chain(a.ipv6_dns).collect())
-            .unwrap_or_default();
-
-        let ipv4_is_static = snap.ipv4_mode == DnsMode::Static && !snap.ipv4_dns.is_empty();
-        let ipv6_is_static = snap.ipv6_mode == DnsMode::Static && !snap.ipv6_dns.is_empty();
-
-        let req = ApplyDnsRequest {
-            adapter_name: snap.adapter_name.clone(),
-            ipv4_primary: if ipv4_is_static {
-                snap.ipv4_dns.first().cloned()
-            } else {
-                None
-            },
-            ipv4_secondary: if ipv4_is_static {
-                snap.ipv4_dns.get(1).cloned()
-            } else {
-                None
-            },
-            ipv6_primary: if ipv6_is_static {
-                snap.ipv6_dns.first().cloned()
-            } else {
-                None
-            },
-            ipv6_secondary: if ipv6_is_static {
-                snap.ipv6_dns.get(1).cloned()
-            } else {
-                None
-            },
-            ipv4_reset_dhcp: !ipv4_is_static,
-            ipv6_reset_dhcp: !ipv6_is_static,
-            doh_url: if snap.doh_enabled {
-                snap.doh_url.clone()
-            } else {
-                None
-            },
-            doh_allow_fallback: Some(settings.doh_allow_fallback),
-            clear_doh_ips: if !snap.doh_enabled {
-                current_ips
-            } else {
-                Vec::new()
-            },
-            label: format!("快照 ({})", snap.reason),
-        };
-
-        let outcome = windows_net::apply_dns(&req)?;
-        if outcome.ok {
-            let _ = windows_net::flush_dns_cache();
-        }
-        Ok::<OperationOutcome, String>(outcome)
+        dns_switch::execute_snapshot_rollback(&store, &snapshot_id, None, settings.auto_flush_cache)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1376,6 +1383,40 @@ async fn get_telemetry_db_stats(
 }
 
 #[tauri::command]
+async fn update_telemetry_privacy(
+    state: State<'_, AppState>,
+    privacy: TelemetryPrivacyConfig,
+) -> Result<TelemetryDbStats, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.update_telemetry_privacy(privacy))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn purge_telemetry_range(
+    state: State<'_, AppState>,
+    hours_ago: Option<u32>,
+) -> Result<u64, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.purge_telemetry_range(hours_ago))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_telemetry_history(
+    state: State<'_, AppState>,
+    filter: HistoryQueryFilter,
+    format: String,
+) -> Result<String, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.export_telemetry_history(&filter, &format))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn get_alert_history(state: State<'_, AppState>) -> Vec<AlertDispatchRecord> {
     state.local_proxy.get_alert_history()
 }
@@ -1485,7 +1526,10 @@ async fn inspect_process_info(
 /// Spawns a lightweight hidden Win32 top-level window listening for `WM_QUERYENDSESSION` / `WM_ENDSESSION`
 /// so Windows shutdown/logoff synchronously restores the adapter DNS if the local proxy is running.
 #[cfg(windows)]
-fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) {
+fn spawn_windows_shutdown_guard(
+    proxy_mgr: Arc<local_proxy::LocalProxyManager>,
+    safe_apply_mgr: Arc<safe_apply::SafeApplyManager>,
+) {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::OnceLock;
@@ -1497,7 +1541,9 @@ fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) 
     };
 
     static SHUTDOWN_PROXY_REF: OnceLock<Arc<local_proxy::LocalProxyManager>> = OnceLock::new();
+    static SHUTDOWN_SAFE_APPLY_REF: OnceLock<Arc<safe_apply::SafeApplyManager>> = OnceLock::new();
     let _ = SHUTDOWN_PROXY_REF.set(proxy_mgr);
+    let _ = SHUTDOWN_SAFE_APPLY_REF.set(safe_apply_mgr);
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -1507,6 +1553,9 @@ fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) 
     ) -> LRESULT {
         if msg == WM_QUERYENDSESSION || msg == WM_ENDSESSION {
             windows_net::cleanup_automation_notify_icon();
+            if let Some(sa) = SHUTDOWN_SAFE_APPLY_REF.get() {
+                sa.rollback_unconfirmed_on_exit();
+            }
             if let Some(mgr) = SHUTDOWN_PROXY_REF.get() {
                 mgr.restore_sync_on_exit();
             }
@@ -1560,7 +1609,10 @@ fn spawn_windows_shutdown_guard(proxy_mgr: Arc<local_proxy::LocalProxyManager>) 
 }
 
 #[cfg(not(windows))]
-fn spawn_windows_shutdown_guard(_proxy_mgr: Arc<local_proxy::LocalProxyManager>) {}
+fn spawn_windows_shutdown_guard(
+    _proxy_mgr: Arc<local_proxy::LocalProxyManager>,
+    _safe_apply_mgr: Arc<safe_apply::SafeApplyManager>,
+) {}
 
 pub fn run() {
     // Enforce single-instance on Windows: if already running (even hidden in tray),
@@ -1571,8 +1623,12 @@ pub fn run() {
     updater::cleanup_old_update_artifacts();
 
     let state = AppState::new();
+    // Crash-recovery: if the previous process exited abnormally during an unconfirmed Safe Apply,
+    // immediately restore the exact bound adapter snapshot on startup.
+    let _ = state.safe_apply.recover_pending_on_startup();
     let proxy_for_shutdown = state.local_proxy.clone();
-    spawn_windows_shutdown_guard(proxy_for_shutdown);
+    let safe_apply_for_shutdown = state.safe_apply.clone();
+    spawn_windows_shutdown_guard(proxy_for_shutdown, safe_apply_for_shutdown);
     let watcher_notify = state.watcher_notify.clone();
     let watcher_dedup = state.automation_dedup.clone();
     let initial_settings = state.store.load_settings();
@@ -1776,6 +1832,7 @@ pub fn run() {
                         }
                         "quit" => {
                             windows_net::cleanup_automation_notify_icon();
+                            app.state::<AppState>().safe_apply.rollback_unconfirmed_on_exit();
                             app.state::<AppState>().local_proxy.restore_sync_on_exit();
                             app.exit(0);
                         }
@@ -1847,10 +1904,16 @@ pub fn run() {
             list_adapters,
             list_presets,
             get_benchmark_cache,
+            get_benchmark_stability,
+            rank_benchmark_presets,
             start_benchmark,
             cancel_benchmark,
             verify_dns_connectivity,
             apply_dns,
+            apply_preset_smart,
+            get_safe_apply_state,
+            confirm_safe_apply,
+            rollback_safe_apply,
             reset_dns,
             flush_dns_cache,
             relaunch_as_admin,
@@ -1910,6 +1973,9 @@ pub fn run() {
             get_hourly_metrics,
             search_query_history,
             get_telemetry_db_stats,
+            update_telemetry_privacy,
+            purge_telemetry_range,
+            export_telemetry_history,
             get_alert_history,
             clear_alert_history,
             send_test_alert,
@@ -1924,6 +1990,7 @@ pub fn run() {
         .run(|app_handle, event| {
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
                 windows_net::cleanup_automation_notify_icon();
+                app_handle.state::<AppState>().safe_apply.rollback_unconfirmed_on_exit();
                 app_handle.state::<AppState>().local_proxy.restore_sync_on_exit();
             }
         });

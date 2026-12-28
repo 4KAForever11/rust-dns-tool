@@ -20,6 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
+
+/// Global cap on simultaneous TCP/ICMP IP-speed probes across all concurrent DNS queries.
+const MAX_CONCURRENT_IP_PROBES: usize = 24;
 
 #[derive(Debug, Clone)]
 pub struct PickedResult {
@@ -43,6 +47,8 @@ pub struct SpeedPickEngine {
     in_flight: DashSet<(String, bool)>,
     /// Tracks best observed IPv4 vs IPv6 handshake RTT per domain for dynamic dual-stack steering.
     dual_stack: DashMap<String, DualStackRtt>,
+    /// Global concurrency limiter preventing bursty browser tabs from flooding probe sockets.
+    probe_semaphore: Arc<Semaphore>,
     hits: AtomicU64,
     probes_completed: AtomicU64,
     saved_ms_sum_x10: AtomicU64,
@@ -115,6 +121,7 @@ impl SpeedPickEngine {
             cache: DashMap::new(),
             in_flight: DashSet::new(),
             dual_stack: DashMap::new(),
+            probe_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_IP_PROBES)),
             hits: AtomicU64::new(0),
             probes_completed: AtomicU64::new(0),
             saved_ms_sum_x10: AtomicU64::new(0),
@@ -234,7 +241,12 @@ impl SpeedPickEngine {
         let mut tasks = tokio::task::JoinSet::new();
         for (idx, ip) in candidates.iter().copied().enumerate() {
             let ports_c = ports.clone();
+            let sem = Arc::clone(&self.probe_semaphore);
             tasks.spawn(async move {
+                let _permit = match tokio::time::timeout(budget, sem.acquire_owned()).await {
+                    Ok(Ok(p)) => p,
+                    _ => return (idx, ip, None),
+                };
                 let rtt = probe_single_ip(ip, &ports_c, icmp_fallback, budget).await;
                 (idx, ip, rtt)
             });

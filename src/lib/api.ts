@@ -30,14 +30,17 @@ import type {
   NetworkRule,
   OperationOutcome,
   PortCheckResult,
+  PresetStabilityRecord,
   ProcessProfile,
   ProxyCoexistStatus,
   ProxyLogBatchEvent,
   ProxyQueryLogEntry,
   RecordType,
+  SafeApplyStateEvent,
   SecurityEvent,
   SystemEnvInfo,
   TelemetryDbStats,
+  TelemetryPrivacyConfig,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
   UpdateNetworkProfile,
@@ -662,7 +665,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "3.4.3",
+      appVersion: "3.5.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -1601,6 +1604,94 @@ export const api = {
     if (!isTauriRuntime()) return () => {};
     const { listen } = await import("@tauri-apps/api/event");
     return listen<ProxyCoexistStatus>("proxy-coexist-updated", (event) =>
+      cb(event.payload)
+    );
+  },
+
+  async applyPresetSmart(
+    adapterName: string,
+    presetId: string
+  ): Promise<OperationOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("apply_preset_smart", { adapterName, presetId });
+    }
+    return {
+      ok: true,
+      message: `预览模式：已智能应用预设 ${presetId}`,
+      detail: null,
+    };
+  },
+
+  async updateTelemetryPrivacy(
+    privacy: TelemetryPrivacyConfig
+  ): Promise<TelemetryDbStats> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("update_telemetry_privacy", { privacy });
+    }
+    return {
+      dbPath: "preview/telemetry.db",
+      dbSizeBytes: 128_000,
+      totalEvents: 0,
+      totalHours: 0,
+      eventRetentionDays: privacy.eventRetentionDays,
+      hourlyRetentionDays: privacy.hourlyRetentionDays,
+      privacy,
+    };
+  },
+
+  async purgeTelemetryRange(hoursAgo: number | null): Promise<number> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("purge_telemetry_range", { hoursAgo });
+    }
+    return 0;
+  },
+
+  async exportTelemetryHistory(
+    filter: HistoryQueryFilter,
+    format: "csv" | "json"
+  ): Promise<string> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("export_telemetry_history", { filter, format });
+    }
+    return format === "json" ? "[]" : "timestamp,domain,qtype,action,rcode,latency_ms,process,upstream,answers\n";
+  },
+
+  async getBenchmarkStability(): Promise<Record<string, PresetStabilityRecord>> {
+    if (isTauriRuntime()) return tauriInvoke("get_benchmark_stability");
+    return {};
+  },
+
+  async getSafeApplyState(): Promise<SafeApplyStateEvent | null> {
+    if (isTauriRuntime()) return tauriInvoke("get_safe_apply_state");
+    return null;
+  },
+
+  async confirmSafeApply(sessionId?: string): Promise<OperationOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("confirm_safe_apply", { sessionId: sessionId ?? null });
+    }
+    return { ok: true, message: "预览模式：已确认保留配置", detail: null };
+  },
+
+  async rollbackSafeApply(
+    sessionId?: string,
+    reason?: string
+  ): Promise<OperationOutcome> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("rollback_safe_apply", {
+        sessionId: sessionId ?? null,
+        reason: reason ?? null,
+      });
+    }
+    return { ok: true, message: "预览模式：已回滚至切换前配置", detail: null };
+  },
+
+  async onSafeApplyState(
+    cb: (evt: SafeApplyStateEvent) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<SafeApplyStateEvent>("safe-apply-state", (event) =>
       cb(event.payload)
     );
   },

@@ -1,4 +1,5 @@
 pub mod anti_leak;
+pub mod dns_switch;
 pub mod etw_dns;
 pub mod hosts_manager;
 pub mod net_watcher;
