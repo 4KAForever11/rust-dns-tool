@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RustDNS v4.0 — High-Performance Windows DNS &amp; Network Hub</title>
+  <meta name="description" content="Rust-native, driverless Windows DNS benchmark, SmartDNS proxy, WFP app firewall, WinMTR route tracer, Rhai script hooks, and zero-knowledge E2EE config sync." />
+  <style>
+    :root {
+      --bg: #f8fafc; --surface: #ffffff; --ink: #0f172a; --muted: #475569;
+      --line: #e2e8f0; --accent: #0f766e; --accent-soft: #f0fdfa;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1220; --surface: #111c2e; --ink: #f1f5f9; --muted: #94a3b8;
+        --line: #1e293b; --accent: #2dd4bf; --accent-soft: #0f292e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header { border-bottom: 1px solid var(--line); background: var(--surface); position: sticky; top: 0; z-index: 10; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    .nav { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
+    .brand { font-weight: 700; font-size: 17px; color: var(--ink); }
+    .nav-links { display: flex; gap: 16px; font-size: 14px; align-items: center; flex-wrap: wrap; }
+    .lang-pill { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; padding: 2px; background: var(--bg); }
+    .lang-pill button { border: 0; background: transparent; color: var(--muted); padding: 3px 9px; font-size: 12px; font-weight: 600; border-radius: 5px; cursor: pointer; }
+    .lang-pill button.active { background: var(--surface); color: var(--accent); }
+    .hero { padding: 52px 0 36px; }
+    .hero h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.2; margin: 0 0 14px; letter-spacing: -0.02em; }
+    .hero p { font-size: 16px; color: var(--muted); max-width: 740px; margin: 0 0 24px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 600; font-size: 14px; }
+    .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    @media (prefers-color-scheme: dark) { .btn-primary { color: #052e2b; } }
+    section { padding: 26px 0; }
+    h2 { font-size: 22px; margin: 0 0 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+    .card h3 { margin: 0 0 8px; font-size: 16px; }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .pill { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; margin-bottom: 10px; }
+    pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow: auto; font-size: 13px; }
+    footer { border-top: 1px solid var(--line); margin-top: 40px; padding: 24px 0; font-size: 13px; color: var(--muted); }
+    [data-lang="zh"] { display: none; }
+    body.zh [data-lang="en"] { display: none; }
+    body.zh [data-lang="zh"] { display: block; }
+    span[data-lang="zh"], a[data-lang="zh"] { display: none; }
+    body.zh span[data-lang="en"], body.zh a[data-lang="en"] { display: none; }
+    body.zh span[data-lang="zh"], body.zh a[data-lang="zh"] { display: inline; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#">RustDNS v4.0</a>
+      <nav class="nav-links">
+        <a href="#features"><span data-lang="en">Features</span><span data-lang="zh">核心能力</span></a>
+        <a href="#redlines"><span data-lang="en">Architecture</span><span data-lang="zh">架构红线</span></a>
+        <a href="#trust"><span data-lang="en">Trust &amp; Verify</span><span data-lang="zh">信任校验</span></a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki">Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases">Releases</a>
+        <div class="lang-pill" role="group" aria-label="Language">
+          <button id="btn-en" class="active" onclick="setLang('en')">EN</button>
+          <button id="btn-zh" onclick="setLang('zh')">中文</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <span class="pill">v4.0.0 · Rust + Tauri 2 · Driverless · MIT</span>
+      <h1 data-lang="en">Modern High-Performance Windows DNS &amp; Network Hub</h1>
+      <h1 data-lang="zh">面向 Windows 的现代化高性能 DNS 与轻量网络中枢</h1>
+      <p data-lang="en">
+        Native Win32 DNS switching with Safe Apply rollback, SmartDNS fastest-IP selection, ETW process attribution, driverless user-mode WFP App Firewall, built-in WinMTR route tracing, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — available in Simple &amp; Pro dual modes with instant EN/ZH switching.
+      </p>
+      <p data-lang="zh">
+        原生 Win32 写回与安全回滚、SmartDNS 级最速 IP 优选、ETW 进程级归因、免驱动用户态 WFP 进程防火墙、内置 WinMTR 路由追踪、Rhai 沙盒脚本钩子与零知识端到端加密配置同步——支持简洁/专业双模式与中英文一键切换。
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases"><span data-lang="en">Download Windows x64 Portable</span><span data-lang="zh">下载 Windows x64 便携版</span></a>
+        <a class="btn" href="https://github.com/4KAForever11/rust-dns-tool/wiki"><span data-lang="en">Read Bilingual Wiki</span><span data-lang="zh">查阅双语官方文档 (Wiki)</span></a>
+        <a class="btn" href="https://github.com/4KAForever11/rust-dns-tool">GitHub</a>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 data-lang="en">Core Capabilities</h2>
+      <h2 data-lang="zh">核心能力矩阵</h2>
+      <div class="grid">
+        <div class="card">
+          <h3><span data-lang="en">5-Factor Benchmark &amp; Safe Apply</span><span data-lang="zh">五维测速与 Safe Apply 安全切换</span></h3>
+          <p data-lang="en">UDP / TCP / DoH / DoT / DoQ benchmarking with TCP:443 CDN checks; automatic snapshot + 15s connectivity verification and auto-rollback.</p>
+          <p data-lang="zh">支持 UDP / TCP / DoH / DoT / DoQ 测速与 TCP:443 CDN 校验；自动快照 + 15 秒分级探活，断网自动回滚。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">Local Proxy, SpeedPick &amp; Proxy Coexist</span><span data-lang="zh">本地代理、最速优选与代理共存</span></h3>
+          <p data-lang="en">Lock-free ArcSwap hot path, StrictRace fastest-IP selection, Clash Verge / v2rayN / TUN smart coexistence, and ETW process attribution.</p>
+          <p data-lang="zh">ArcSwap 无锁热路径、StrictRace 最速 IP 优选、Clash/v2rayN/TUN 智能共存分流与 ETW 进程归因。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">Driverless WFP Firewall &amp; Threat Baseline</span><span data-lang="zh">免驱动 WFP 防火墙与行为风控</span></h3>
+          <p data-lang="en">Dynamic WFP sessions auto-cleaned by the kernel on crash; App Kill Switch, GeoIP/ASN blocking, local IOC feeds, and behavior drift alerts.</p>
+          <p data-lang="zh">动态 WFP 会话崩溃自动回收；单软件断网、按国家/ASN 拦截、开源威胁情报本地比对与行为漂移告警。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">Built-in WinMTR, Stack Tuning &amp; MCP</span><span data-lang="zh">内置 WinMTR、网络栈体检与 MCP</span></h3>
+          <p data-lang="en">Driverless ICMP hop tracing with ASN labels, Bufferbloat grading (A+–F), ARP spoof alerts, and local stdio MCP Server (`rustdns mcp`).</p>
+          <p data-lang="zh">免 Npcap 逐跳追踪并标注运营商 ASN、缓冲膨胀 A+~F 评级、ARP 欺骗监测与本地 stdio MCP 服务。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">Rhai Hooks &amp; Zero-Knowledge E2EE Sync</span><span data-lang="zh">Rhai 脚本钩子与端到端加密同步</span></h3>
+          <p data-lang="en">Pre/post-query sandboxed Rhai hooks; PBKDF2 + AES-256-GCM sync over WebDAV / Git / S3; sanitized community template sharing &amp; rollback drill.</p>
+          <p data-lang="zh">请求前/响应后沙盒钩子；支持 WebDAV / Git / S3 零知识加密同步、脱敏社区模板分享与安全回滚演练。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">Health Check &amp; Site Doctor</span><span data-lang="zh">一键网络体检与网站故障诊断</span></h3>
+          <p data-lang="en">9-item 2-second network health score with previewable fixes, plus 7-step website unreachability diagnostics across DNS/IPv4/IPv6/TLS/HTTP/Proxy.</p>
+          <p data-lang="zh">2 秒完成 9 项健康评分与可预览/撤销修复，以及网站打不开 7 步全链路精准定位。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="redlines">
+      <h2 data-lang="en">Three Architecture Redlines</h2>
+      <h2 data-lang="zh">三条架构克制红线</h2>
+      <div class="grid">
+        <div class="card">
+          <h3><span data-lang="en">1. Simple / Pro Dual-Mode UX</span><span data-lang="zh">1. 简洁 / 专业双模式隔离</span></h3>
+          <p data-lang="en">Everyday users stay in Simple Mode with zero clutter; WFP firewall, WinMTR, Rhai hooks, and E2EE sync live cleanly inside Pro Mode.</p>
+          <p data-lang="zh">普通用户默认停留在简洁模式零压迫使用；WFP、MTR、脚本钩子与加密同步收口在专业模式。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">2. Strict Resource Budget &amp; Lazy Loading</span><span data-lang="zh">2. 硬性资源预算与按需加载</span></h3>
+          <p data-lang="en">Heavy modules stay unloaded at 0 RAM until enabled, with live Win32 memory/CPU budget tracking (&lt; 30 MB / &lt; 1% CPU) and 1-click trim.</p>
+          <p data-lang="zh">重模块未启用时 0 内存不挂钩子，设置页内置 Win32 实时内存/CPU 红线监控与一键释放。</p>
+        </div>
+        <div class="card">
+          <h3><span data-lang="en">3. Automated Regression &amp; Provenance</span><span data-lang="zh">3. 自动化回归与可验证发布</span></h3>
+          <p data-lang="en">Every release passes 110+ automated tests (including rollback, Port 53 conflict, and WFP/budget regressions) plus GitHub Build Provenance.</p>
+          <p data-lang="zh">每次发版均通过 110+ 项自动化与回归验证，并附带 SHA-256 校验与 SLSA Build Provenance 证明。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="trust">
+      <h2 data-lang="en">Verify Release Integrity (PowerShell)</h2>
+      <h2 data-lang="zh">下载完整性与溯源验证（PowerShell）</h2>
+      <pre><code>Get-FileHash .\RustDNS-v4.0.0-windows-x64-portable.exe -Algorithm SHA256
+gh attestation verify .\RustDNS-v4.0.0-windows-x64-portable.exe --owner 4KAForever11</code></pre>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      RustDNS v4.0.0 · MIT License · Maintained by <a href="https://github.com/4KAForever11">4KAForever11</a>
+    </div>
+  </footer>
+  <script>
+    function setLang(l) {
+      document.body.classList.toggle('zh', l === 'zh');
+      document.getElementById('btn-en').classList.toggle('active', l === 'en');
+      document.getElementById('btn-zh').classList.toggle('active', l === 'zh');
+      document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+    }
+  </script>
+</body>
+</html>

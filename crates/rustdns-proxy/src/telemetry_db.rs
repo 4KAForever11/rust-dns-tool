@@ -174,7 +174,6 @@ impl TelemetryDb {
         let me = Self { db_path };
         let conn = me.open_connection()?;
         init_schema(&conn)?;
-        let _ = prune_with_config(&conn, &me.db_path, &TelemetryPrivacyConfig::default());
         Ok(me)
     }
 
@@ -498,6 +497,7 @@ impl TelemetryDb {
             let d1 = conn
                 .execute("DELETE FROM query_events WHERE ts_epoch >= ?1", params![cutoff])
                 .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM risk_connections WHERE bucket >= ?1", [cutoff / 3600 * 3600]).map_err(|e|e.to_string())?;
             let bucket_cut = (Utc::now() - ChronoDuration::hours(hours as i64))
                 .format("%Y-%m-%dT%H:00")
                 .to_string();
@@ -510,6 +510,7 @@ impl TelemetryDb {
             let d1 = conn
                 .execute("DELETE FROM query_events", [])
                 .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM risk_connections", []).map_err(|e|e.to_string())?;
             let _ = conn.execute("DELETE FROM hourly_metrics", []);
             let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
             d1 as u64
@@ -562,6 +563,7 @@ impl TelemetryDb {
             let Ok(db) = TelemetryDb::new(db_path) else {
                 return;
             };
+            let _ = db.prune_with_privacy(&privacy_fn());
             let mut buf: Vec<ProxyQueryLogEntry> = Vec::with_capacity(BATCH_FLUSH_SIZE);
             let mut ticker = tokio::time::interval(Duration::from_secs(BATCH_FLUSH_SECS));
             let mut prune_ticks = 0u32;
@@ -626,7 +628,7 @@ impl TelemetryDb {
     }
 }
 
-fn init_schema(conn: &Connection) -> Result<(), String> {
+pub(crate) fn init_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS query_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -646,6 +648,11 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_qe_domain ON query_events (domain);
          CREATE INDEX IF NOT EXISTS idx_qe_proc ON query_events (process_name);
 
+         CREATE TABLE IF NOT EXISTS risk_connections (
+            bucket INTEGER NOT NULL, app TEXT NOT NULL, asn INTEGER NOT NULL,
+            country TEXT NOT NULL, port INTEGER NOT NULL, hits INTEGER NOT NULL,
+            PRIMARY KEY(bucket,app,asn,country,port)
+         ) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS hourly_metrics (
             hour_bucket TEXT PRIMARY KEY,
             total_queries INTEGER NOT NULL,
@@ -685,6 +692,7 @@ fn prune_with_config(
 ) -> Result<(), String> {
     let ev_days = privacy.event_retention_days.clamp(1, 365) as i64;
     let hr_days = privacy.hourly_retention_days.clamp(7, 730) as i64;
+    conn.execute("DELETE FROM risk_connections WHERE bucket < ?1", [Utc::now().timestamp() - ev_days.min(30)*86400]).map_err(|e|e.to_string())?;
     let event_cutoff = (Utc::now() - ChronoDuration::days(ev_days)).timestamp();
     let _ = conn.execute(
         "DELETE FROM query_events WHERE ts_epoch < ?1",

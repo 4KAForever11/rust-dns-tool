@@ -2,7 +2,25 @@ pub mod alerting;
 pub mod health;
 pub mod singleflight;
 pub mod speed_pick;
+/// Ephemeral overlay. Disabling it never rewrites or rolls back user settings.
+pub struct Boost {
+    pub domains: Vec<String>,
+    pub deferred: Vec<String>,
+    pub upstream: Option<String>,
+}
+static BOOST: arc_swap::ArcSwapOption<Boost> = arc_swap::ArcSwapOption::const_empty();
+pub fn set_boost(config: Option<Boost>) {
+    BOOST.store(config.map(Arc::new));
+}
+impl Boost {
+    fn matches(&self, domain: &str) -> bool {
+        !router::is_intranet_domain(domain) && is_blocked_domain(domain, &self.domains)
+    }
+}
+
 pub mod telemetry_db;
+pub mod risk;
+pub mod hooks;
 
 pub use rustdns_core::proxy_cache as cache;
 pub use rustdns_core::proxy_packet as packet;
@@ -115,7 +133,7 @@ fn proxy_config_path(store: &AppStore) -> PathBuf {
     store.base_dir.join("proxy_config.json")
 }
 
-fn telemetry_db_path(store: &AppStore) -> PathBuf {
+pub fn telemetry_db_path(store: &AppStore) -> PathBuf {
     store.base_dir.join("telemetry.db")
 }
 
@@ -939,18 +957,34 @@ impl LiveRuntime {
         let dhcp_up = self.dhcp_upstream.lock().ok().and_then(|g| g.clone());
 
         let allow_block = app_policy.as_ref().map(|p| p.block_trackers).unwrap_or(true);
-        let custom_upstream_override = app_policy
+        let boost = BOOST.load_full();
+        let accelerated = boost.as_ref().is_some_and(|b| b.matches(&query.qname));
+        if let (Some(profile), Some(b)) = (&attr, &boost) {
+            if b.deferred.iter().any(|name| name.eq_ignore_ascii_case(&profile.profile.name)) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        let mut custom_upstream_override = app_policy
             .as_ref()
             .and_then(|p| p.custom_upstream_preset_id.as_deref())
             .filter(|s| !s.trim().is_empty())
             .and_then(|id| presets.iter().find(|p| p.id == id))
-            .and_then(ResolvedUpstream::from_preset);
+            .and_then(ResolvedUpstream::from_preset)
+            .or_else(|| {
+                let id = boost.as_ref().filter(|_| accelerated)?.upstream.as_ref()?;
+                presets.iter().find(|p| &p.id == id).and_then(ResolvedUpstream::from_preset)
+            });
 
         // ── Stage 0: Per-Process QPS Protection & DNS Tunneling Pre-Check (< 0.02ms) ──
         let actor_key = attr
             .as_ref()
             .map(|a| a.profile.process_key.clone())
             .unwrap_or_else(|| peer.ip().to_string());
+        let proc_name_for_hook = attr
+            .as_ref()
+            .map(|a| a.profile.name.as_str())
+            .unwrap_or("");
+        let mut hook_pre_tag: Option<String> = None;
         if let Some(cur_qps) = self
             .threats
             .check_qps_limit(&actor_key, cfg.security.qps_limit_per_process)
@@ -997,15 +1031,110 @@ impl LiveRuntime {
             }
         }
 
+        // ── Stage 0.5: Sandboxed Rhai Pre-Request Hook (zero cost when disabled) ──
+        if let Some(pre) = hooks::run_pre_request(
+            &query.qname,
+            &query.qtype_name,
+            proc_name_for_hook,
+            is_tcp,
+        ) {
+            if let Some(tag) = pre.tag {
+                hook_pre_tag = Some(tag);
+            }
+            match pre.action {
+                hooks::PreHookAction::Block => {
+                    let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
+                    self.blocked_queries.fetch_add(1, Ordering::Relaxed);
+                    let label = hook_pre_tag
+                        .as_deref()
+                        .map(|t| format!("脚本拦截 · {}", t))
+                        .unwrap_or_else(|| format!("脚本拦截 [{}]", pre.script_name));
+                    let entry = self.build_log_entry(
+                        query.qname,
+                        query.qtype_name,
+                        label,
+                        "block",
+                        rcode.to_string(),
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
+                        answers,
+                        attr.as_ref(),
+                    );
+                    self.record_log(entry);
+                    return pkt;
+                }
+                hooks::PreHookAction::NoData => {
+                    let pkt = build_nodata_response(&query);
+                    let label = hook_pre_tag
+                        .as_deref()
+                        .map(|t| format!("脚本 NODATA · {}", t))
+                        .unwrap_or_else(|| format!("脚本 NODATA [{}]", pre.script_name));
+                    let entry = self.build_log_entry(
+                        query.qname,
+                        query.qtype_name,
+                        label,
+                        "cache",
+                        "NOERROR".to_string(),
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
+                        vec!["NODATA (Hook)".to_string()],
+                        attr.as_ref(),
+                    );
+                    self.record_log(entry);
+                    return pkt;
+                }
+                hooks::PreHookAction::Redirect(ip, ttl) => {
+                    let pkt = build_static_answer_response(&query, ip, ttl);
+                    let ans = if (query.qtype == 1 && ip.is_ipv4())
+                        || (query.qtype == 28 && ip.is_ipv6())
+                    {
+                        vec![ip.to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    let label = hook_pre_tag
+                        .as_deref()
+                        .map(|t| format!("脚本重定向 · {}", t))
+                        .unwrap_or_else(|| format!("脚本重定向 [{}]", pre.script_name));
+                    let entry = self.build_log_entry(
+                        query.qname,
+                        query.qtype_name,
+                        label,
+                        "hosts",
+                        "NOERROR".to_string(),
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
+                        ans,
+                        attr.as_ref(),
+                    );
+                    self.record_log(entry);
+                    return pkt;
+                }
+                hooks::PreHookAction::Allow => {
+                    if let Some(ref preset_id) = pre.upstream_preset_id {
+                        if let Some(resolved) = presets
+                            .iter()
+                            .find(|p| p.id == *preset_id)
+                            .and_then(ResolvedUpstream::from_preset)
+                        {
+                            custom_upstream_override = Some(resolved);
+                        }
+                    }
+                }
+            }
+        }
+
         // ── Stage 1: 100k+ Reversed-Label Trie Rule Engine (ArcSwap) & Hosts Override (< 0.05ms) ──
         trace::mark("域名过滤");
-        if allow_block && !filters::paused() && self.rule_engine.is_blocked(&query.qname) {
+        let threat = allow_block && !filters::paused() && attr.as_ref().is_some_and(|a| {
+            !a.profile.signed && a.profile.exe_path.is_some()
+                && !rustdns_win::process_info::is_system_dns_host_process(&a.profile.name)
+                && risk::deny(&query.qname)
+        });
+        if threat || (allow_block && !filters::paused() && self.rule_engine.is_blocked(&query.qname)) {
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
             let entry = self.build_log_entry(
                 query.qname,
                 query.qtype_name,
-                FILTER_BLOCK_LABEL.to_string(),
+                if threat { "威胁情报" } else { FILTER_BLOCK_LABEL }.to_string(),
                 "block",
                 rcode.to_string(),
                 round2(started.elapsed().as_secs_f64() * 1000.0),
@@ -1074,7 +1203,7 @@ impl LiveRuntime {
             return pkt;
         }
 
-        let prefer_strict_race = cfg.speed_pick.mode == SpeedPickMode::StrictRace
+        let prefer_strict_race = accelerated || cfg.speed_pick.mode == SpeedPickMode::StrictRace
             || is_blocked_domain(&query.qname, &cfg.speed_pick.strict_domains)
             || app_policy
                 .as_ref()
@@ -1083,7 +1212,7 @@ impl LiveRuntime {
 
         // ── Stage 2: In-Memory Optimistic Cache (Fresh + Hot-Domain Prefetch + Adaptive Stale Grace) ──
         trace::mark("缓存");
-        if cfg.cache_enabled && custom_upstream_override.is_none() {
+        if !accelerated && cfg.cache_enabled && custom_upstream_override.is_none() {
             let upstream_degraded = !self.health.allow_request(&hot.primary.label);
             let effective_grace =
                 OptimisticDnsCache::adaptive_stale_grace(cfg.stale_grace_secs, upstream_degraded);
@@ -1119,7 +1248,7 @@ impl LiveRuntime {
                     }
                     let mut resp =
                         rewrite_response_txid_and_ttl(&raw_wire, query.txid, elapsed_secs, None);
-                    if cfg.speed_pick.enabled && (query.qtype == 1 || query.qtype == 28) {
+                    if (accelerated || cfg.speed_pick.enabled) && (query.qtype == 1 || query.qtype == 28) {
                         if let Some(picked) = self.speed_pick.lookup_cached(
                             &query.qname,
                             query.qtype == 28,
@@ -1309,7 +1438,7 @@ impl LiveRuntime {
                 }
 
                 // SmartDNS-grade Fastest IP Selection (FastFirst or StrictRace)
-                if cfg.speed_pick.enabled && (query.qtype == 1 || query.qtype == 28) {
+                if (accelerated || cfg.speed_pick.enabled) && (query.qtype == 1 || query.qtype == 28) {
                     let is_v6 = query.qtype == 28;
                     let ips = extract_answer_ips(&final_resp);
                     if !ips.is_empty() {
@@ -1372,6 +1501,50 @@ impl LiveRuntime {
                                 cfg.speed_pick.clone(),
                             );
                         }
+                    }
+                }
+
+                if let Some(ref pre_tag) = hook_pre_tag {
+                    upstream_label = format!("{} · {}", upstream_label, pre_tag);
+                }
+
+                // ── Stage 4.5: Sandboxed Rhai Post-Response Hook (zero cost when disabled) ──
+                if let Some(post) = hooks::run_post_response(
+                    &query.qname,
+                    &query.qtype_name,
+                    proc_name_for_hook,
+                    &rcode_name,
+                    &upstream_label,
+                    &answers,
+                ) {
+                    if post.block {
+                        let (pkt, rcode, blk_ans) = build_blocked_response(&query, cfg.block_mode);
+                        self.blocked_queries.fetch_add(1, Ordering::Relaxed);
+                        let label = post
+                            .tag
+                            .as_deref()
+                            .map(|t| format!("脚本响应拦截 · {}", t))
+                            .unwrap_or_else(|| format!("脚本响应拦截 [{}]", post.script_name));
+                        let entry = self.build_log_entry(
+                            query.qname,
+                            query.qtype_name,
+                            label,
+                            "block",
+                            rcode.to_string(),
+                            round2(started.elapsed().as_secs_f64() * 1000.0),
+                            blk_ans,
+                            attr.as_ref(),
+                        );
+                        self.record_log(entry);
+                        return pkt;
+                    }
+                    if let Some(ttl) = post.override_ttl {
+                        final_resp =
+                            rewrite_response_txid_and_ttl(&final_resp, query.txid, 0, Some(ttl));
+                        upstream_label = format!("{} · TTL={}s", upstream_label, ttl);
+                    }
+                    if let Some(ref tag) = post.tag {
+                        upstream_label = format!("{} · {}", upstream_label, tag);
                     }
                 }
 
@@ -1648,6 +1821,7 @@ pub struct LocalProxyManager {
 
 impl LocalProxyManager {
     pub fn new(store: AppStore) -> Self {
+        hooks::init_hooks_from_store(&store);
         Self {
             store,
             session: Mutex::new(None),
@@ -3064,3 +3238,19 @@ mod tests {
     }
 }
 mod trace;
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+    #[test]
+    fn temporary_whitelist() {
+        let b=Boost { domains: vec!["*.example.com".into(), "host.lan".into()], deferred: vec![], upstream: None };
+        assert!(b.matches("game.example.com"));
+        assert!(!b.matches("game.example.com.invalid"));
+        assert!(!b.matches("host.lan"));
+        set_boost(Some(b));
+        assert!(BOOST.load().is_some());
+        set_boost(None);
+        assert!(BOOST.load().is_none());
+    }
+}

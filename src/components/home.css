@@ -29,6 +29,34 @@
   font-weight: 600;
   box-shadow: 0 1px 3px #0002;
 }
+.sidebar-simple-footer {
+  margin-top: auto;
+}
+.lang-switch {
+  display: flex;
+  padding: 2px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+.lang-switch button {
+  flex: 1;
+  padding: 5px 0;
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.lang-switch button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px #0002;
+}
 .setup-ui {
   margin: auto;
   width: min(440px, 92vw);
@@ -166,14 +194,85 @@
   font: 600 22px var(--font-mono, monospace);
   color: var(--accent);
 }
-.home-chart {
-  display: flex;
-  gap: 5px;
-  margin-top: 12px;
+.home-chart-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
-.home-chart svg {
+.home-pct-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.home-pct-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.home-pct-seg button.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.home-chart-wrap {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+  align-items: stretch;
+}
+.home-chart-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 4px 0 22px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  line-height: 1;
+}
+.home-chart-plot {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.home-chart-plot svg {
   width: 100%;
-  height: 110px;
+  height: auto;
+  display: block;
+}
+.home-chart-xaxis {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.home-chart-foot {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+.home-chart-foot strong {
+  display: inline;
+  font-size: 12px;
+  margin: 0;
+}
+.home-chart-foot code {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 .home-event {
   padding: 10px 0;

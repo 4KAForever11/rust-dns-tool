@@ -1,5 +1,6 @@
-import { Save, ShieldAlert, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Cpu, RefreshCw, Save, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { BENCHMARK_SCENARIOS } from "../lib/format";
 import type { Dict } from "../lib/i18n";
 import type {
@@ -9,10 +10,41 @@ import type {
   ThemeMode,
 } from "../types/dns";
 
+type OptionalModuleState = {
+  id: string;
+  name: string;
+  active: boolean;
+  loadedInMemory: boolean;
+  detail: string;
+};
+
+type RuntimeBudgetSnapshot = {
+  workingSetMb: number;
+  privateBytesMb: number;
+  cpuPercent: number;
+  memoryBudgetMb: number;
+  cpuBudgetPct: number;
+  withinMemoryBudget: boolean;
+  withinCpuBudget: boolean;
+  modules: OptionalModuleState[];
+};
+
+type IdleReleaseOutcome = {
+  beforeWorkingSetMb: number;
+  afterWorkingSetMb: number;
+  releasedItems: string[];
+  trimmedWorkingSet: boolean;
+};
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
 interface SettingsViewProps {
   dict: Dict;
   settings: AppSettings;
   env: SystemEnvInfo | null;
+  onChangeLang: (lang: "zh" | "en") => void;
   onSaveSettings: (next: AppSettings) => Promise<void>;
   onClearCache: () => Promise<void>;
   onElevate: () => void;
@@ -22,16 +54,55 @@ export function SettingsView({
   dict,
   settings,
   env,
+  onChangeLang,
   onSaveSettings,
   onClearCache,
   onElevate,
 }: SettingsViewProps) {
+  const isEn = settings.language === "en";
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [budget, setBudget] = useState<RuntimeBudgetSnapshot | null>(null);
+  const [trimming, setTrimming] = useState(false);
+  const [trimMsg, setTrimMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  const loadBudget = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const snap = await invoke<RuntimeBudgetSnapshot>("get_runtime_budget");
+      setBudget(snap);
+    } catch {
+      // ignore in non-tauri preview
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBudget();
+    const timer = window.setInterval(() => void loadBudget(), 4000);
+    return () => window.clearInterval(timer);
+  }, [loadBudget]);
+
+  const handleReleaseIdle = async () => {
+    if (!isTauriRuntime()) return;
+    setTrimming(true);
+    setTrimMsg(null);
+    try {
+      const res = await invoke<IdleReleaseOutcome>("release_idle_memory");
+      setTrimMsg(
+        `工作集 ${res.beforeWorkingSetMb.toFixed(1)} MB → ${res.afterWorkingSetMb.toFixed(1)} MB` +
+          (res.releasedItems.length ? `（${res.releasedItems.join("；")}）` : ""),
+      );
+      await loadBudget();
+    } catch (e) {
+      setTrimMsg(`释放失败：${String(e)}`);
+    } finally {
+      setTrimming(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -351,18 +422,20 @@ export function SettingsView({
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="set-lang">界面语言 / Language</label>
+                <label htmlFor="set-lang">{isEn ? "Interface Language / 界面语言" : "界面语言 / Language"}</label>
                 <select
                   id="set-lang"
                   value={draft.language}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextLang = e.target.value as "zh" | "en";
                     setDraft({
                       ...draft,
-                      language: e.target.value as "zh" | "en",
-                    })
-                  }
+                      language: nextLang,
+                    });
+                    onChangeLang(nextLang);
+                  }}
                 >
-                  <option value="zh">简体中文</option>
+                  <option value="zh">简体中文 (默认)</option>
                   <option value="en">English</option>
                 </select>
               </div>
@@ -420,6 +493,79 @@ export function SettingsView({
                 </button>
               </div>
             )}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-meta">
+            <h2>{isEn ? "Resource Budget & On-Demand Modules" : "资源预算与按需模块"}</h2>
+            <p>
+              {isEn
+                ? "Heavy modules (WFP/GeoIP, Local Proxy, SQLite logs, Threat Baseline, Rhai Hooks) load strictly on demand. Idle budget target: Rust backend RAM < 30 MB, CPU < 1%."
+                : "重能力（WFP/GeoIP、本地代理、SQLite 明细、行为基线、Rhai 钩子）全部按需加载，常驻目标：Rust 后端内存 < 30 MB、日常 CPU < 1%。"}
+            </p>
+          </div>
+          <div className="settings-panel" style={{ display: "grid", gap: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <span className={`pill ${budget?.withinMemoryBudget ?? true ? "pill-positive" : "pill-warning"}`}>
+                  <Cpu size={12} style={{ marginRight: 4 }} />
+                  {isEn ? "Backend RAM:" : "后端内存："}{" "}
+                  {budget ? `${budget.privateBytesMb.toFixed(1)} MB (WS ${budget.workingSetMb.toFixed(1)} MB)` : "—"} / 30 MB
+                </span>
+                <span className={`pill ${budget?.withinCpuBudget ?? true ? "pill-positive" : "pill-warning"}`}>
+                  {isEn ? "Backend CPU:" : "后端 CPU："}{" "}
+                  {budget ? `${budget.cpuPercent.toFixed(2)}%` : "—"} / 1.0%
+                </span>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void loadBudget()}
+                >
+                  <RefreshCw size={13} />
+                  <span>{isEn ? "Refresh" : "刷新采样"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={trimming}
+                  onClick={() => void handleReleaseIdle()}
+                >
+                  <Sparkles size={13} />
+                  <span>{trimming ? (isEn ? "Releasing…" : "释放中…") : isEn ? "Trim Idle Cache" : "释放空闲缓存"}</span>
+                </button>
+              </div>
+            </div>
+            {trimMsg && (
+              <div style={{ fontSize: 12.5, color: "var(--muted)" }}>{trimMsg}</div>
+            )}
+            <div className="kv-list">
+              {(budget?.modules ?? []).map((m) => (
+                <div className="kv-row" key={m.id}>
+                  <span className="kv-key">{m.name}</span>
+                  <span className="kv-val" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    <span className={`pill ${m.active ? "pill-accent" : m.loadedInMemory ? "pill-warning" : "pill-positive"}`}>
+                      {m.active
+                        ? isEn ? "Active" : "运行中"
+                        : m.loadedInMemory
+                          ? isEn ? "Cached (Idle)" : "空闲已载入"
+                          : isEn ? "Unloaded · 0 RAM" : "未加载 · 0 占用"}
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}>{m.detail}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       </form>

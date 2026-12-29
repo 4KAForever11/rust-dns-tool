@@ -1,7 +1,12 @@
 pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets, scoring};
 pub use rustdns_proxy as local_proxy;
 pub use rustdns_win::{dns_switch, hosts_manager, net_watcher, port_guard, single_instance, windows_net};
+pub mod firewall;
 mod insights;
+mod links;
+pub mod platform;
+pub mod risk;
+pub mod runtime_budget;
 pub mod health_doctor;
 pub mod safe_apply;
 pub mod updater;
@@ -1685,6 +1690,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
+        .manage(Arc::new(firewall::Firewall::default()))
+        .manage(Arc::new(risk::Guard::default()))
         .setup(move |app| {
             insights::start(app.handle().clone());
             let filter_app=app.handle().clone();
@@ -2044,7 +2051,29 @@ pub fn run() {
             suspend_hosts_for_proxy,
             resume_hosts_after_proxy,
             inspect_process_info,
+            links::boost, links::hop_batch, links::link_check, links::load_test, links::stack, links::gateway,
+            risk::risk_set, risk::risk_view, risk::risk_sync,
+            firewall::fw_scan, firewall::fw_rule, firewall::fw_reset,
             insights::trace_path, insights::quality,
+            platform::platform_hooks_get,
+            platform::platform_hooks_save,
+            platform::platform_hooks_test,
+            platform::platform_sync_config_get,
+            platform::platform_sync_config_save,
+            platform::platform_sync_test,
+            platform::platform_sync_push,
+            platform::platform_sync_pull_preview,
+            platform::platform_sync_pull_apply,
+            platform::platform_share_export,
+            platform::platform_share_preview,
+            platform::platform_share_apply,
+            platform::platform_templates_list,
+            platform::platform_template_apply,
+            platform::platform_backups_list,
+            platform::platform_backup_restore,
+            platform::platform_rollback_drill,
+            runtime_budget::get_runtime_budget,
+            runtime_budget::release_idle_memory,
             run_network_health_check,
             apply_health_fixes,
             diagnose_website,

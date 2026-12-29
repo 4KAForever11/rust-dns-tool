@@ -668,7 +668,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "3.6.0",
+      appVersion: "4.0.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },

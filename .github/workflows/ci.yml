@@ -33,6 +33,9 @@ jobs:
       - name: Run full Cargo Workspace tests
         run: cargo test --workspace
 
+      - name: Run automated integration regression suite
+        run: cargo test -p rust-dns-tool --test regression_suite -- --nocapture
+
       - name: Build headless CLI binary (rustdns.exe)
         run: cargo build --release -p rustdns-cli
 

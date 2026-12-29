@@ -1,0 +1,248 @@
+.platform {
+  display: grid;
+  gap: 16px;
+}
+
+.platform .plat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.platform .plat-head h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.platform .plat-sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.platform .plat-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+.platform .plat-tabs button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.platform .plat-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.platform .plat-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.platform .plat-kpi {
+  padding: 12px 14px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+.platform .plat-kpi small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.platform .plat-kpi strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform .plat-banner {
+  padding: 12px 14px;
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.platform .plat-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.platform .plat-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .platform .plat-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.platform .plat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.platform .plat-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.platform .plat-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.platform .plat-field > span {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.platform input[type="text"],
+.platform input[type="password"],
+.platform input[type="number"],
+.platform select,
+.platform textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--raised);
+  border: 1px solid var(--control);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.platform textarea.plat-code {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  min-height: 190px;
+  resize: vertical;
+  user-select: text;
+}
+
+.platform .plat-script-list {
+  display: grid;
+  gap: 8px;
+}
+
+.platform .plat-script-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.platform .plat-script-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.platform .plat-card {
+  padding: 14px 16px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.platform .plat-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.platform .plat-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.platform .plat-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform .plat-table th,
+.platform .plat-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+}
+
+.platform .plat-table th {
+  color: var(--muted);
+  font-weight: 500;
+  background: var(--raised);
+}
+
+.platform .plat-err {
+  color: var(--negative);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--negative) 35%, transparent);
+  background: color-mix(in srgb, var(--negative) 8%, transparent);
+}
+
+.platform .plat-ok {
+  color: var(--positive);
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--positive) 35%, transparent);
+  background: color-mix(in srgb, var(--positive) 8%, transparent);
+}
+
+.platform .plat-mono {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}

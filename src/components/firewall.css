@@ -1,0 +1,82 @@
+.fw h1 {
+  font-size: 22px;
+}
+.fw h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.fw .panel,
+.fw-prompt {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.fw-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fw-line > :first-child {
+  margin-right: auto;
+}
+.fw strong svg {
+  color: var(--accent);
+  vertical-align: middle;
+}
+.fw small,
+.fw-prompt small {
+  display: block;
+  line-height: 1.65;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fw input:not([type="checkbox"]),
+.fw select {
+  background: var(--raised);
+  color: var(--text);
+  padding: 7px 9px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  min-width: 0;
+}
+.fw form input:first-child {
+  flex: 2 1 240px;
+}
+.fw form input:nth-child(2) {
+  flex: 1 1 100px;
+}
+.fw-item {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.fw-grid {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.2fr 1.2fr 1fr auto;
+  gap: 12px;
+}
+.fw-prompt {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  padding: 18px;
+  width: min(430px, 90vw);
+  max-height: 70vh;
+  overflow: auto;
+  box-shadow: 0 6px 30px #0002;
+  z-index: 95;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 12px;
+}
+.fw [role="alert"] {
+  color: var(--negative);
+}
+@media (max-width: 1040px) {
+  .fw-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

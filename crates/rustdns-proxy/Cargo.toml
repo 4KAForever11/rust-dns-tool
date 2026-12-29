@@ -19,6 +19,7 @@ rand.workspace = true
 dashmap.workspace = true
 arc-swap.workspace = true
 rusqlite.workspace = true
+rhai.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

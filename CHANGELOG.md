@@ -1,4 +1,39 @@
-# 更新日志
+# Changelog / 更新日志
+
+## [v4.0.0] — 2026-12-30
+
+### 🌐 English Summary — Driverless Windows Network Hub, WFP App Firewall, WinMTR, Behavior Risk, Rhai Hooks, E2EE Sync & Bilingual UX
+
+- **1. Driverless User-Mode WFP App Firewall & GeoIP/ASN Filtering** (`firewall.rs`, `Firewall.tsx`):
+  - Built on native Windows Filtering Platform (`FwpmEngineOpen0` + `FWPM_SESSION_FLAG_DYNAMIC`) — zero kernel driver required, and Windows automatically cleans up all temporary filters on crash/exit to eliminate permanent disconnect lockouts.
+  - Supports one-click App Kill Switch, bare-IP blocking, unsigned process alerts, and embedded GeoIP + ASN country/ASN blocking.
+- **2. Link Acceleration, Built-in WinMTR & Windows Network Stack Tuning** (`links.rs`, `mtr.rs`, `Links.tsx`):
+  - Pure Rust ICMP continuous route tracer (`IcmpSendEcho2`, zero Npcap driver) with per-hop packet loss, min/avg/max/jitter, and ASN operator labels.
+  - Process-Aware Boost (Game/Focus mode) auto-activating `StrictRace` and deferring background bandwidth hogs while gaming/in meetings.
+  - Bufferbloat grading (A+ to F), ARP gateway spoof monitoring, and snapshot-backed Windows network stack diagnostics.
+- **3. Threat Intelligence, Process Behavior Baseline & Local MCP Server** (`risk.rs`, `mcp.rs`, `Risk.tsx`):
+  - Zero-privacy-upload local matching against HaGeZi TIF Mini, IPsum 5, and Spamhaus ASN-DROP with automatic 8h sync and optional admin auto-blocking.
+  - 7–30 day SQLite per-process behavior baselines detecting sudden new countries/ASNs/ports and burst drift anomalies.
+  - Built-in local stdio **MCP Server (`rustdns mcp`)** exposing `query_logs`, `process_profiles`, `compare_dns`, and `mtr` for AI coding assistants.
+- **4. Platform Extensions & Multi-Device Collaboration** (`hooks.rs`, `platform.rs`, `Platform.tsx`):
+  - **Sandboxed Rhai Script Hooks**: Pre-request (`on_request`) and post-response (`on_response`) hooks with 5,000-op DoS protection, dry-run sandbox tester, built-in examples, async Webhook push, and zero hot-path overhead (`ArcSwapOption`) when disabled.
+  - **Zero-Knowledge E2EE Config Sync**: Gzip + `PBKDF2-HMAC-SHA256 (210,000 iters)` + `AES-256-GCM` sync over **WebDAV**, **Git Contents API (GitHub/Gitea)**, and **S3-Compatible Storage (pure Rust AWS SigV4 for Cloudflare R2/MinIO/S3)**; local credentials protected via **Windows DPAPI**; pre-apply diff preview & automatic local restore points.
+  - **Sanitized Community Template Sharing & Safe Rollback Drill**: One-click `rustdns-share-v1` export with automated redaction of intranet Hosts/IPs, Wi-Fi SSID/MAC rules, and secrets + redaction audit report; 3 built-in templates (Gaming Low-Latency, Privacy Ad-Block, Developer Turbo); 5-step non-destructive Safe Rollback Drill; community template catalog in `templates/community/`.
+- **5. Architecture Restraint, Bilingual UI & Chart Polish** (`runtime_budget.rs`, `regression_suite.rs`, `Home.tsx`, `Sidebar.tsx`, `SettingsView.tsx`):
+  - Instant **`中 | EN` bottom-left language toggle** (Simple & Pro sidebar) + live Settings language selector (default Simplified Chinese); bilingual English-first README, Wiki, and GitHub Pages docs site.
+  - Fixed Home **24h Resolution Latency** chart (3 aligned Y-axis ticks, undistorted round markers, translucent area gradient, inline `P50 / P95 / P99` toggle, hover crosshair & exact readout bar).
+  - Live Win32 **Resource Budget & On-Demand Module Monitor** in Settings (< 30 MB RAM / < 1% CPU redlines) with idle GeoIP/risk cache release & working-set trim.
+  - Dedicated integration regression suite (`src-tauri/tests/regression_suite.rs`), one-click `scripts/verify-regression.ps1`, CI regression gate, Authenticode signing hooks & SLSA Build Provenance.
+
+### 🇨🇳 简体中文说明 — 免驱动 Windows 一体化网络中枢、WFP 防火墙、WinMTR、行为风控、Rhai 脚本与加密同步
+
+- **1. 免驱动用户态 WFP 进程防火墙与 GeoIP/ASN 拦截**（`firewall.rs`、`Firewall.tsx`）：基于 `FWPM_SESSION_FLAG_DYNAMIC` 动态会话（崩溃内核自动清规则），支持单软件断网、裸 IP 拦截、未签名外联提示与按国家/ASN 可视化拦截。
+- **2. 链路工具、内置 WinMTR 与 Windows 网络栈体检**（`links.rs`、`mtr.rs`、`Links.tsx`）：纯 Rust `IcmpSendEcho2` 免驱动连续路由追踪 + ASN 标注；游戏/专注模式进程联动加速；缓冲膨胀（Bufferbloat A+~F）测试、ARP 欺骗监测与网络栈调优。
+- **3. 开源威胁情报、进程行为基线与本地 MCP Server**（`risk.rs`、`mcp.rs`、`Risk.tsx`）：零隐私上传本地比对 HaGeZi TIF / IPsum / Spamhaus ASN-DROP；7–30 天 SQLite 进程画像与异常漂移告警；内置 `rustdns mcp`（stdio）向 AI 助手暴露日志、画像、DNS 对比与 MTR 工具。
+- **4. 平台扩展与多机协同**（`hooks.rs`、`platform.rs`、`Platform.tsx`）：Rhai 请求前/响应后沙盒脚本钩子（5,000 步防死循环、关闭零开销、微秒级试运行）；WebDAV / Git / S3（纯 Rust AWS SigV4）零知识 AES-256-GCM 端到端加密同步 + Windows DPAPI 本机凭据加密；一键脱敏分享包（`rustdns-share-v1`）、三大场景模板、社区模板投稿指引（`templates/community/`）与 5 步安全回滚演练。
+- **5. 架构克制、双语体验与首页图表修复**（`runtime_budget.rs`、`regression_suite.rs`、`Home.tsx`、`Sidebar.tsx`、`SettingsView.tsx`）：新增侧边栏左下角 **`中 | EN` 快捷切换按钮** 与设置页即时语言切换（默认中文）；修复首页 24h 解析延迟曲线（3 档纵轴刻度、无畸变圆点、面积渐变、内联 `P50 / P95 / P99` 切换与悬停精确读数）；设置页新增 Win32 实时资源预算监控与一键释放空闲内存；补齐自动化集成回归套件（110 项测试）、发布 Provenance 溯源证明与双语文档站。
+
+---
 
 ## [v3.6.0] — 2026-12-28
 

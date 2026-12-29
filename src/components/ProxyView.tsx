@@ -40,6 +40,8 @@ import type {
 import { Copyable } from "./Copyable";
 
 interface ProxyViewProps {
+  riskTags:Record<string,string>;
+  onTraceRoute:(host:string)=>void;
   dict: Dict;
   env: SystemEnvInfo | null;
   adapter: AdapterInfo | null;
@@ -149,6 +151,8 @@ export function ProxyView({
   onSaveConfig,
   onClearLogs,
   onClearCache,
+  riskTags,
+  onTraceRoute,
   onQuickBlockDomain,
   onQuickAllowDomain,
   onQuickDropAaaaDomain,
@@ -752,7 +756,7 @@ export function ProxyView({
                         onContextMenu={(e) => {
                           e.preventDefault();
                           const x = Math.min(e.clientX, window.innerWidth - 210);
-                          const y = Math.min(e.clientY, window.innerHeight - 240);
+                          const y = Math.min(e.clientY, window.innerHeight - 330);
                           setCtxMenu({ x, y, entry: item });
                         }}
                         style={{
@@ -804,6 +808,7 @@ export function ProxyView({
                         </span>
 
                         <span className="proxy-log-domain" title={item.domain}>
+                          {riskTags[item.id] && <strong className="risk-tag" title={riskTags[item.id]}>{riskTags[item.id].includes("IP")?"风险 IP":"风险域名"}</strong>}
                           <Copyable
                             value={item.domain}
                             onCopied={onCopied}
@@ -1583,10 +1588,12 @@ export function ProxyView({
         <div
           className="proxy-context-menu"
           role="menu"
-          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
+          style={{ left: `${ctxMenu.x}px`, top: `${Math.max(0,ctxMenu.y)}px`, maxHeight:"min(330px,100vh)",overflowY:"auto" }}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="proxy-ctx-header mono">{ctxMenu.entry.domain}</div>
+          <button className="proxy-ctx-item" onClick={()=>{onTraceRoute(ctxMenu.entry.domain);setCtxMenu(null)}}>连续追踪域名</button>
+          {ctxMenu.entry.answers.filter(ip=>/^\d+(?:\.\d+){3}$/.test(ip)).map(ip=><button key={ip} className="proxy-ctx-item" onClick={()=>{onTraceRoute(ip);setCtxMenu(null)}}>追踪 {ip}</button>)}
           <button
             type="button"
             className="proxy-ctx-item"

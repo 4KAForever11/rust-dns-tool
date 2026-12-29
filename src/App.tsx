@@ -1,3 +1,7 @@
+import {Platform} from "./components/Platform";
+import {Risk} from "./components/Risk";
+import {Links} from "./components/Links";
+import { Firewall } from "./components/Firewall";
 import { Home, Setup } from "./components/Home";
 import type {NetworkHealthReport} from "./types/dns";
 import {TraceView,QualityView} from "./components/Insights";
@@ -180,6 +184,7 @@ export function App() {
   const [automationLogs, setAutomationLogs] = useState<AutomationEventLog[]>([]);
   const [hostsState, setHostsState] = useState<HostsWorkbenchState | null>(null);
   const [proxyStatus, setProxyStatus] = useState<LocalProxyStatus | null>(null);
+  const [riskTags,setRiskTags]=useState<Record<string,string>>({});
   const [proxyLogs, setProxyLogs] = useState<ProxyQueryLogEntry[]>([]);
   const [appProfiles, setAppProfiles] = useState<AppProcessSummary[]>([]);
   const [appsFocusKey, setAppsFocusKey] = useState<string | null>(null);
@@ -209,6 +214,7 @@ export function App() {
 
   const [benchmarking, setBenchmarking] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [mtr,setMtr]=useState<{host:string}|null>(null);
   const [applying, setApplying] = useState(false);
   const [safeApplySession, setSafeApplySession] =
     useState<SafeApplyStateEvent | null>(null);
@@ -911,20 +917,24 @@ export function App() {
     handleSetTheme(nextMode);
   }, [settings.theme, handleSetTheme]);
 
+  const handleSetLanguage = useCallback((lang: "zh" | "en") => {
+    setSettings((prev) => {
+      if (prev.language === lang) return prev;
+      const next: AppSettings = { ...prev, language: lang };
+      void api.saveSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleToggleLanguage = useCallback(() => {
-    const next: AppSettings = {
-      ...settings,
-      language: settings.language === "zh" ? "en" : "zh",
-    };
-    setSettings(next);
-    void api.saveSettings(next);
-  }, [settings]);
+    handleSetLanguage(settings.language === "zh" ? "en" : "zh");
+  }, [settings.language, handleSetLanguage]);
 
   const updateGeneration = useRef(0);
   const recordUpdate = useCallback((available: boolean) => {
     updateGeneration.current++;
     setHasUpdateBadge(available);
-    const key = "startupUpdate.3.6.0";
+    const key = "startupUpdate.4.0.0";
     localStorage.setItem(key, JSON.stringify({ available, until: Date.now() + 6 * 3600000 }));
   }, []);
 
@@ -932,7 +942,7 @@ export function App() {
     const generation = updateGeneration.current;
     const timer = window.setTimeout(async () => {
       if (generation !== updateGeneration.current) return;
-      const key = "startupUpdate.3.6.0";
+      const key = "startupUpdate.4.0.0";
       const now = Date.now();
       try {
         const cache = JSON.parse(localStorage.getItem(key) || "null");
@@ -1035,6 +1045,8 @@ export function App() {
       <Sidebar
         active={activeTab}
         simple={simple} onMode={changeMode}
+        lang={settings.language}
+        onChangeLang={handleSetLanguage}
         onSelect={tab=>{setAutoRun(false);setActiveTab(tab)}}
         dict={dict}
         env={env}
@@ -1094,13 +1106,13 @@ export function App() {
           </div>
         )}
 
-        {setup && <Setup adapters={adapters} adapter={currentAdapter} simple={simple} finish={(mode,a)=>{
+        {setup && <Setup lang={settings.language} adapters={adapters} adapter={currentAdapter} simple={simple} finish={(mode,a)=>{
           changeMode(mode);
           if(a){localStorage.setItem("ui.adapter",a.guid); setSelectedAdapter(a.name)}
           setSetup(false)
         }}/>}
         {(activeTab==="home" || activeTab==="restore" || (simple && activeTab==="benchmark")) &&
-          <Home key={activeTab+selectedAdapter} page={activeTab} simple={simple} adapter={currentAdapter} proxy={proxyStatus} coexist={coexistStatus}
+          <Home key={activeTab+selectedAdapter} lang={settings.language} page={activeTab} simple={simple} adapter={currentAdapter} proxy={proxyStatus} coexist={coexistStatus}
             report={report?.adapterName===selectedAdapter?report:null} presets={presets} best={best} results={results}
             logs={proxyLogs} events={securityEvents} automation={automationLogs}
             snapshots={snapshots} busy={applying||!!safeApplySession||togglingProxy} onRestore={handleRollbackSnapshot} onDhcp={handleResetDhcp}
@@ -1119,6 +1131,23 @@ export function App() {
               pushToast(outcome.ok?"ok":"err",outcome.message)
             }}
           />}
+        <Platform visible={activeTab==="platform"} lang={settings.language} onToast={pushToast} onReloadAll={async () => {
+          const [p, s, r, h, st] = await Promise.all([
+            api.listPresets(),
+            api.getSettings(),
+            api.listNetworkRules(),
+            api.getHostsWorkbench(),
+            api.getLocalProxyStatus(),
+          ]);
+          setPresets(p);
+          setSettings(s);
+          setNetworkRules(r);
+          setHostsState(h);
+          setProxyStatus(st);
+        }}/>
+        <Risk visible={activeTab==="risk"} admin={!!env?.isAdmin} elevate={handleElevate} tags={setRiskTags} toast={pushToast}/>
+        <Links visible={activeTab==="links"} admin={!!env?.isAdmin} elevate={handleElevate} presets={presets} adapter={currentAdapter} alert={msg=>pushToast("err",msg)} request={mtr}/>
+        <Firewall visible={activeTab==="firewall"} admin={env?.isAdmin} elevate={handleElevate}/>
         {activeTab==="trace" && <TraceView apps={appProfiles}/>}
         {activeTab==="quality" && <QualityView adapter={selectedAdapter} key={selectedAdapter}/>}
         {(activeTab === "health" || activeTab==="site") && (
@@ -1350,7 +1379,7 @@ export function App() {
         )}
 
         {activeTab === "proxy" && (
-          <ProxyView
+          <ProxyView riskTags={riskTags} onTraceRoute={host=>{setMtr({host});setActiveTab("links")}}
             dict={dict}
             env={env}
             adapter={currentAdapter}
@@ -1909,6 +1938,7 @@ export function App() {
             dict={dict}
             settings={settings}
             env={env}
+            onChangeLang={handleSetLanguage}
             onSaveSettings={handleSaveSettings}
             onClearCache={async () => {
               await api.clearBenchmarkCache();

@@ -5,20 +5,21 @@ import {
   FileCode2,
   Info,
   LineChart,
+  Puzzle,
   Radar,
   Radio,
   RotateCcw,
-  Shield,
+  Shield, ShieldAlert,
   SlidersHorizontal,
   Route, Gauge, Stethoscope,
   Trash2,
   Workflow,
 } from "lucide-react";
-import type { Dict } from "../lib/i18n";
+import type { Dict, Lang } from "../lib/i18n";
 import type { SystemEnvInfo } from "../types/dns";
 
 export type NavTab = "home"|"site"|"restore"
-  | "trace" | "quality" | "health"
+  | "platform" | "risk" | "links" | "firewall" | "trace" | "quality" | "health"
   | "benchmark"
   | "presets"
   | "diagnostics"
@@ -33,6 +34,8 @@ export type NavTab = "home"|"site"|"restore"
 
 interface SidebarProps {
   simple:boolean; onMode:(simple:boolean)=>void;
+  lang: Lang;
+  onChangeLang: (lang: Lang) => void;
   active: NavTab;
   onSelect: (tab: NavTab) => void;
   dict: Dict;
@@ -55,6 +58,8 @@ interface SidebarProps {
 
 export function Sidebar({
   simple,onMode,
+  lang,
+  onChangeLang,
   active,
   onSelect,
   dict,
@@ -90,16 +95,46 @@ export function Sidebar({
         className={`sidebar${mobileOpen ? " open" : ""}`}
         aria-label="Primary navigation"
       >
-        <nav className="nav-group first" aria-label="常用功能">
-          <div className="mode-switch">{["简洁","专业"].map((label,i)=><button key={label} aria-pressed={simple===(i===0)} onClick={()=>{onMode(i===0);onCloseMobile()}}>{label}模式</button>)}</div>
+        <nav className="nav-group first" aria-label={lang === "en" ? "Primary" : "常用功能"}>
+          <div className="mode-switch">
+            <button type="button" aria-pressed={simple} onClick={()=>{onMode(true);onCloseMobile()}}>{dict.modeSimple}</button>
+            <button type="button" aria-pressed={!simple} onClick={()=>{onMode(false);onCloseMobile()}}>{dict.modePro}</button>
+          </div>
           <div className="nav-list">
-            <button className="nav-item" aria-current={active==="home"?"page":undefined} onClick={()=>choose("home")}><House/><span>网络首页</span></button>
+            <button type="button" className="nav-item" aria-current={active==="home"?"page":undefined} onClick={()=>choose("home")}><House/><span>{dict.navHome}</span></button>
             {simple && ([
-              ["benchmark","测速优选",Gauge],["health","网络体检",Stethoscope],["site","网站故障诊断",Globe],["security","广告过滤",Shield],["restore","恢复原始配置",RotateCcw],
-              ["presets","预设与快照",BookmarkCheck],["settings","偏好设置",SlidersHorizontal],["about","关于与更新",Info]
-            ] as const).map(([tab,label,Icon])=><button key={tab} className="nav-item" aria-current={active===tab?"page":undefined} onClick={()=>choose(tab)}><Icon/><span>{label}</span>{tab==="about"&&hasUpdateBadge&&<span className="active-mini-dot" title="发现新版本"/>}</button>)}
+              ["benchmark",dict.navSimpleBenchmark,Gauge],["health",dict.navSimpleHealth,Stethoscope],["site",dict.navSimpleSite,Globe],["security",dict.navSimpleAdFilter,Shield],["restore",dict.navSimpleRestore,RotateCcw],
+              ["presets",dict.navPresets,BookmarkCheck],["settings",dict.navSettings,SlidersHorizontal],["about",dict.navAbout,Info]
+            ] as const).map(([tab,label,Icon])=><button type="button" key={tab} className="nav-item" aria-current={active===tab?"page":undefined} onClick={()=>choose(tab)}><Icon/><span>{label}</span>{tab==="about"&&hasUpdateBadge&&<span className="active-mini-dot" title={lang === "en" ? "Update available" : "发现新版本"}/>}</button>)}
           </div>
         </nav>
+        {simple && (
+          <div className="sidebar-footer sidebar-simple-footer">
+            <div className="lang-switch" role="group" aria-label={lang === "en" ? "Language" : "界面语言"}>
+              <button
+                type="button"
+                aria-pressed={lang === "zh"}
+                onClick={() => onChangeLang("zh")}
+              >
+                中
+              </button>
+              <button
+                type="button"
+                aria-pressed={lang === "en"}
+                onClick={() => onChangeLang("en")}
+              >
+                EN
+              </button>
+            </div>
+            <div className="sidebar-env-foot">
+              {env
+                ? `${env.windowsVersion.split("(")[0].trim()}${
+                    env.backdropMaterial === "mica" ? " · Mica" : ""
+                  }`
+                : "Windows x64"}
+            </div>
+          </div>
+        )}
         {!simple && <>
         <nav className="nav-group" aria-label={dict.navGroupWork}>
           <div className="nav-group-label">{dict.navGroupWork}</div>
@@ -111,10 +146,10 @@ export function Sidebar({
               onClick={() => choose("health")}
             >
               <Stethoscope />
-              <span>体检与排障</span>
+              <span>{dict.navHealthCenter}</span>
             </button>
-            <button className="nav-item" aria-current={active==="trace"?"page":undefined} onClick={()=>choose("trace")}><Route/><span>解析追踪</span></button>
-            <button className="nav-item" aria-current={active==="quality"?"page":undefined} onClick={()=>choose("quality")}><Gauge/><span>智能优选</span>
+            <button type="button" className="nav-item" aria-current={active==="trace"?"page":undefined} onClick={()=>choose("trace")}><Route/><span>{dict.navTrace}</span></button>
+            <button type="button" className="nav-item" aria-current={active==="quality"?"page":undefined} onClick={()=>choose("quality")}><Gauge/><span>{dict.navQuality}</span>
             </button>
             <button
               type="button"
@@ -146,6 +181,12 @@ export function Sidebar({
               <Radar />
               <span>{dict.navDiagnostics}</span>
             </button>
+          </div>
+        </nav>
+
+        <nav className="nav-group" aria-label={dict.navGroupExpert}>
+          <div className="nav-group-label">{dict.navGroupExpert}</div>
+          <div className="nav-list">
             <button
               type="button"
               className="nav-item"
@@ -191,6 +232,10 @@ export function Sidebar({
               <span>{dict.navApps}</span>
               {appCount > 0 && <span className="nav-count">{appCount}</span>}
             </button>
+            <button type="button" className="nav-item" aria-current={active==="links"?"page":undefined} onClick={()=>choose("links")}><Activity/><span>{dict.navLinks}</span></button>
+            <button type="button" className="nav-item" aria-current={active==="firewall"?"page":undefined} onClick={()=>choose("firewall")}><Shield/><span>{dict.navFirewall}</span></button>
+            <button type="button" className="nav-item" aria-current={active==="risk"?"page":undefined} onClick={()=>choose("risk")}><ShieldAlert/><span>{dict.navRisk}</span></button>
+            <button type="button" className="nav-item" aria-current={active==="platform"?"page":undefined} onClick={()=>choose("platform")}><Puzzle/><span>{dict.navPlatform}</span></button>
             <button
               type="button"
               className="nav-item"
@@ -290,6 +335,23 @@ export function Sidebar({
             {env && !env.isAdmin && <Shield size={11} className="uac-shield" />}
             <span className="kbd">^R</span>
           </button>
+
+          <div className="lang-switch" role="group" aria-label={lang === "en" ? "Language" : "界面语言"}>
+            <button
+              type="button"
+              aria-pressed={lang === "zh"}
+              onClick={() => onChangeLang("zh")}
+            >
+              中
+            </button>
+            <button
+              type="button"
+              aria-pressed={lang === "en"}
+              onClick={() => onChangeLang("en")}
+            >
+              EN
+            </button>
+          </div>
 
           <div className="sidebar-env-foot">
             {env

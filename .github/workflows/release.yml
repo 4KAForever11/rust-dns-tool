@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release-windows:
@@ -46,6 +48,9 @@ jobs:
 
       - name: Verify full Cargo Workspace tests
         run: cargo test --workspace
+
+      - name: Verify automated integration regression suite
+        run: cargo test -p rust-dns-tool --test regression_suite -- --nocapture
 
       - name: Build headless CLI release binary (rustdns.exe)
         run: cargo build --release -p rustdns-cli
@@ -129,11 +134,39 @@ jobs:
           } | ConvertTo-Json -Depth 6
           Set-Content -Path "release-dist/latest.json" -Value $latestJson -Encoding UTF8
 
-          # 5. SHA256SUMS.txt
+          # 5. Optional Authenticode Code Signing (when WINDOWS_CODESIGN_PFX_B64 secret is configured)
+          if ($env:WINDOWS_CODESIGN_PFX_B64 -and $env:WINDOWS_CODESIGN_PASSWORD) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CODESIGN_PFX_B64))
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if ($signtool) {
+              Get-ChildItem "release-dist\*.exe" | ForEach-Object {
+                & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:WINDOWS_CODESIGN_PASSWORD $_.FullName
+              }
+              # Recompute SHA-256 after signing so latest.json & SHA256SUMS match signed binaries
+              $portableSha = (Get-FileHash $portableItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              $cliSha = (Get-FileHash "release-dist/$cliName" -Algorithm SHA256).Hash.ToLowerInvariant()
+              $latestObj = Get-Content "release-dist/latest.json" -Raw | ConvertFrom-Json
+              $latestObj.platforms."windows-x86_64".portable_sha256 = "sha256:$portableSha"
+              $latestObj.platforms."windows-x86_64".portable_size = (Get-Item $portableItem.FullName).Length
+              $latestObj | ConvertTo-Json -Depth 6 | Set-Content "release-dist/latest.json" -Encoding UTF8
+            }
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
+          # 6. SHA256SUMS.txt
           @(
             "$portableSha  $portableName"
             "$cliSha  $cliName"
           ) | Set-Content -Path "release-dist/SHA256SUMS.txt" -Encoding UTF8
+        env:
+          WINDOWS_CODESIGN_PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_B64 }}
+          WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
+
+      - name: Generate Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-dist/*.exe"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

@@ -1,0 +1,63 @@
+.risk .sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 12px;
+}
+.risk .sources > div {
+  padding: 12px 16px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.risk .sources b {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  display: block;
+  margin: 5px 0;
+}
+.risk h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.risk .line input {
+  max-width: 280px;
+}
+.risk .line select {
+  max-width: 130px;
+}
+.risk .band {
+  line-height: 1.65;
+}
+.risk .scroll,
+.risk-alerts {
+  max-height: 360px;
+  overflow: auto;
+}
+.risk-alerts {
+  display: grid;
+  gap: 10px;
+}
+.risk .high,
+.risk-tag {
+  color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 9%, transparent);
+  border-color: var(--negative);
+}
+.risk-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  margin-right: 4px;
+}
+.risk td {
+  max-width: 235px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.risk th {
+  position: sticky;
+  top: 0;
+}

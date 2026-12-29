@@ -1,0 +1,142 @@
+{
+  "format": "rustdns-share-v1",
+  "title": "Clean Developer Turbo & Proxy Coexist / 开发者极速与代理共存模板",
+  "description": "AliDNS DoH + Cloudflare DoH geo-split, SpeedPick for GitHub/npm/crates.io/Docker, Clash/v2rayN auto-coexist, and an optional Rhai 600s dev TTL hook.",
+  "exportedAt": "2026-12-30T00:00:00Z",
+  "appVersion": "4.0.0",
+  "sanitized": true,
+  "redaction": {
+    "strippedIntranetHostsLines": 0,
+    "strippedIntranetPresets": 0,
+    "strippedAutomationRules": 0,
+    "strippedSecretsCount": 0,
+    "notes": [
+      "Verified clean starter community template (no intranet hosts, private presets, or tokens)."
+    ]
+  },
+  "bundle": {
+    "schemaVersion": 1,
+    "exportedAt": "2026-12-30T00:00:00Z",
+    "appVersion": "4.0.0",
+    "deviceName": "sanitized-share",
+    "customPresets": [],
+    "hostsGroups": [],
+    "networkRules": [],
+    "appPolicies": {},
+    "proxyConfig": {
+      "listenPort": 53,
+      "primaryPresetId": "builtin-doh-ali",
+      "secondaryPresetId": "builtin-dnspod",
+      "globalPresetId": "builtin-doh-cloudflare",
+      "hedgedEnabled": true,
+      "hedgedDelayMs": 80,
+      "cacheEnabled": true,
+      "staleGraceSecs": 300,
+      "enableHostsOverride": true,
+      "enableIntranetDhcpFallback": true,
+      "enableGeoSplit": true,
+      "blockMode": "zero_ip",
+      "blockRules": [],
+      "routeRules": [],
+      "speedPick": {
+        "enabled": true,
+        "mode": "fast_first",
+        "probePorts": [443, 80],
+        "icmpFallback": true,
+        "maxCandidates": 6,
+        "cacheTtlSecs": 300,
+        "strictBudgetMs": 150,
+        "strictDomains": [
+          "*.github.com",
+          "*.githubusercontent.com",
+          "registry.npmjs.org",
+          "crates.io",
+          "*.docker.io"
+        ]
+      },
+      "smartDualStackEnabled": true,
+      "ipv4AdvantageMs": 40,
+      "stripHttpsIpv6hint": true,
+      "stripHttpsEch": false,
+      "dropAaaaRules": [],
+      "security": {
+        "rebindingProtection": true,
+        "dgaDetection": true,
+        "tunnelDetection": true,
+        "qpsLimitPerProcess": 80
+      },
+      "ruleSubscriptions": [],
+      "alerts": {
+        "enabled": true,
+        "cooldownSecs": 180,
+        "windowsToast": true,
+        "webhookUrl": "",
+        "barkUrl": "",
+        "serverchanKey": "",
+        "alertOnDgaTunnel": true,
+        "alertOnRebinding": true,
+        "alertOnUpstreamOutage": true
+      },
+      "telemetryPrivacy": {
+        "mode": "full",
+        "eventRetentionDays": 7,
+        "hourlyRetentionDays": 90,
+        "maskDomains": false,
+        "excludedProcesses": [],
+        "maxDbSizeMb": 100
+      }
+    },
+    "hooksConfig": {
+      "enabled": false,
+      "webhookUrl": "",
+      "scripts": [
+        {
+          "id": "community-dev-ttl-600",
+          "name": "Extend Dev Registry TTL to 600s / 开发域名延长 TTL 至 600s",
+          "enabled": false,
+          "stage": "post",
+          "description": "Extends successful NOERROR TTLs for GitHub, npm, and crates.io to 600s to avoid repetitive lookup stalls during builds.",
+          "updatedAt": "2026-12-30T00:00:00Z",
+          "code": "fn on_response(ctx) {\n    if ctx.rcode == \"NOERROR\" && (\n        domain_matches(ctx.domain, \"github.com\") ||\n        domain_matches(ctx.domain, \"npmjs.org\") ||\n        domain_matches(ctx.domain, \"crates.io\")\n    ) {\n        return #{ ttl: 600, tag: \"DevTTL600\" };\n    }\n    #{}\n}"
+        }
+      ]
+    },
+    "settings": {
+      "theme": "system",
+      "language": "zh",
+      "benchmark": {
+        "testDomain": "github.com",
+        "rounds": 3,
+        "timeoutMs": 1500,
+        "concurrency": 24,
+        "queryType": "A",
+        "scenario": "dev",
+        "antiCache": false,
+        "checkCdnTcp443": true
+      },
+      "minimizeToTray": false,
+      "autoFlushCache": true,
+      "autoBackupBeforeApply": true,
+      "dohAllowFallback": true,
+      "safeApplyEnabled": true,
+      "favoriteIds": [
+        "builtin-doh-ali",
+        "builtin-dnspod",
+        "builtin-doh-cloudflare",
+        "builtin-ali"
+      ],
+      "automationEnabled": true,
+      "updateRouteMode": "auto",
+      "updateMirrorUrl": "https://gh-proxy.gdpicp.top/",
+      "proxyCoexist": {
+        "enabled": true,
+        "autoSuspendHostsOnProxy": true,
+        "autoGeoSplitOnProxy": true,
+        "routeGlobalDohViaSystemProxy": true,
+        "autoPauseLocalProxyOnTun": true,
+        "autoWhitelistProxyClients": true,
+        "skipAutoProfileOnSystemProxy": true
+      }
+    }
+  }
+}

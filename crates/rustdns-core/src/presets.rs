@@ -875,6 +875,17 @@ impl AppStore {
         Ok(self.list_all_presets())
     }
 
+    pub fn replace_custom_presets(&self, presets: Vec<DnsPreset>) -> Result<Vec<DnsPreset>, String> {
+        let mut cleaned = Vec::with_capacity(presets.len());
+        for mut p in presets {
+            p.is_builtin = false;
+            Self::validate_preset(&p)?;
+            cleaned.push(p);
+        }
+        self.write_custom_presets(&cleaned)?;
+        Ok(self.list_all_presets())
+    }
+
     pub fn import_presets_json(&self, json_text: &str) -> Result<Vec<DnsPreset>, String> {
         let incoming: Vec<DnsPreset> = serde_json::from_str(json_text)
             .map_err(|e| format!("JSON 解析失败: {}", e))?;
@@ -1017,6 +1028,12 @@ impl AppStore {
     pub fn delete_rule(&self, rule_id: &str) -> Result<Vec<NetworkRule>, String> {
         let mut rules = self.load_rules();
         rules.retain(|r| r.id != rule_id);
+        self.write_rules(&rules)?;
+        Ok(rules)
+    }
+
+    pub fn replace_rules(&self, mut rules: Vec<NetworkRule>) -> Result<Vec<NetworkRule>, String> {
+        rules.sort_by_key(|r| r.priority);
         self.write_rules(&rules)?;
         Ok(rules)
     }

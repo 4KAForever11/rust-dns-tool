@@ -21,6 +21,6 @@ base64.workspace = true
 png.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_IO"] }
 winreg.workspace = true
 ferrisetw.workspace = true

@@ -31,6 +31,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// 启动本地 MCP 诊断服务（标准输入输出）
+    Mcp,
     /// 列出本机网络适配器及其当前 DNS / DoH 状态
     Adapters,
 
@@ -336,6 +338,7 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
     let as_json = cli.json;
 
     match cli.command {
+        Commands::Mcp => return mcp::serve(&store).await,
         Commands::Adapters => {
             let adapters = windows_net::list_adapters()?;
             if as_json {
@@ -1152,3 +1155,5 @@ mod tests {
         );
     }
 }
+
+mod mcp;
