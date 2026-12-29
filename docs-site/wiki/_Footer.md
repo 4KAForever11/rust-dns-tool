@@ -1,0 +1,1 @@
+RustDNS v4.0.0 · [GitHub Repository](https://github.com/4KAForever11/rust-dns-tool) · [Releases](https://github.com/4KAForever11/rust-dns-tool/releases) · [Community Templates](https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community) · MIT License

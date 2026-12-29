@@ -1,0 +1,710 @@
+(function () {
+  const DATA = window.RUSTDNS_DOCS;
+  if (!DATA) return;
+
+  const UI = {
+    en: {
+      navOverview: "Overview",
+      navDocs: "Docs",
+      navV4: "v4.0 Hub",
+      navWiki: "Wiki ↗",
+      navReleases: "Releases ↗",
+      searchBtn: "Search docs…",
+      searchInput: "Search all 14 bilingual guides (WFP, WinMTR, Rhai, Clash, DoH, MCP)…",
+      eyebrow: "Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT",
+      heroTitle: "The driverless Windows DNS & network control center.",
+      heroLead:
+        "Multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.",
+      ctaDownload: `Download v${DATA.version} Portable`,
+      ctaDocs: "Read Documentation",
+      ctaTemplates: "Community Templates →",
+      heroFoot: "Windows 10 / 11 x64 · GUI & Headless CLI + Local MCP Server · Synced 1:1 with GitHub Wiki",
+      tracksTitle: "Complete Documentation Library",
+      tracksSub:
+        "Every guide from the official GitHub Wiki is mirrored here with instant full-text search, clickable v4.0 screenshots, and synchronized EN / 中文 sections.",
+      tracksOpenAll: "Open Full Reader →",
+      trustTitle: "Verifiable Builds & Community Templates",
+      trustDesc:
+        "Every release ships with SHA-256 checksums, 110 automated unit & integration regression tests, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> templates with zero intranet or token leaks.",
+      trustArch: "Architecture & Resource Budget",
+      trustTpl: "Browse templates/community/ ↗",
+      backOverview: "← Overview",
+      tocTitle: "On this page",
+      prevLabel: "← Previous",
+      nextLabel: "Next →",
+      footerCopy: `v${DATA.version} · MIT License · Mirrored in sync with GitHub Wiki`,
+      copy: "Copy",
+      copied: "Copied",
+      proof: [
+        { val: "110", label: "Automated unit & regression tests" },
+        { val: "< 30 MB", label: "Rust backend idle memory budget" },
+        { val: "5", label: "Native DNS protocols (UDP/TCP/DoH/DoT/DoQ)" },
+        { val: "0", label: "Kernel drivers required (dynamic WFP)" },
+      ],
+      shots: [
+        { label: "Simple (EN)", file: "home-simple-en.png", caption: "RustDNS v4.0.0 — Simple Mode with bottom-left EN/ZH Toggle" },
+        { label: "Home (ZH)", file: "home.png", caption: "RustDNS v4.0.0 — Network Overview & 24h Resolution Latency" },
+        { label: "Benchmark", file: "benchmark.png", caption: "RustDNS v4.0.0 — 5-Factor DNS Benchmark Workbench" },
+        { label: "Local Proxy", file: "proxy.png", caption: "RustDNS v4.0.0 — Dual-Stack Local Proxy & SmartDNS SpeedPick" },
+        { label: "Platform", file: "platform.png", caption: "RustDNS v4.0.0 — Rhai Sandbox Hooks, E2EE Sync & Templates" },
+      ],
+    },
+    zh: {
+      navOverview: "总览",
+      navDocs: "完整文档",
+      navV4: "v4.0 专题",
+      navWiki: "Wiki 镜像 ↗",
+      navReleases: "下载发行版 ↗",
+      searchBtn: "搜索文档…",
+      searchInput: "全文搜索全部 14 篇双语文档（如 WFP、WinMTR、Rhai、Clash、DoH、MCP）…",
+      eyebrow: "Rust + Tauri 2 · 原生 Win32 · 免内核驱动 · MIT 开源",
+      heroTitle: "免驱动的 Windows 高性能 DNS 与网络中枢。",
+      heroLead:
+        "融合全协议 DNS 五维测速、SmartDNS 级最速 IP 代理、用户态 WFP 进程防火墙、内置 WinMTR 路由追踪、Rhai 沙盒脚本与零知识端到端加密同步——坚持按需加载，常驻后端内存目标 < 30 MB。",
+      ctaDownload: `下载 v${DATA.version} 便携版`,
+      ctaDocs: "阅读完整文档",
+      ctaTemplates: "社区模板投稿指南 →",
+      heroFoot: "支持 Windows 10 / 11 x64 · 桌面双模式 + 无头 CLI 与本地 MCP · 与 GitHub Wiki 双向同步",
+      tracksTitle: "完整文档中心（与 GitHub Wiki 1:1 同步）",
+      tracksSub:
+        "收录全部 14 篇官方 Wiki 指南与 17 张 v4.0 实机界面截图，支持 Ctrl+K 秒级全文检索与中英文自由阅读。",
+      tracksOpenAll: "进入文档阅读器 →",
+      trustTitle: "可验证构建与社区共享模板",
+      trustDesc:
+        "每个版本均附带 SHA-256 校验、110 项单元测试与集成回归校验及 GitHub Actions Build Provenance 溯源证明。支持一键导出自动脱敏的 <code>rustdns-share-v1</code> 社区分享模板。",
+      trustArch: "架构设计与资源预算",
+      trustTpl: "浏览 templates/community/ ↗",
+      backOverview: "← 返回总览",
+      tocTitle: "本页目录",
+      prevLabel: "← 上一篇",
+      nextLabel: "下一篇 →",
+      footerCopy: `v${DATA.version} · MIT 开源许可 · 与 GitHub Wiki 同步维护`,
+      copy: "复制",
+      copied: "已复制",
+      proof: [
+        { val: "110", label: "项自动化单元与集成回归测试" },
+        { val: "< 30 MB", label: "Rust 后端常驻内存红线目标" },
+        { val: "5", label: "种原生解析协议 (UDP/TCP/DoH/DoT/DoQ)" },
+        { val: "0", label: "内核驱动依赖（动态 WFP 崩溃自动清规则）" },
+      ],
+      shots: [
+        { label: "网络首页", file: "home.png", caption: "RustDNS v4.0.0 — 网络概览与 24 小时解析延迟趋势" },
+        { label: "简洁英文", file: "home-simple-en.png", caption: "RustDNS v4.0.0 — 简洁模式与左下角中/EN 快捷切换" },
+        { label: "测速优选", file: "benchmark.png", caption: "RustDNS v4.0.0 — 五维综合测速与安全切换" },
+        { label: "本地代理", file: "proxy.png", caption: "RustDNS v4.0.0 — 127.0.0.1:53 本地代理与最速 IP 优选" },
+        { label: "平台扩展", file: "platform.png", caption: "RustDNS v4.0.0 — Rhai 脚本钩子、加密同步与社区模板" },
+      ],
+    },
+  };
+
+  let lang = localStorage.getItem("rustdns-docs-lang") === "zh" ? "zh" : "en";
+  let docFilter = localStorage.getItem("rustdns-docs-filter") || lang;
+  let activeShotIdx = 0;
+  let currentSlug = null;
+
+  const flatSlugs = DATA.groups.flatMap((g) => g.items.map((i) => i.slug));
+  const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(s) {
+    return s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function slugifyHeading(text, used) {
+    let base = text
+      .replace(/[^\p{L}\p{N}\s-]/gu, "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "-");
+    if (!base) base = "section";
+    let id = base;
+    let n = 2;
+    while (used.has(id)) {
+      id = `${base}-${n++}`;
+    }
+    used.add(id);
+    return id;
+  }
+
+  // Split markdown into shared top intro, English section, and Chinese section when bilingual markers exist
+  function filterMarkdownByLang(md, mode) {
+    if (mode === "both") return md;
+    const enMatch = md.match(/^##\s+🌐\s+English/m);
+    const zhMatch = md.match(/^##\s+🇨🇳\s+简体中文/m);
+    if (!enMatch || !zhMatch) return md;
+    const enIdx = enMatch.index;
+    const zhIdx = zhMatch.index;
+    const topTitleMatch = md.match(/^#\s+[^\r\n]+/);
+    let topH1 = topTitleMatch ? topTitleMatch[0] : "";
+    if (topH1.includes(" / ")) {
+      const parts = topH1.replace(/^#\s+/, "").split(" / ");
+      topH1 = mode === "en" ? `# ${parts[0].trim()}` : `# ${parts[parts.length - 1].trim()}`;
+    }
+    const titleBlock = topH1 ? topH1 + "\n\n" : "";
+
+    if (mode === "en") {
+      const beforeEn = md.slice(0, enIdx);
+      const topImgs = (beforeEn.match(/!\[[^\]]*\]\([^)]+\)/g) || []).join("\n\n");
+      const enBody = md.slice(enIdx, zhIdx).replace(/^---\s*$/gm, "").trim();
+      return `${titleBlock}${topImgs ? topImgs + "\n\n" : ""}${enBody}\n`;
+    } else {
+      const beforeEn = md.slice(0, enIdx);
+      const topImgs = (beforeEn.match(/!\[[^\]]*\]\([^)]+\)/g) || []).join("\n\n");
+      const zhBody = md.slice(zhIdx).trim();
+      const hasImgInZh = /!\[[^\]]*\]\([^)]+\)/.test(zhBody);
+      return `${titleBlock}${!hasImgInZh && topImgs ? topImgs + "\n\n" : ""}${zhBody}\n`;
+    }
+  }
+
+  function renderInline(raw) {
+    let s = escapeHtml(raw);
+    // Inline code first with placeholder tokens
+    const codeTokens = [];
+    s = s.replace(/`([^`]+)`/g, (_, c) => {
+      const idx = codeTokens.push(`<code>${c}</code>`) - 1;
+      return `\x00C${idx}\x00`;
+    });
+    // Images inline (rare)
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => {
+      const fixed = src.startsWith("http") ? src : `./${src.replace(/^\.?\//, "")}`;
+      return `<img src="${fixed}" alt="${alt}" loading="lazy" />`;
+    });
+    // Links (rewrite internal Wiki page links into #doc/<Slug>)
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
+      if (href.startsWith("http://") || href.startsWith("https://")) {
+        return `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
+      }
+      if (href.startsWith("#")) {
+        return `<a href="${href}">${label}</a>`;
+      }
+      const clean = href.replace(/\.md$/, "").replace(/^\.\//, "");
+      if (DATA.pages[clean]) {
+        return `<a href="#doc/${clean}">${label}</a>`;
+      }
+      return `<a href="${DATA.repoUrl}/blob/main/${clean}" target="_blank" rel="noopener">${label}</a>`;
+    });
+    // Bold & italic
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+    // Restore inline code
+    s = s.replace(/\x00C(\d+)\x00/g, (_, i) => codeTokens[Number(i)]);
+    return s;
+  }
+
+  function renderMarkdown(md) {
+    const lines = md.replace(/\r\n/g, "\n").split("\n");
+    const out = [];
+    const toc = [];
+    const usedIds = new Set();
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+
+      // Fenced code block
+      const fence = trimmed.match(/^```([\w-]*)/);
+      if (fence) {
+        const langTag = fence[1] || "text";
+        const buf = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          buf.push(lines[i]);
+          i++;
+        }
+        i++; // consume closing fence
+        const codeStr = buf.join("\n");
+        out.push(
+          `<div class="md-pre-wrap"><div class="md-pre-head"><span>${escapeHtml(langTag)}</span><button type="button" class="copy-mini-btn md-copy-btn">${UI[lang].copy}</button></div><pre><code>${escapeHtml(codeStr)}</code></pre></div>`
+        );
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        out.push("<hr />");
+        i++;
+        continue;
+      }
+
+      // Standalone image figure
+      const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (imgMatch) {
+        const alt = imgMatch[1];
+        const src = imgMatch[2].startsWith("http")
+          ? imgMatch[2]
+          : `./${imgMatch[2].replace(/^\.?\//, "")}`;
+        out.push(
+          `<figure class="md-figure"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy" data-lightbox-caption="${escapeHtml(alt)}" />${alt ? `<figcaption>${escapeHtml(alt)}</figcaption>` : ""}</figure>`
+        );
+        i++;
+        continue;
+      }
+
+      // Headings
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const level = hMatch[1].length;
+        const text = hMatch[2].trim();
+        const id = slugifyHeading(text, usedIds);
+        if (level === 2 || level === 3) {
+          toc.push({ level, id, text: text.replace(/`([^`]+)`/g, "$1") });
+        }
+        out.push(`<h${level} id="${id}">${renderInline(text)}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // Blockquote
+      if (trimmed.startsWith(">")) {
+        const qLines = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+          i++;
+        }
+        out.push(`<blockquote><p>${renderInline(qLines.join(" "))}</p></blockquote>`);
+        continue;
+      }
+
+      // Markdown Table
+      if (
+        trimmed.includes("|") &&
+        i + 1 < lines.length &&
+        /^\|?[\s:-]+\|[\s|:-]+$/.test(lines[i + 1].trim())
+      ) {
+        const splitRow = (r) =>
+          r
+            .trim()
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((c) => c.trim());
+        const headers = splitRow(line);
+        i += 2; // skip separator
+        const rows = [];
+        while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
+          rows.push(splitRow(lines[i]));
+          i++;
+        }
+        const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr></thead>`;
+        const tbody = `<tbody>${rows
+          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
+          .join("")}</tbody>`;
+        out.push(`<div class="table-scroll"><table>${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // Unordered / ordered list
+      if (/^([-*+]|\d+\.)\s+/.test(trimmed)) {
+        const isOrdered = /^\d+\.\s+/.test(trimmed);
+        const tag = isOrdered ? "ol" : "ul";
+        const items = [];
+        while (i < lines.length && /^(\s*)([-*+]|\d+\.)\s+/.test(lines[i])) {
+          const itemText = lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, "");
+          items.push(`<li>${renderInline(itemText)}</li>`);
+          i++;
+        }
+        out.push(`<${tag}>${items.join("")}</${tag}>`);
+        continue;
+      }
+
+      // Paragraph
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^(#{1,4}\s|```|>|[-*+]\s|\d+\.\s|---$|!\[)/.test(lines[i].trim())
+      ) {
+        // Ignore raw top-bar language links inside wiki markdown since UI has interactive filter
+        if (!/^\[English\]\(#-english\)/.test(lines[i].trim())) {
+          pLines.push(lines[i].trim());
+        }
+        i++;
+      }
+      if (pLines.length) {
+        out.push(`<p>${renderInline(pLines.join(" "))}</p>`);
+      }
+    }
+
+    return { html: out.join("\n"), toc };
+  }
+
+  function applyChromeStrings() {
+    const t = UI[lang];
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    $("version-pill").textContent = `v${DATA.version}`;
+    $("nav-overview").textContent = t.navOverview;
+    $("nav-docs").textContent = t.navDocs;
+    $("nav-v4").textContent = t.navV4;
+    $("nav-wiki").textContent = t.navWiki;
+    $("nav-releases").textContent = t.navReleases;
+    $("search-placeholder-text").textContent = t.searchBtn;
+    $("search-input").placeholder = t.searchInput;
+    $("hero-eyebrow").textContent = t.eyebrow;
+    $("hero-title").textContent = t.heroTitle;
+    $("hero-lead").textContent = t.heroLead;
+    $("cta-download").textContent = t.ctaDownload;
+    $("cta-docs").textContent = t.ctaDocs;
+    $("cta-templates").textContent = t.ctaTemplates;
+    $("hero-footnote").textContent = t.heroFoot;
+    $("tracks-title").textContent = t.tracksTitle;
+    $("tracks-sub").textContent = t.tracksSub;
+    $("tracks-open-all").textContent = t.tracksOpenAll;
+    $("trust-title").textContent = t.trustTitle;
+    $("trust-desc").innerHTML = t.trustDesc;
+    $("trust-arch-btn").textContent = t.trustArch;
+    $("trust-tpl-btn").textContent = t.trustTpl;
+    $("back-overview-link").textContent = t.backOverview;
+    $("toc-title").textContent = t.tocTitle;
+    $("footer-copy").textContent = t.footerCopy;
+    $("ft-overview").textContent = t.navOverview;
+    $("ft-docs").textContent = t.navDocs;
+    $("copy-verify-btn").textContent = t.copy;
+
+    $("lang-en").setAttribute("aria-pressed", String(lang === "en"));
+    $("lang-zh").setAttribute("aria-pressed", String(lang === "zh"));
+
+    renderHeroShowcase();
+    renderProofStrip();
+    renderOverviewTracks();
+    renderSidebar();
+  }
+
+  function renderHeroShowcase() {
+    const shots = UI[lang].shots;
+    const active = shots[activeShotIdx] || shots[0];
+    $("hero-shot").src = `./images/${active.file}`;
+    $("hero-shot").alt = active.caption;
+    $("showcase-caption").textContent = active.caption;
+    $("hero-shot-tabs").innerHTML = shots
+      .map(
+        (s, idx) =>
+          `<button type="button" class="${idx === activeShotIdx ? "active" : ""}" data-shot-idx="${idx}">${escapeHtml(s.label)}</button>`
+      )
+      .join("");
+  }
+
+  function renderProofStrip() {
+    $("proof-strip").innerHTML = UI[lang].proof
+      .map(
+        (p) =>
+          `<div class="proof-item"><div class="proof-val">${escapeHtml(p.val)}</div><div class="proof-label">${escapeHtml(p.label)}</div></div>`
+      )
+      .join("");
+  }
+
+  function renderOverviewTracks() {
+    $("tracks-grid").innerHTML = DATA.groups
+      .map((g) => {
+        const gLabel = lang === "zh" ? g.labelZh : g.labelEn;
+        const items = g.items
+          .map((item) => {
+            const title = lang === "zh" ? item.titleZh : item.titleEn;
+            const summary = lang === "zh" ? item.summaryZh : item.summaryEn;
+            return `<li><a class="track-link" href="#doc/${item.slug}"><strong>${escapeHtml(title)} <span>→</span></strong><span>${escapeHtml(summary)}</span></a></li>`;
+          })
+          .join("");
+        return `<div class="track-card"><h3 class="track-title">${escapeHtml(gLabel)}</h3><ul class="track-links">${items}</ul></div>`;
+      })
+      .join("");
+  }
+
+  function renderSidebar() {
+    $("sidebar-groups").innerHTML = DATA.groups
+      .map((g) => {
+        const gLabel = lang === "zh" ? g.labelZh : g.labelEn;
+        const links = g.items
+          .map((item) => {
+            const title = lang === "zh" ? item.titleZh : item.titleEn;
+            const active = currentSlug === item.slug ? " active" : "";
+            return `<a class="sidebar-link${active}" href="#doc/${item.slug}">${escapeHtml(title)}</a>`;
+          })
+          .join("");
+        return `<div class="sidebar-group"><div class="sidebar-group-label">${escapeHtml(gLabel)}</div>${links}</div>`;
+      })
+      .join("");
+  }
+
+  function renderDocPage(slug) {
+    const page = DATA.pages[slug] || DATA.pages.Home;
+    currentSlug = page.slug;
+    const gLabel = lang === "zh" ? page.groupLabelZh : page.groupLabelEn;
+    const pTitle = lang === "zh" ? page.titleZh : page.titleEn;
+
+    $("article-breadcrumbs").innerHTML = `<a href="#overview">${UI[lang].navOverview}</a> <span>/</span> <span>${escapeHtml(gLabel)}</span> <span>/</span> <strong>${escapeHtml(pTitle)}</strong>`;
+    $("wiki-source-link").href = `${DATA.wikiBaseUrl}/${page.slug}`;
+
+    document.querySelectorAll(".doc-lang-filter button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.filter === docFilter);
+    });
+
+    const filteredMd = filterMarkdownByLang(page.markdown, docFilter);
+    const { html, toc } = renderMarkdown(filteredMd);
+    $("article-content").innerHTML = html;
+
+    // Bind code copy buttons & lightbox clicks inside article
+    $("article-content")
+      .querySelectorAll(".md-copy-btn")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const code = btn.closest(".md-pre-wrap").querySelector("code").textContent;
+          navigator.clipboard?.writeText(code);
+          btn.textContent = UI[lang].copied;
+          setTimeout(() => (btn.textContent = UI[lang].copy), 1500);
+        });
+      });
+
+    $("article-content")
+      .querySelectorAll(".md-figure img")
+      .forEach((img) => {
+        img.addEventListener("click", () =>
+          openLightbox(img.src, img.dataset.lightboxCaption || img.alt)
+        );
+      });
+
+    // Right TOC
+    $("toc-list").innerHTML = toc
+      .map(
+        (h) =>
+          `<a class="toc-link depth-${h.level}" href="#doc/${page.slug}#${h.id}" data-anchor="${h.id}">${escapeHtml(h.text)}</a>`
+      )
+      .join("");
+
+    $("toc-list")
+      .querySelectorAll("a")
+      .forEach((a) => {
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          const target = document.getElementById(a.dataset.anchor);
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+
+    // Prev / Next pagination
+    const idx = flatSlugs.indexOf(page.slug);
+    const prev = idx > 0 ? DATA.pages[flatSlugs[idx - 1]] : null;
+    const next = idx < flatSlugs.length - 1 ? DATA.pages[flatSlugs[idx + 1]] : null;
+    $("article-pager").innerHTML = `
+      ${
+        prev
+          ? `<a class="pager-card prev" href="#doc/${prev.slug}"><small>${UI[lang].prevLabel}</small><strong>${escapeHtml(lang === "zh" ? prev.titleZh : prev.titleEn)}</strong></a>`
+          : `<div></div>`
+      }
+      ${
+        next
+          ? `<a class="pager-card next" href="#doc/${next.slug}"><small>${UI[lang].nextLabel}</small><strong>${escapeHtml(lang === "zh" ? next.titleZh : next.titleEn)}</strong></a>`
+          : `<div></div>`
+      }
+    `;
+
+    renderSidebar();
+    document.title = `${pTitle} — RustDNS v${DATA.version} Docs`;
+  }
+
+  function route() {
+    const hash = window.location.hash || "#overview";
+    const docMatch = hash.match(/^#doc\/([^#]+)/);
+
+    closeMobileSidebar();
+
+    if (docMatch && DATA.pages[docMatch[1]]) {
+      $("overview-view").hidden = true;
+      $("docs-view").hidden = false;
+      renderDocPage(docMatch[1]);
+      $("nav-overview").classList.remove("active");
+      $("nav-docs").classList.toggle("active", docMatch[1] !== "Platform-Firewall-Links-and-Risk");
+      $("nav-v4").classList.toggle("active", docMatch[1] === "Platform-Firewall-Links-and-Risk");
+      window.scrollTo({ top: 0, behavior: "instant" });
+    } else {
+      currentSlug = null;
+      $("overview-view").hidden = false;
+      $("docs-view").hidden = true;
+      $("nav-overview").classList.add("active");
+      $("nav-docs").classList.remove("active");
+      $("nav-v4").classList.remove("active");
+      document.title = `RustDNS v${DATA.version} — Documentation & Windows Network Hub`;
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }
+
+  // ── Search Modal ──
+  function openSearch() {
+    $("search-modal").hidden = false;
+    $("search-input").value = "";
+    renderSearchResults("");
+    setTimeout(() => $("search-input").focus(), 20);
+  }
+  function closeSearch() {
+    $("search-modal").hidden = true;
+  }
+  function renderSearchResults(q) {
+    const query = q.trim().toLowerCase();
+    const hits = [];
+    for (const slug of flatSlugs) {
+      const p = DATA.pages[slug];
+      const title = lang === "zh" ? p.titleZh : p.titleEn;
+      const summary = lang === "zh" ? p.summaryZh : p.summaryEn;
+      if (!query) {
+        hits.push({ slug, title, group: lang === "zh" ? p.groupLabelZh : p.groupLabelEn, excerpt: summary });
+        continue;
+      }
+      const hay = `${p.titleEn} ${p.titleZh} ${p.summaryEn} ${p.summaryZh} ${p.markdown}`.toLowerCase();
+      const pos = hay.indexOf(query);
+      if (pos !== -1) {
+        const mdPos = p.markdown.toLowerCase().indexOf(query);
+        let excerpt = summary;
+        if (mdPos !== -1) {
+          const start = Math.max(0, mdPos - 48);
+          const end = Math.min(p.markdown.length, mdPos + query.length + 80);
+          excerpt = p.markdown
+            .slice(start, end)
+            .replace(/[#`*>\[\]]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+        }
+        hits.push({ slug, title, group: lang === "zh" ? p.groupLabelZh : p.groupLabelEn, excerpt });
+      }
+    }
+
+    if (!hits.length) {
+      $("search-results").innerHTML = `<div class="search-empty">${lang === "zh" ? "未找到匹配的文档内容" : "No matching guides found."}</div>`;
+      return;
+    }
+
+    $("search-results").innerHTML = hits
+      .slice(0, 14)
+      .map(
+        (h) =>
+          `<button type="button" class="search-item" data-slug="${h.slug}"><div class="search-item-head"><strong>${escapeHtml(h.title)}</strong><span>${escapeHtml(h.group)}</span></div><div class="search-item-excerpt">${escapeHtml(h.excerpt)}</div></button>`
+      )
+      .join("");
+
+    $("search-results")
+      .querySelectorAll(".search-item")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          closeSearch();
+          window.location.hash = `#doc/${btn.dataset.slug}`;
+        });
+      });
+  }
+
+  // ── Lightbox ──
+  function openLightbox(src, caption) {
+    $("lightbox-img").src = src;
+    $("lightbox-img").alt = caption || "";
+    $("lightbox-caption").textContent = caption || "";
+    $("lightbox-modal").hidden = false;
+  }
+  function closeLightbox() {
+    $("lightbox-modal").hidden = true;
+  }
+
+  // ── Mobile Sidebar ──
+  function toggleMobileSidebar() {
+    if ($("docs-view").hidden) {
+      window.location.hash = "#doc/Home";
+    }
+    const open = !$("docs-sidebar").classList.contains("open");
+    $("docs-sidebar").classList.toggle("open", open);
+    $("sidebar-backdrop").hidden = !open;
+  }
+  function closeMobileSidebar() {
+    $("docs-sidebar").classList.remove("open");
+    $("sidebar-backdrop").hidden = true;
+  }
+
+  // ── Event Listeners ──
+  $("lang-en").addEventListener("click", () => {
+    lang = "en";
+    docFilter = "en";
+    activeShotIdx = 0;
+    localStorage.setItem("rustdns-docs-lang", "en");
+    localStorage.setItem("rustdns-docs-filter", "en");
+    applyChromeStrings();
+    if (currentSlug) renderDocPage(currentSlug);
+  });
+  $("lang-zh").addEventListener("click", () => {
+    lang = "zh";
+    docFilter = "zh";
+    activeShotIdx = 0;
+    localStorage.setItem("rustdns-docs-lang", "zh");
+    localStorage.setItem("rustdns-docs-filter", "zh");
+    applyChromeStrings();
+    if (currentSlug) renderDocPage(currentSlug);
+  });
+
+  document.querySelectorAll(".doc-lang-filter button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      docFilter = btn.dataset.filter;
+      localStorage.setItem("rustdns-docs-filter", docFilter);
+      if (currentSlug) renderDocPage(currentSlug);
+    });
+  });
+
+  $("theme-toggle").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("rustdns-docs-theme", next);
+  });
+
+  $("hero-shot-tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-shot-idx]");
+    if (!btn) return;
+    activeShotIdx = Number(btn.dataset.shotIdx);
+    renderHeroShowcase();
+  });
+  $("hero-shot-trigger").addEventListener("click", () => {
+    const s = UI[lang].shots[activeShotIdx] || UI[lang].shots[0];
+    openLightbox(`./images/${s.file}`, s.caption);
+  });
+
+  $("copy-verify-btn").addEventListener("click", () => {
+    navigator.clipboard?.writeText($("verify-snippet").textContent);
+    $("copy-verify-btn").textContent = UI[lang].copied;
+    setTimeout(() => ($("copy-verify-btn").textContent = UI[lang].copy), 1500);
+  });
+
+  $("search-trigger").addEventListener("click", openSearch);
+  $("search-close").addEventListener("click", closeSearch);
+  $("search-modal").addEventListener("click", (e) => {
+    if (e.target === $("search-modal")) closeSearch();
+  });
+  $("search-input").addEventListener("input", (e) => renderSearchResults(e.target.value));
+
+  $("lightbox-close").addEventListener("click", closeLightbox);
+  $("lightbox-modal").addEventListener("click", (e) => {
+    if (e.target === $("lightbox-modal")) closeLightbox();
+  });
+
+  $("mobile-menu-btn").addEventListener("click", toggleMobileSidebar);
+  $("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === "/" && !e.target.matches("input, textarea") && $("search-modal").hidden) {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === "Escape") {
+      closeSearch();
+      closeLightbox();
+      closeMobileSidebar();
+    }
+  });
+
+  window.addEventListener("hashchange", route);
+
+  applyChromeStrings();
+  route();
+})();
