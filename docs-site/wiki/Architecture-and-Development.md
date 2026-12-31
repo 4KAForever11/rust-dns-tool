@@ -1,4 +1,4 @@
-# Architecture, Resource Budget & Regression Suite / 架构设计、资源预算与自动化回归
+# 7-Crate Architecture, Resource Budget & Regression Discipline (v4.3.0) / 7-Crate 架构、资源预算与自动化回归
 
 [English](#-english) · [简体中文](#-简体中文)
 
@@ -6,129 +6,99 @@
 
 ## 🌐 English
 
-### 1. 5-Crate Cargo Workspace
-- `crates/rustdns-core`: Pure Rust DNS wire protocol (RFC 1035 / EDNS0 / ECS / DoH / DoT / DoQ), 5-factor benchmark scoring, lock-free rule trie, threat heuristics, and cache.
-- `crates/rustdns-win`: Native Win32 IP Helper, `SetInterfaceDnsSettings`, transactional `dns_switch`, ETW DNS client subscriber, Hosts manager, port guard, pure Rust ICMP `mtr`, and proxy coexistence.
-- `crates/rustdns-proxy`: Dual-stack local DNS proxy, `ArcSwap` hot path, `SpeedPick`, SQLite WAL telemetry, behavior risk engine, and sandboxed **Rhai script hooks**.
-- `crates/rustdns-cli`: Headless CLI + stdio **MCP Server** (`rustdns mcp`).
-- `src-tauri`: Tauri 2 shell, user-mode WFP `firewall`, `links` stack tools, `platform` (E2EE sync / DPAPI / sanitized sharing / rollback drill), and Win32 `runtime_budget` monitor.
+### 1. 7-Crate Modular Cargo Workspace
+To prevent feature sprawl and keep every heavy subsystem independently testable and lazily mounted, RustDNS v4.3.0 enforces strict crate boundaries across **7 workspace members**:
 
-### 2. Hard Resource Budget & Automated Regression Suite (v4.0)
-- **Resource Budget**: Optional heavy modules (WFP/GeoIP MMDB, Local Proxy, SQLite detail logs, Threat Baseline, Rhai Hooks) stay unloaded at 0 RAM until enabled. **Settings → Resource Budget** displays live Win32 backend memory (target < 30 MB) & CPU (< 1%) with 1-click idle cache trim.
-- **One-Click Verification**: Run `.\scripts\verify-regression.ps1` to execute TypeScript/Vite checks, 106 workspace unit tests, and the dedicated `regression_suite` (disconnect/snapshot rollback, Port 53 conflict & crash lock recovery, WFP/GeoIP lazy release, and cold-start budget invariants).
-- **Important Build Note**: Always build the portable desktop GUI via `npm run tauri build -- --no-bundle` (embeds `dist/` via Tauri `custom-protocol`), never bare `cargo build --release`.
+- `crates/rustdns-core`: Zero-GUI / zero-Win32 pure Rust DNS wire protocol (RFC 1035 / EDNS0 / ECS / DoH / DoT / DoQ), 5-factor benchmark scoring, 100k+ reversed-label rule trie, threat heuristics, optimistic cache, and shared serializable models.
+- `crates/rustdns-win`: Native Win32 IP Helper, `SetInterfaceDnsSettings`, transactional `dns_switch`, ETW DNS client subscriber (`3006/3008/3018/3020`), Authenticode/Catalog process verification, Hosts manager, port guard, and Clash/v2rayN proxy coexistence.
+- `crates/rustdns-wfp` *(New independent crate)*: Decoupled user-mode Windows Filtering Platform (`FWPM_SESSION_FLAG_DYNAMIC`) dynamic sessions, complement-range bare-IP filter planner, live TCP owner-PID table reader, and lazy embedded DB-IP Lite GeoIP/ASN lookup.
+- `crates/rustdns-netdiag` *(New independent crate)*: Decoupled driverless Win32 `IcmpSendEcho2` WinMTR & binary-search PMTU, process-aware Game/Meeting Focus Mode, Bufferbloat unloaded-vs-loaded engine, and native Win32 `SendARP` LAN gateway MAC jump tracker.
+- `crates/rustdns-proxy`: Standalone dual-stack `127.0.0.1:53` proxy engine with lock-free `ArcSwap` hot path, Acrylic wildcard/regex/CNAME/NX local overrides (`local_rules.rs`, `rule_files.rs`), Focus Mode ephemeral overlay (`ArcSwapOption<Boost>`), `SpeedPick`, SQLite WAL telemetry, risk engine, and sandboxed Rhai hooks.
+- `crates/rustdns-cli`: Headless CLI (`rustdns.exe`) + built-in stdio **MCP Server** (`rustdns mcp`).
+- `src-tauri`: Thin Tauri 2 IPC shell, tray console, `WM_ENDSESSION` shutdown protection, shared lazy GeoIP bridge, 6s startup updater + Stable/Beta dual channels, and Win32 `runtime_budget` monitor.
 
-![Settings — Resource Budget & Language](images/settings.png)
+### 2. Four Engineering Discipline Gates
+1. **On-Demand Module Mounting (< 30 MB RAM / < 1% CPU target)**: All 6 optional modules (`wfp-firewall`, `netdiag`, `local-proxy`, `telemetry-db`, `risk-baseline`, `rhai-hooks`) are tracked live in **Settings → Resource Budget**. WFP and WinMTR share one single lazy GeoIP/ASN instance that can be released to **0 MB** when idle (real measured idle memory after cache trim: **10.1 MB private / 3.6 MB working set**).
+2. **UI Restraint (Simple vs. Pro)**: Everyday users stay in **Simple Mode**; advanced rule editors, hop tables, WFP sessions, and NIC tuning stay tucked inside **Pro Mode** with collapsible detail panels.
+3. **Destructive Self-Healing Verification**: Before every release, automated tests + live `taskkill /F` smoke runs verify that dynamic WFP rules, `proxy_active.lock` crash recovery, Focus Mode overlays, and DNS snapshots restore cleanly with zero network lockouts.
+4. **Protocol Fuzzing CI & Dual Update Channels**: `.github/workflows/dns-parser-fuzz.yml` runs scheduled weekly **`cargo-fuzz`** (`fuzz_dns_parser`) alongside 100k deterministic malformed-packet unit tests; updates split cleanly into **Stable / Beta** channels verified by official GitHub SHA-256 checksums.
+
+![Settings v4.3.0 — Real-time Resource Budget Monitor showing 10.1 MB private / 3.6 MB WS & all optional modules unloaded](images/settings.png)
+
+### 3. Build & Verification Commands
+```powershell
+npm ci
+# Full gate: TypeScript check + Vite build + 130 workspace tests + 5 integration regression tests
+.\scripts\verify-regression.ps1
+
+# Always build portable GUI via Tauri CLI so custom-protocol embeds dist/ (never bare cargo build)
+npm run tauri build -- --no-bundle
+cargo build --release -p rustdns-cli
+```
 
 ---
 
 ## 🇨🇳 简体中文
 
-## 1. 五 Crate Cargo Workspace 架构
+## 1. 七 Crate 解耦 Cargo Workspace 架构（v4.3.0）
 
-RustDNS 采用清晰分层的 Rust Cargo Workspace 设计，将纯协议计算、Windows 原生系统调用、本地代理引擎、无头 CLI 与 Tauri 桌面外壳彻底解耦：
+为了防止中大型工具演变为难以维护的“缝合怪”，RustDNS v4.3.0 坚持清晰分层的 **7 Crate 模块化架构**，将协议核心、Win32 系统层、WFP 防火墙、无驱动网络诊断、本地代理、无头 CLI 与 Tauri 外壳彻底隔离：
 
 ```text
 rust-dns-tool/
-├── Cargo.toml                         # Workspace 根配置与共享依赖版本锁定
+├── Cargo.toml                         # Workspace 根配置与共享依赖版本锁定（v4.3.0）
 ├── .github/workflows/
-│   ├── ci.yml                         # 全工作区 cargo test + GUI / CLI 构建验证
-│   └── release.yml                    # Tag 触发自动发布（便携版 / NSIS / CLI / latest.json / SHA256SUMS）
+│   ├── ci.yml                         # 全工作区 cargo test + 专项回归 + GUI / CLI 构建验证
+│   ├── dns-parser-fuzz.yml            # 每周定时 cargo-fuzz 畸形 DNS 报文模糊测试 CI
+│   ├── docs-pages.yml                 # 静态 SEO 双语文档站自动构建与部署
+│   └── release.yml                    # Tag 触发自动发布（便携版 / CLI / latest.json / SHA256SUMS / SignPath / Provenance）
 ├── fuzz/
 │   ├── Cargo.toml                     # cargo-fuzz 独立配置
 │   └── fuzz_targets/
 │       └── fuzz_dns_parser.rs         # RFC 1035 / Type 65 / TTL / IP 改写模糊测试靶点
 ├── crates/
 │   ├── rustdns-core/                  # 零 GUI / 零 Win32 耦合的核心算法与协议库
-│   │   └── src/
-│   │       ├── dns_protocol.rs        # 纯 Rust RFC 1035 + EDNS0 + ECS + IDN + PTR + UDP/TCP/DoH/DoT/DoQ
-│   │       ├── proxy_packet.rs        # 代理报文解析、TTL 递减、NODATA 合成、IP 重排、Type 65 HTTPS 改写
-│   │       ├── rule_engine.rs         # 十万级反转标签前缀树 + ArcSwap 无锁热切 + V2Ray geosite.dat 解码
-│   │       ├── threat_engine.rs       # Rebinding / DGA 香农熵 / DNS 隧道 / 进程 QPS 限流
-│   │       ├── benchmark.rs           # 并发测速引擎、场景包、冷测、DoH 首包/复用拆分、TCP:443 CDN 探测
-│   │       ├── diagnostics.rs         # 单节点解析与多节点劫持共识对比
-│   │       ├── proxy_cache.rs         # 乐观内存缓存 (Stale-While-Revalidate)
-│   │       ├── proxy_router.rs        # 分流规则匹配器
-│   │       ├── presets.rs             # 40+ 内置预设目录与 JSON 持久化存储 (AppStore)
-│   │       └── models.rs              # 全项目统一序列化数据模型 (camelCase)
-│   ├── rustdns-win/                   # 原生 Windows 系统能力封装
-│   │   └── src/
-│   │       ├── windows_net.rs         # GetAdaptersAddresses / SetInterfaceDnsSettings / DnsFlushResolverCache / DoH 注册表
-│   │       ├── etw_dns.rs             # ferrisetw 订阅 Microsoft-Windows-DNS-Client (3006/3008)
-│   │       ├── process_info.rs        # 进程路径 / 版本 / 图标 / WinVerifyTrust + .cat Catalog 签名验证
-│   │       ├── anti_leak.rs           # 绕过审计 + RustDNS_AntiLeak_* 防火墙出站规则管理
-│   │       ├── hosts_manager.rs       # 受管区块合并、语法与冲突检测、ETag 远程同步、原子写入
-│   │       ├── net_watcher.rs         # 零轮询 Win32 网卡/路由/WLAN 事件监听与 1.5s 防抖
-│   │       ├── port_guard.rs          # 53 端口 PID 冲突检测与 proxy_active.lock 崩溃恢复锁
-│   │       ├── proxy_coexist.rs       # 代理客户端识别、RegNotifyChangeKeyValue 零轮询监听与 Hosts/TUN 共存协同
-│   │       └── single_instance.rs     # Win32 命名互斥锁与单实例窗口唤醒事件
-│   ├── rustdns-proxy/                 # 独立可嵌入的 127.0.0.1:53 本地代理引擎（零 Tauri 耦合）
-│   │   └── src/
-│   │       ├── lib.rs                 # UDP/TCP 监听、六阶段流水线、环形日志与生命周期治理
-│   │       ├── speed_pick.rs          # SmartDNS 最速 IP 优选 (/24 & /48 去重 + TCP:443/80 + Win32 ICMP)
-│   │       ├── health.rs              # EWMA 上游健康评分 + 指数退避熔断器 (15s→60s→300s)
-│   │       ├── singleflight.rs        # 并发相同查询合并去重
-│   │       ├── telemetry_db.rs        # bundled SQLite WAL 异步批量落盘与 P50/P95/P99 分位聚合
-│   │       └── alerting.rs            # 冷却防抖主动告警分发（Windows / Webhook / Bark / Server酱）
-│   └── rustdns-cli/                   # 无头 CLI (rustdns.exe)，全部 12 个子命令 + --json
-├── src-tauri/                         # 薄 Tauri 2 IPC 适配层、托盘控制台、WM_ENDSESSION 关机守护、智能更新器
-└── src/                               # React 19 + TypeScript + Vite 前端（Framed Sheet 设计系统、离线 IBM Plex 字体）
+│   ├── rustdns-win/                   # 原生 Win32 DNS 切换、ETW 订阅、Hosts 治理、代理共存、单实例锁
+│   ├── rustdns-wfp/                   # [v4.3 独立] 用户态动态 WFP 防火墙会话、裸 IP 补集规划、离线 GeoIP/ASN
+│   ├── rustdns-netdiag/               # [v4.3 独立] Win32 IcmpSendEcho2 无驱动 MTR/PMTU、游戏专注、Bufferbloat、Win32 SendARP
+│   ├── rustdns-proxy/                 # 独立 127.0.0.1:53 代理、Acrylic 本地覆写、SpeedPick、SQLite WAL、Rhai 沙盒钩子
+│   └── rustdns-cli/                   # 无头 CLI (rustdns.exe) + 本地 stdio MCP Server (rustdns mcp)
+├── src-tauri/                         # 薄 Tauri 2 IPC 适配层、共享按需 GeoIP、资源预算监控、双通道更新器
+└── src/                               # React 19 + TypeScript + Vite 前端（双模式、中英双语、6 秒启动更新弹窗）
 ```
 
 ---
 
-## 2. 本地源码编译与测试
+## 2. 中大型项目四道开发纪律落地情况
 
-### 环境要求
+| 管控维度 | RustDNS v4.3.0 工程落地 | 实测基线 |
+| --- | --- | --- |
+| **模块按需挂载** | `wfp-firewall`、`netdiag`、`local-proxy`、`telemetry-db`、`risk-baseline`、`rhai-hooks` 六大模块全部按需加载，MTR 与 WFP 共享同一份可回收 GeoIP/ASN 索引 | 实测空闲私有内存 **`10.1 MB`** / 工作集 **`3.6 MB`**（远低于 `< 30 MB` 红线） |
+| **界面克制分级** | 严格划分「简洁模式」与「专业模式」；专业模式中的进程/域名明细与网卡底层调优默认折叠，新手 10 秒上手 | 首页零弹窗干扰，高阶能力收口清晰 |
+| **断网自愈回归测试** | 每次发版前运行 `scripts/verify-regression.ps1`（130 项全工作区测试 + 5 项专项回归），并实机对打包 EXE 执行 `taskkill /F` 强杀验证动态 WFP、崩溃锁与宿主 DNS | 零“用完断网”残留，强杀后 100% 自动恢复 |
+| **协议与边界加固** | 常规测试内置 10 万畸形包压测 + CI 每周运行 `cargo-fuzz`；更新中心划分 **Stable / Beta** 双通道并接入启动 6 秒自动弹窗与官方 SHA-256 双重校验 | 畸形报文 0 Panic，更新校验防篡改 |
 
-- Windows 10 / 11 x64
-- Rust MSVC 工具链 `1.80+`（需安装 Visual Studio C++ Build Tools）
-- Node.js `20+`
+![设置页 v4.3.0 — 实时资源预算与按需模块监控（实测后端内存 10.1 MB / WS 3.6 MB）](images/settings.png)
 
-### 常用开发命令
+---
+
+## 3. 本地源码编译与自动化回归
 
 ```powershell
 # 1. 克隆仓库并安装前端依赖
 git clone https://github.com/4KAForever11/rust-dns-tool.git
 cd rust-dns-tool
-npm install
+npm ci
 
-# 2. 运行全部 5 个 Crate 的 70 项单元测试与压力测试
-#    （含 10 万条规则微秒压测、10 万畸形包 Fuzz 压测、SQLite WAL 事务与分位测试）
-cargo test --workspace
+# 2. 运行完整验证门禁（TS 检查 + Vite 构建 + 130 项单元测试 + 5 项专项回归）
+.\scripts\verify-regression.ps1
 
-# 3. 前端类型检查与生产构建
-npm run build
+# 3. 构建 Release 便携单文件 GUI（必须经由 Tauri CLI 嵌入 dist/，切勿裸跑 cargo build）
+npm run tauri build -- --no-bundle
 
-# 4. 启动 Tauri 桌面端热重载开发模式
-npm run tauri dev
-
-# 5. 构建 Release 无头 CLI (target\release\rustdns.exe)
+# 4. 构建 Release 无头 CLI (target\release\rustdns.exe)
 cargo build --release -p rustdns-cli
 
-# 6. 构建 Release 便携单文件 GUI (target\release\rust-dns-tool.exe)
-npm run tauri build -- --no-bundle
+# 5. （可选，需要管理员权限）独立运行动态 WFP 崩溃自愈测试
+cargo run -p rustdns-wfp --example wfp_recovery
 ```
-
----
-
-## 3. 协议层模糊测试（Fuzzing）
-
-RustDNS 暴露在本地 UDP/TCP 53 端口并直接解析二进制 DNS 报文，因此内置了双重 Fuzz 加固机制：
-
-1. **常规测试集成（无需 Nightly）**：`cargo test --workspace` 会自动运行 `proxy_packet::tests::fuzz_resilience_100k_malformed_wire_packets_zero_panics`，向解码器与报文改写函数喂入 100,000 组确定性畸形字节流（含截断头、压缩指针死循环、超大 RDLENGTH、畸形 Type 65 SvcParams），验证零 Panic。
-2. **持续覆盖率引导模糊测试（`cargo-fuzz` + libFuzzer）**：
-   ```bash
-   cargo install cargo-fuzz
-   rustup toolchain install nightly
-   cargo +nightly fuzz run fuzz_dns_parser --fuzz-dir fuzz
-   ```
-
----
-
-## 4. 贡献指南
-
-欢迎通过 [Issues](https://github.com/4KAForever11/rust-dns-tool/issues) 提交 Bug 反馈或新特性建议，或直接发起 Pull Request：
-
-- 提交 PR 前请确保 `cargo test --workspace` 全部通过且无编译器警告，`npm run build` 零 TypeScript 错误。
-- 若发现解析异常或劫持问题，欢迎使用软件内 **「解析诊断 → 复制脱敏诊断报告」** 附带贴入 Issue，方便快速定位。

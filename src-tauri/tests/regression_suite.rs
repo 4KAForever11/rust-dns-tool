@@ -12,6 +12,9 @@ use rust_dns_tool_lib::{
 use rustdns_core::models::{DnsMode, DnsSnapshot, ProxyActiveLock};
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
+use std::sync::Mutex;
+
+static NETDIAG_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn temp_store(tag: &str) -> AppStore {
     let dir = std::env::temp_dir().join(format!(
@@ -151,6 +154,8 @@ fn regression_wfp_dynamic_session_and_lazy_geoip_release() {
 
 #[test]
 fn regression_resource_budget_cold_start_redlines() {
+    let _guard = NETDIAG_TEST_LOCK.lock().unwrap();
+    rust_dns_tool_lib::links::shutdown_on_exit();
     let state = AppState::new();
     let fw = Firewall::default();
     let risk_guard = Guard::default();
@@ -158,10 +163,10 @@ fn regression_resource_budget_cold_start_redlines() {
     let snap = runtime_budget::collect_runtime_budget(&state, &fw, &risk_guard);
     assert_eq!(snap.memory_budget_mb, runtime_budget::MEMORY_BUDGET_MB);
     assert_eq!(snap.cpu_budget_pct, runtime_budget::CPU_BUDGET_PCT);
-    assert_eq!(snap.modules.len(), 5);
+    assert_eq!(snap.modules.len(), 6);
 
     // Optional heavy modules must be unloaded & inactive by default
-    for id in ["wfp-firewall", "local-proxy", "risk-baseline"] {
+    for id in ["wfp-firewall", "netdiag", "local-proxy", "risk-baseline"] {
         let m = snap
             .modules
             .iter()
@@ -177,4 +182,72 @@ fn regression_resource_budget_cold_start_redlines() {
 
     // Releasing idle memory on disabled risk guard is safe & returns cleanly
     assert!(!risk_guard.release_if_disabled());
+}
+
+#[test]
+fn regression_route_b_netdiag_mtr_focus_arp_and_bufferbloat() {
+    let _guard = NETDIAG_TEST_LOCK.lock().unwrap();
+    use rust_dns_tool_lib::{links, updater};
+    use rustdns_netdiag::{
+        arp_guard::ArpBaselineTracker,
+        bufferbloat::grade_inflation,
+        focus_mode::builtin_presets,
+        mtr::{probe_hop_batch, probe_pmtu, resolve_ipv4, ICMP_SUCCESS},
+    };
+    use std::sync::Arc;
+
+    // 1. Driverless Win32 ICMP MTR + shared lazy GeoIP release (no permanent OnceLock leak)
+    let fw = Arc::new(Firewall::default());
+    assert!(!fw.memory_state().0, "GeoIP must stay unloaded before MTR runs");
+    let dst = resolve_ipv4("127.0.0.1").unwrap();
+    let hops = probe_hop_batch(dst, 1, 4, |ip| fw.lookup_asn_info(ip)).unwrap();
+    assert_eq!(hops.len(), 1);
+    assert_eq!(hops[0].status, ICMP_SUCCESS);
+    assert!(fw.memory_state().0, "GeoIP loads lazily on first MTR ASN lookup");
+    assert!(
+        fw.release_idle_cache(),
+        "shared GeoIP cache must be releasable once idle"
+    );
+    assert!(!fw.memory_state().0, "GeoIP cache must be zero after release");
+
+    let pmtu = probe_pmtu("127.0.0.1").unwrap();
+    assert_eq!(pmtu.estimated_mtu, Some(1500));
+
+    // 2. Focus Mode built-in presets, telemetry suppression, whitelist immunity & exit self-heal
+    let presets = builtin_presets();
+    assert!(presets.len() >= 2);
+    let gaming = presets.iter().find(|p| p.id == "gaming").unwrap();
+    let valid = gaming.scene.validate().unwrap();
+    rustdns_proxy::set_boost(Some(rustdns_proxy::Boost {
+        domains: valid.domains.clone(),
+        suppressed_domains: valid.suppressed_domains.clone(),
+        deferred: valid.background.clone(),
+        upstream: None,
+    }));
+    assert!(rustdns_proxy::is_boost_active());
+    links::shutdown_on_exit();
+    assert!(
+        !rustdns_proxy::is_boost_active(),
+        "shutdown_on_exit must immediately clear Focus Mode overlay"
+    );
+
+    // 3. ARP Gateway MAC jump detection & explicit trust baseline
+    let mut tracker = ArpBaselineTracker::default();
+    assert!(!tracker
+        .evaluate("{ADAPTER}", "LabWiFi", "192.168.1.1", Some("11-22-33-44-55-66".into()))
+        .changed);
+    let jump = tracker.evaluate("{ADAPTER}", "LabWiFi", "192.168.1.1", Some("AA-BB-CC-DD-EE-FF".into()));
+    assert!(jump.changed && jump.alert_message.is_some());
+    tracker.trust_mac("{ADAPTER}", "LabWiFi", "192.168.1.1", "AA-BB-CC-DD-EE-FF");
+    assert!(!tracker
+        .evaluate("{ADAPTER}", "LabWiFi", "192.168.1.1", Some("AA-BB-CC-DD-EE-FF".into()))
+        .changed);
+
+    // 4. Bufferbloat grade thresholds & Stable/Beta update channel normalization
+    assert_eq!(grade_inflation(3.0), "A+");
+    assert_eq!(grade_inflation(25.0), "A");
+    assert_eq!(grade_inflation(250.0), "F");
+    assert_eq!(updater::normalize_update_channel("beta"), "beta");
+    assert_eq!(updater::normalize_update_channel("stable"), "stable");
+    assert_eq!(updater::normalize_update_channel("other"), "stable");
 }

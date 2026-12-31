@@ -1,4 +1,4 @@
-# RustDNS v4.0.0
+# RustDNS v4.3.0
 
 > Driverless, Rust-native Windows DNS benchmark, SmartDNS local proxy, user-mode WFP app firewall, built-in ICMP WinMTR, behavior risk engine, sandboxed Rhai hooks, and zero-knowledge E2EE config sync. Open-source MIT license.
 
@@ -9,17 +9,17 @@
 - Privacy Policy: https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md
 
 ## Documentation Pages
-- [Documentation Home](https://4kaforever11.github.io/rust-dns-tool/docs/Home/): Complete RustDNS v4.0 overview, navigation matrix, and quick links for Windows DNS optimization.
-- [Quick Start & Dual Modes](https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/): Windows 10/11 setup, Simple & Pro modes, bottom-left EN/ZH toggle, shortcuts & UAC permission model.
+- [Documentation Home](https://4kaforever11.github.io/rust-dns-tool/docs/Home/): Complete RustDNS v4.3 overview, 7-crate highlights, navigation matrix, and quick links for Windows DNS optimization.
+- [Quick Start, Dual Modes & Auto-Update](https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/): Windows 10/11 setup, Simple & Pro modes, bottom-left EN/ZH toggle, 6s startup auto-update modal, Stable/Beta channels & shortcuts.
 - [Health Check, Site Doctor & Trace](https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/): 9-item Windows network health check, 7-step unreachable website doctor, DNS path trace & per-network auto-quality.
 - [Benchmark, Safe Apply & Rollback](https://4kaforever11.github.io/rust-dns-tool/docs/Benchmark-and-Switching/): 5-factor DNS benchmarking (UDP/TCP/DoH/DoT/DoQ), smart apply, 15s Safe Apply connectivity verification & crash rollback.
-- [Local DNS Proxy & SpeedPick](https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/): Dual-stack 127.0.0.1:53 local DNS proxy for Windows, lock-free ArcSwap optimistic cache & SmartDNS StrictRace fastest-IP selection.
+- [Local DNS Proxy, SpeedPick & Acrylic Rules](https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/): Dual-stack 127.0.0.1:53 local DNS proxy, Acrylic wildcard/regex/CNAME/NX overrides & AcrylicHosts.txt import, ArcSwap cache & SmartDNS StrictRace.
 - [Proxy Coexistence (Clash / v2rayN)](https://4kaforever11.github.io/rust-dns-tool/docs/Proxy-Coexistence-and-Split/): Seamless coexistence with Clash Verge, Mihomo, v2rayN & TUN mode: auto-suspend Hosts, geo-split DoH & Fake-IP support.
 - [Hosts Workbench & Auto-Profile](https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/): Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection & Wi-Fi SSID auto-switching.
-- [WFP Firewall, WinMTR, Risk & Platform](https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/): Driverless user-mode WFP app firewall, built-in ICMP WinMTR without Npcap, threat baseline, sandboxed Rhai hooks & E2EE WebDAV/Git/S3 sync.
+- [WFP Firewall, WinMTR, Focus Mode & Platform](https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/): Independent rustdns-wfp dynamic firewall, rustdns-netdiag Win32 WinMTR, Game/Meeting Focus telemetry suppression, Bufferbloat, SendARP, Rhai hooks & E2EE sync.
 - [ETW Process Attribution & Apps](https://4kaforever11.github.io/rust-dns-tool/docs/Process-Attribution-and-Apps/): Windows ETW + socket process DNS attribution, Authenticode signatures, per-app timelines & custom resolver policies.
 - [100k+ Rule Engine & Anti-Leak](https://4kaforever11.github.io/rust-dns-tool/docs/Security-and-Rule-Engine/): Lock-free 100k+ AdGuard/Hosts/Regex rule trie, safe atomic filter updates, DNS Rebinding/DGA/Tunnel detection & anti-leak firewall lock.
 - [Diagnostics, SQLite & Alerts](https://4kaforever11.github.io/rust-dns-tool/docs/Diagnostics-and-Telemetry/): EDNS0 + RFC 7871 ECS probing, IDN/PTR lookup, incremental SQLite P50/P95/P99 latency histograms, privacy modes & Webhook/Bark alerts.
 - [CLI & Local MCP Server](https://4kaforever11.github.io/rust-dns-tool/docs/CLI-Reference/): Headless rustdns.exe CLI reference, --json scripting, and local stdio MCP Server (rustdns mcp) for AI coding assistants.
 - [FAQ & Troubleshooting](https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/): Fix Windows Port 53 conflicts, crash lock recovery, WFP session cleanup, SmartScreen verification & language switching.
-- [Architecture, Budget & Regression](https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/): 5-crate Rust Cargo workspace, <30 MB idle resource budget monitor, automated regression suite, SignPath signing & Build Provenance.
+- [7-Crate Architecture, Budget & Regression](https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/): 7-crate Rust Cargo workspace (rustdns-wfp, rustdns-netdiag), 10.1 MB idle RAM budget monitor, cargo-fuzz CI, 135 automated tests & Build Provenance.

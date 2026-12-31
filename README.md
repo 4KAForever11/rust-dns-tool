@@ -1,15 +1,16 @@
 <div align="center">
 
-# RustDNS v4.0.0
+# RustDNS v4.3.0
 
-**Modern High-Performance Windows DNS Hub & Driverless Network Center built with Rust + Tauri 2 + Native Win32 APIs**
+**Driverless Windows DNS Hub, SmartDNS Proxy, WFP App Firewall & Network Acceleration Center — Built with Rust + Tauri 2 + Native Win32 APIs**
 
-**基于 Rust + Tauri 2 + 原生 Win32 API 打造的 Windows 现代化高性能 DNS 测速、代理加速、进程安防与网络中枢**
+**基于 Rust + Tauri 2 + 原生 Win32 API 打造的 Windows 免驱动高性能 DNS 中枢、本地代理、WFP 进程防火墙与链路加速工作台**
 
-[English](#-english) · [简体中文](#-简体中文) · [Wiki Documentation / 官方文档](https://github.com/4KAForever11/rust-dns-tool/wiki) · [Download Releases / 下载发行版](https://github.com/4KAForever11/rust-dns-tool/releases) · [Community Templates / 社区模板投稿](./templates/community/README.md)
+[English](#-english) · [简体中文](#-简体中文) · [Docs Portal / 独立文档站](https://4kaforever11.github.io/rust-dns-tool/) · [GitHub Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki) · [Download Releases / 下载发行版](https://github.com/4KAForever11/rust-dns-tool/releases) · [Community Templates / 社区模板](./templates/community/README.md)
 
 [![Release](https://img.shields.io/github/v/release/4KAForever11/rust-dns-tool?style=flat-square&color=0f766e)](https://github.com/4KAForever11/rust-dns-tool/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/4KAForever11/rust-dns-tool/ci.yml?style=flat-square&label=CI)](https://github.com/4KAForever11/rust-dns-tool/actions)
+[![Fuzz](https://img.shields.io/github/actions/workflow/status/4KAForever11/rust-dns-tool/dns-parser-fuzz.yml?style=flat-square&label=DNS%20Fuzz)](https://github.com/4KAForever11/rust-dns-tool/actions/workflows/dns-parser-fuzz.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](https://github.com/4KAForever11/rust-dns-tool/releases)
 
@@ -19,71 +20,78 @@
 
 ## 🌐 English
 
-> **[Jump to 简体中文版 →](#-简体中文)**
+> **[Jump to 简体中文版 →](#-简体中文)** · **[Browse Interactive Bilingual Docs Site →](https://4kaforever11.github.io/rust-dns-tool/)**
 
-**RustDNS** evolves beyond a traditional DNS switcher into a **driverless, Rust-native Windows network control center** combining **SmartDNS-grade local acceleration + user-mode WFP App Firewall + built-in WinMTR + behavior anomaly detection + sandboxed Rhai hooks + zero-knowledge E2EE config sync**. It ships both a **Simple / Pro dual-mode desktop GUI** (with instant `中 | EN` bottom-left switcher, defaulting to Chinese) and a **headless CLI (`rustdns.exe`)** with built-in **stdio MCP Server (`rustdns mcp`)**.
+**RustDNS** is a **driverless, Rust-native Windows 10/11 DNS & network control center** engineered around strict modular discipline (**7 decoupled Cargo crates**, zero kernel drivers, zero Npcap, lazy on-demand mounting keeping idle backend RAM under 30 MB). It combines **5-protocol DNS benchmarking**, **SmartDNS-grade local acceleration + Acrylic wildcard/regex local overrides**, a **dynamic user-mode WFP App Firewall**, a **pure Rust driverless WinMTR + Game/Meeting Focus Mode**, **Bufferbloat & Win32 SendARP gateway protection**, **sandboxed Rhai hooks**, **zero-knowledge E2EE config sync**, and a **headless CLI (`rustdns.exe`) with stdio MCP Server**.
 
-### ✨ What's New in v4.0.0
+![RustDNS v4.3.0 Simple Mode (English) with bottom-left EN/ZH toggle](docs-site/images/home-simple-en.png)
 
-| Area | Capabilities |
+### ✨ What's New in v4.3.0
+
+| Pillar | Detailed Capabilities |
 | --- | --- |
-| **Driverless WFP App Firewall** | User-mode Windows Filtering Platform (`FwpmEngineOpen0`) with `FWPM_SESSION_FLAG_DYNAMIC` (Windows kernel automatically cleans all rules on crash/exit). One-click App Kill Switch, bare-IP blocking, unsigned app alerts, and embedded GeoIP + ASN country/ASN filtering. |
-| **Link Tools & Built-in WinMTR** | Pure Rust ICMP route tracing (`IcmpSendEcho2`, zero Npcap driver needed) with per-hop packet loss, min/avg/max/jitter, and ASN attribution; Process-Aware Boost (Game/Focus mode); Bufferbloat grading (A+ to F), ARP spoof detection & Windows network stack tuning. |
-| **Threat Intel, Behavior Baseline & MCP** | Zero-privacy-upload local matching against HaGeZi TIF, IPsum, and Spamhaus ASN-DROP; 7–30 day SQLite per-process behavior baseline & drift alerts; built-in stdio **MCP Server (`rustdns mcp`)** exposing live DNS logs, process profiles, DNS comparison, and MTR to AI coding assistants. |
-| **Platform Extensions & E2EE Sync** | **Sandboxed Rhai Script Hooks** (`on_request` / `on_response` with 5,000-op DoS cap & zero overhead when off); **Zero-Knowledge E2EE Sync** (`PBKDF2-HMAC-SHA256 210k` + `AES-256-GCM` + Windows DPAPI credentials) over **WebDAV / Git API / S3-compatible (Cloudflare R2, MinIO, AWS S3)**; 3 one-click scenario templates, **sanitized community sharing (`rustdns-share-v1`)**, and a 5-step **Safe Rollback Drill**. |
-| **Architecture Restraint & Bilingual UI** | Strict **Simple / Pro dual-mode** isolation; live Win32 **Resource Budget Monitor** (target < 30 MB backend RAM, < 1% idle CPU) with lazy module loading & 1-click working-set trim; instant **`中 \| EN` toggle** in the bottom-left sidebar + Settings; fixed 24h latency chart with inline `P50 / P95 / P99` switcher & hover readout; automated integration regression suite + SLSA Build Provenance. |
+| **Acrylic-Grade Local DNS Overrides** (`crates/rustdns-proxy`) | Full wildcard (`127.0.0.1 *.test`, `::1 *.dev.local`), regex (`NX /^ads?\.example\.org$/`), and `CNAME` rewrite rules with strict precedence (**Exact > Wildcard > Regex > System Hosts > Upstream**), lock-free `ArcSwap` hot reload (zero service restart), live draft tester, and one-click **`AcrylicHosts.txt` drag-and-drop importer**. |
+| **Independent WFP App Firewall Crate** (`crates/rustdns-wfp`) | Cleanly decoupled user-mode Windows Filtering Platform crate (`FwpmEngineOpen0` + **`FWPM_SESSION_FLAG_DYNAMIC`** — Windows kernel automatically clears all filters on crash/exit so you are never locked offline). Includes read-only **GeoIP + ASN outbound audit** (embedded DB-IP Lite, synced into App Profiles), single-app **Kill Switch**, **bare-IP outbound blocking** (complement-range dynamic sessions), and **unsigned new-app outbound alerts**. |
+| **Independent Driverless NetDiag Crate** (`crates/rustdns-netdiag`) | Pure Rust Win32 **`IcmpSendEcho2` WinMTR** (zero Npcap) with per-hop packet loss, min/avg/max/jitter, shared lazy GeoIP/ASN labels, Markdown export, and **1-click / right-click slow-domain route tracing** directly from Local Proxy logs; **Process-Aware Game & Meeting Focus Mode** with built-in Gaming/Meeting presets, `StrictRace` fastest-IP selection, **automatic background updater/telemetry domain suppression**, and instant auto-revert on process exit; **Bufferbloat** unloaded-vs-loaded test (`A+`–`F`, P50/P95, Mbps, cancellable), **DF-bit PMTU binary-search discovery**, and **native Win32 `SendARP` LAN gateway MAC jump monitor**. |
+| **6-Second Auto-Update Modal & Stable/Beta Channels** (`UpdateModal.tsx`, `updater.rs`) | Automatically checks for updates **6 seconds after launch** (toggleable in About, zero GitHub API quota burn on Stable via static `latest.json`). Displays a dedicated update modal with release notes, smart route indicator (System Proxy / TUN / China `gh-proxy.gdpicp.top` mirror / Direct), live SHA-256 verification progress, and a **1-click "Download & Restart"** button, plus **Stable / Beta dual channels**. |
+| **Engineering Discipline & Verification** | **On-demand mounting** (6 optional modules tracked in Settings → Resource Budget, measured **10.1 MB private / 3.6 MB WS** idle after trim); **Simple vs. Pro UI separation**; **130 automated workspace tests + 5 regression & crash self-healing tests** (`verify-regression.ps1`); weekly **`cargo-fuzz` DNS parser fuzzing CI** (`dns-parser-fuzz.yml`). |
+
+### 📸 Live v4.3.0 Screenshots
+
+| Driverless WinMTR + Live ASN (`IcmpSendEcho2`) | Game & Meeting Focus Mode (`StrictRace` + Suppression) |
+| :---: | :---: |
+| ![Driverless WinMTR](docs-site/images/links-mtr.png) | ![Focus Mode](docs-site/images/links-focus.png) |
+| **WFP User-Mode Firewall & GeoIP/ASN Audit** | **Acrylic Wildcard/Regex Local Overrides** |
+| ![WFP Firewall](docs-site/images/firewall.png) | ![Acrylic Local Rules](docs-site/images/local-rules.png) |
+| **Network Stack Health (Bufferbloat · SendARP · PMTU)** | **Smart Updater (6s Popup · Stable/Beta · Proxy/Mirror)** |
+| ![Stack Health & ARP](docs-site/images/links-health.png) | ![About & Smart Updater](docs-site/images/about.png) |
 
 ### 🚀 Quick Start
 
-1. Download **`RustDNS-v4.0.0-windows-x64-portable.exe`** (desktop GUI) and/or **`rustdns-v4.0.0-windows-x64.exe`** (CLI) from [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases).
-2. Double-click to launch. On first start, choose **Simple Mode** (everyday speed test, health check, site doctor, ad filter, 1-click restore) or **Pro Mode** (full DNS proxy, WFP firewall, WinMTR, Rhai hooks, E2EE sync, MCP).
-3. Switch interface language anytime via the **`中 | EN`** toggle at the bottom-left of the sidebar or in **Settings → Appearance & Language** (defaults to Chinese).
-4. **Permissions**: Benchmarking, diagnostics, health checks, and MTR run cleanly without elevation; modifying adapter DNS, binding port 53, or enabling WFP firewall rules requests UAC admin elevation transparently.
+1. Download **`RustDNS-v4.3.0-windows-x64-portable.exe`** (desktop GUI) and/or **`rustdns-v4.3.0-windows-x64.exe`** (CLI) from [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases).
+2. Double-click to launch — no installer, no kernel driver, no Npcap. Choose **Simple Mode** (everyday speed test, 9-item health check, site doctor, ad filter, 1-click restore) or **Pro Mode** (Local Proxy + Acrylic Overrides, WFP Firewall, Link Tools / WinMTR / Focus Mode, Threat & Behavior Risk, Rhai Hooks, E2EE Sync).
+3. Switch languages anytime via the **`中 | EN`** button at the bottom-left of the sidebar or in **Settings → Appearance & Language** (defaults to Chinese).
+4. **Permissions**: Benchmarking, diagnostics, health checks, WinMTR, PMTU, Bufferbloat, ARP guard, and read-only WFP audit run without elevation; writing adapter DNS, binding port 53, or enforcing WFP block rules requests UAC elevation transparently.
 
 ### 🤝 Contributing Community Templates (`rustdns-share-v1`)
 
-RustDNS supports one-click **sanitized configuration sharing** so users can publish reusable setups (e.g., ISP gaming presets, strict privacy filter packs, developer proxy-coexist bundles, or Rhai hook recipes) without leaking private data:
+1. Go to **Pro Mode → Platform (`平台扩展`) → Templates · Share · Drill**, and click **Generate Sanitized Share Bundle (`生成脱敏分享包`)**.
+2. Inspect the **Redaction Audit Report** (automatically strips intranet Hosts, private DNS presets, Wi-Fi SSID/MAC rules, and all Webhook/Bark/Sync secrets).
+3. Save `.json` and submit via Pull Request to [`templates/community/`](./templates/community/README.md) or via a GitHub Issue titled `[Template] <Name>`.
 
-1. In **Pro Mode → Platform (`平台扩展`) → Templates · Share · Drill**, click **Generate Sanitized Share Bundle (`生成脱敏分享包`)**.
-2. Review the built-in **Redaction Audit Report** — RustDNS automatically strips all intranet Hosts (`192.168.x`, `10.x`, `*.local`, `*.lan`, etc.), private DNS presets, Wi-Fi SSID / gateway MAC automation rules, local user profile paths, and Webhook / Bark / ServerChan / Sync tokens.
-3. Click **Save `.json` (`保存 .json`)** and submit your template in either way:
-   - **Pull Request (Recommended)**: Add your `.json` file under [`templates/community/`](./templates/community/README.md) and register it in the table inside [`templates/community/README.md`](./templates/community/README.md).
-   - **GitHub Issue**: Open an Issue titled `[Template] <Your Template Name>` and paste or attach the exported `rustdns-share-v1` JSON.
-4. Any user can safely import a community template via **Platform → Templates · Share · Drill → Import Community Share Bundle** (RustDNS validates the schema, shows a diff preview, and creates an automatic local restore point before applying).
+### 📖 Complete Bilingual Documentation (Docs Portal & GitHub Wiki)
 
-See full schema & review rules in **[Community Templates Guide](./templates/community/README.md)**.
+Both the [Interactive Docs Portal](https://4kaforever11.github.io/rust-dns-tool/) and the [GitHub Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki) are kept 1:1 synchronized:
 
-### 📖 Full Documentation (Bilingual Wiki)
+- [Documentation Home / 文档总览](https://4kaforever11.github.io/rust-dns-tool/docs/Home/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki))
+- [Quick Start, Dual Modes & Auto-Update / 快速上手、双模式与自动更新](https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Quick-Start))
+- [Local DNS Proxy, SpeedPick & Acrylic Local Rules / 本地代理、优选与 Acrylic 本地覆写](https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Local-Proxy-and-SpeedPick))
+- [WFP Firewall, Driverless WinMTR, Focus Mode, Bufferbloat & Platform Extensions / 防火墙、无驱动 MTR、专注模式与平台扩展](https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Platform-Firewall-Links-and-Risk))
+- [Benchmark, Safe Apply & Rollback / 测速、安全切换与回滚](https://4kaforever11.github.io/rust-dns-tool/docs/Benchmark-and-Switching/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Benchmark-and-Switching))
+- [Proxy Coexistence (Clash Verge / v2rayN / TUN) / 代理共存与国内外分流](https://4kaforever11.github.io/rust-dns-tool/docs/Proxy-Coexistence-and-Split/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Proxy-Coexistence-and-Split))
+- [ETW Process Attribution & GeoIP/ASN Audit / ETW 进程归因与外联审计](https://4kaforever11.github.io/rust-dns-tool/docs/Process-Attribution-and-Apps/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Process-Attribution-and-Apps))
+- [CLI & Local MCP Server Reference / 命令行与 MCP 手册](https://4kaforever11.github.io/rust-dns-tool/docs/CLI-Reference/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/CLI-Reference))
+- [Architecture, Resource Budget & Regression Suite / 7-Crate 架构、资源预算与自动化回归](https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/Architecture-and-Development))
+- [FAQ & Troubleshooting / 常见问题排查](https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/) ([Wiki](https://github.com/4KAForever11/rust-dns-tool/wiki/FAQ-and-Troubleshooting))
 
-- [Wiki Home / 文档总览](https://github.com/4KAForever11/rust-dns-tool/wiki)
-- [Quick Start & Bilingual Modes / 快速上手与双模式](https://github.com/4KAForever11/rust-dns-tool/wiki/Quick-Start)
-- [Health Check, Site Doctor, Trace & Auto-Quality / 体检、诊断与解析追踪](https://github.com/4KAForever11/rust-dns-tool/wiki/Health-Doctor-and-Insights)
-- [Benchmark, Safe Apply & Rollback / 测速、安全切换与回滚](https://github.com/4KAForever11/rust-dns-tool/wiki/Benchmark-and-Switching)
-- [Local DNS Proxy & SpeedPick / 本地代理与最速 IP 优选](https://github.com/4KAForever11/rust-dns-tool/wiki/Local-Proxy-and-SpeedPick)
-- [WFP Firewall, Link Tools, Risk & Platform Extensions (v4.0) / 防火墙、链路、风控与平台扩展](https://github.com/4KAForever11/rust-dns-tool/wiki/Platform-Firewall-Links-and-Risk)
-- [Proxy Coexistence (Clash Verge / v2rayN / TUN) / 代理共存与分流](https://github.com/4KAForever11/rust-dns-tool/wiki/Proxy-Coexistence-and-Split)
-- [CLI & MCP Server Reference / 命令行与 MCP 手册](https://github.com/4KAForever11/rust-dns-tool/wiki/CLI-Reference)
-- [Code Signing, Build Provenance & Trust / 代码签名与发布信任](./docs/CODE_SIGNING_AND_TRUST.md)
-- [FAQ & Troubleshooting / 常见问题排查](https://github.com/4KAForever11/rust-dns-tool/wiki/FAQ-and-Troubleshooting)
+### 🔐 Code Signing & Trust Policy
 
-### 🔐 Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(enrollment in progress for upcoming signed releases; all official builds are compiled on GitHub-hosted runners with SHA-256 checksums and SLSA Build Provenance)*.
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(enrollment in progress; all official builds are compiled on GitHub-hosted runners with SHA-256 checksums and SLSA Build Provenance)*.
 
 - **Authors / Committers & Reviewers**: [`@4KAForever11`](https://github.com/4KAForever11)
 - **Approvers**: [`@4KAForever11`](https://github.com/4KAForever11) (2FA enforced on GitHub & SignPath)
-- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Full details in [`PRIVACY.md`](./PRIVACY.md) · Third-party open-data notices (DB-IP Lite CC BY 4.0) in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) · Full policy in [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See [`PRIVACY.md`](./PRIVACY.md), [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) (DB-IP Lite CC BY 4.0), and [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).
 
 ### 🛠️ Build & Automated Regression Verification
 
 ```powershell
-# Frontend dependencies
+# Install frontend dependencies
 npm ci
 
-# Run complete verification suite (TS check + Vite build + 106 unit tests + 4 integration regression tests)
+# Run complete verification suite (TS check + Vite build + 130 workspace tests + 5 integration regression tests)
 .\scripts\verify-regression.ps1
 
-# Build portable Windows GUI EXE (embeds dist/ via Tauri custom-protocol) & CLI EXE
+# Build portable Windows GUI EXE (embeds dist/ via Tauri custom-protocol) & headless CLI EXE
 npm run tauri build -- --no-bundle
 cargo build --release -p rustdns-cli
 ```
@@ -92,44 +100,29 @@ cargo build --release -p rustdns-cli
 
 ## 🇨🇳 简体中文
 
-> **[返回 English ↑](#-english)**
+> **[返回 English ↑](#-english)** · **[在线访问中英双语文档站 →](https://4kaforever11.github.io/rust-dns-tool/)**
 
-**RustDNS** 已从纯粹的 Windows DNS 测速切换工具全面进化为 **Rust 原生、免驱动的 Windows 一体化网络中枢**——融合 **SmartDNS 级本地加速代理 + 用户态 WFP 进程防火墙 + 内置 WinMTR 路由追踪 + 行为级主动风控 + Rhai 沙盒脚本钩子 + 零知识端到端加密配置同步**。同时提供 **简洁 / 专业双模式桌面客户端**（默认中文，支持左下角一键 `中 | EN` 切换）与 **无头命令行工具 `rustdns.exe`**（内置 `rustdns mcp` 本地 MCP Server）。
+**RustDNS** 是一款基于 **Rust + Tauri 2 + 原生 Win32 API** 打造的 **免驱动 Windows 10/11 一体化 DNS 与网络治理中枢**。项目严格遵守中大型工程纪律（**7 个解耦 Cargo Crate**、零内核驱动、免 Npcap、全部重能力按需加载、实测空闲内存 < 30 MB），集 **五协议 DNS 测速、SmartDNS 本地加速与 Acrylic 泛域名本地覆写、动态用户态 WFP 进程防火墙、纯 Rust 无驱动 WinMTR、进程感知游戏/会议专注模式、Bufferbloat 与 Win32 SendARP 网关守护、Rhai 脚本钩子、端到端加密同步** 以及 **无头 CLI + 本地 MCP Server** 于一身。
 
-### ✨ v4.0.0 核心特性总览
+![RustDNS v4.3.0 专业模式网络首页与 24 小时延迟趋势](docs-site/images/home.png)
 
-| 模块 | 核心能力 |
+### ✨ v4.3.0 核心升级一览
+
+| 升级模块 | 详细能力说明 |
 | --- | --- |
-| **免驱动 WFP 进程防火墙** | 基于 Windows 用户态 `FwpmEngineOpen0` 与 `FWPM_SESSION_FLAG_DYNAMIC`（程序崩溃或退出时内核自动回收全部规则，绝不断网锁死）；支持单软件一键断网、裸 IP 直连拦截、未签名程序外联告警及内置 GeoIP/ASN 按国家/运营商拦截。 |
-| **链路工具与内置 WinMTR** | 纯 Rust 实现 `IcmpSendEcho2` 连续路由追踪（无需 Npcap 驱动），逐跳展示丢包、延迟、抖动与运营商 ASN；支持游戏/专注模式进程联动加速、缓冲膨胀（Bufferbloat A+~F）评级、ARP 网关跳变检测与 Windows 网络栈体检调优。 |
-| **威胁情报、行为基线与 MCP** | 零隐私上传本地比对 HaGeZi TIF / IPsum / Spamhaus ASN-DROP；基于 SQLite 7–30 天历史建立进程联网基线并告警异常漂移；内置 `rustdns mcp`（stdio）让 AI 编程助手直接调用本机日志、进程画像、多节点 DNS 对比与 MTR 排障。 |
-| **平台扩展与多机加密同步** | **Rhai 沙盒脚本钩子**（代理请求前 `on_request` / 响应后 `on_response`，单次限 5,000 步防死循环，关闭零开销）；**端到端加密配置同步**（`PBKDF2-HMAC-SHA256 210k` + `AES-256-GCM` + 本机 Windows DPAPI 保护凭据），支持 **WebDAV / Git 仓库 / S3 兼容存储（Cloudflare R2 / MinIO / AWS S3）**；内置 3 套新手场景模板、**一键脱敏配置分享（`rustdns-share-v1`）** 与 5 步 **安全回滚演练**。 |
-| **架构克制与中英双语体验** | **简洁 / 专业双模式**清晰隔离（专家功能收口在专业模式）；设置页内置基于 Win32 原生 API 的 **资源预算与按需模块监控**（常驻红线 < 30 MB / < 1% CPU，支持一键释放空闲 GeoIP/工作集内存）；**左下角 `中 \| EN` 快捷切换按钮** + 偏好设置语言选项；修复首页 24h 解析延迟曲线并支持内联 `P50 / P95 / P99` 切换与悬停精确读数；新增自动化回归测试套件与发布 Provenance 溯源证明。 |
+| **Acrylic 级本地 DNS 覆写**（`crates/rustdns-proxy`） | 补齐 Windows 原生 Hosts 不支持泛域名的痛点：支持通配符（`127.0.0.1 *.test`、`::1 *.dev.local`）、正则表达式（`NX /^ads?\.example\.org$/`）与 `CNAME` 重写；严格遵循 **精确 > 通配符 > 正则 > 系统 Hosts > 上游转发** 优先级；复用 `ArcSwap` 无锁热加载（改完零延迟生效无需重启服务），内置草稿测试器与 **一键导入 / 拖入 `AcrylicHosts.txt`**。 |
+| **独立 WFP 进程防火墙 Crate**（`crates/rustdns-wfp`） | 与 DNS 代理彻底解耦的用户态 WFP 引擎，强制开启 **`FWPM_SESSION_FLAG_DYNAMIC`**——即使程序崩溃或被强杀，Windows 内核也会瞬间自动撤销全部规则，彻底杜绝锁死断网。支持离线 **GeoIP + ASN 外联只读审计**（同步展示于「应用画像」）、单进程一键断网、未走 DNS 的 **裸 IP 出站拦截** 以及 **未签名新程序首次联网弹窗提示**。 |
+| **独立无驱动诊断 Crate**（`crates/rustdns-netdiag`） | 纯 Rust Win32 **`IcmpSendEcho2` 连续路由追踪（WinMTR）**（免 Npcap 零驱动），支持共享按需 GeoIP/ASN 逐跳运营商标注、Markdown 报告复制，以及在本地代理实时日志中 **右键慢域名 / 点击行内「追踪」按钮一键发起路由追踪**；**进程感知游戏 / 会议专注模式**（内置竞技游戏与视频会议一键预设，自动切 `StrictRace` 最速 IP 优选并 **瞬时压制后台更新器/遥测域名**，进程退出自动无痕还原）；**Bufferbloat 空载 vs 满载延迟膨胀测试**（`A+`～`F`、中位/P95、Mbps、支持取消）、**DF 位二分法 PMTU 探测** 与 **原生 Win32 `SendARP` 局域网网关 MAC 跳变守护**。 |
+| **启动 6 秒自动检测更新弹窗与 Stable/Beta 双通道** | 启动软件 **6 秒后自动检测更新**（支持在「关于与更新」随时开关），发现新版本时自动弹出原生更新提醒窗口，展示更新日志、智能线路（系统代理 / TUN / `gh-proxy.gdpicp.top` 加速站 / GitHub 直连）、官方 SHA-256 校验进度，并提供 **「下载更新并重启」** 一键原位替换重启按钮；同步支持 **Stable 正式版 / Beta 预览通道** 切换。 |
+| **工程规范与可靠性闭环** | 全部重模块（WFP/GeoIP、NetDiag、本地代理、SQLite、威胁基线、Rhai）严格按需加载，设置页实时监控资源预算并支持一键裁剪工作集（实测空闲私有内存 `10.1 MB` / 工作集 `3.6 MB`）；简洁/专业双模式分层防界面淹没；**130 项全工作区测试 + 5 项断网回滚与崩溃自愈回归测试**；CI 接入每周定时 `cargo-fuzz` 畸形 DNS 报文模糊测试。 |
 
 ### 🚀 快速上手
 
-1. 前往 [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载 **`RustDNS-v4.0.0-windows-x64-portable.exe`**（桌面图形版）或 **`rustdns-v4.0.0-windows-x64.exe`**（命令行版）。
-2. 双击运行，首次启动可按需选择 **简洁模式**（测速、体检、网站故障诊断、广告过滤、一键恢复）或 **专业模式**（完整代理、防火墙、WinMTR、Rhai 脚本、加密同步）。
-3. 软件默认中文，可随时点击侧边栏左下角 **`中 | EN`** 按钮或在 **偏好设置 → 外观与语言** 中即时切换中英文。
-4. 测速、诊断、体检与路由追踪均无需管理员权限；仅修改网卡 DNS、监听 53 端口或下发 WFP 防火墙规则时按需提权。
+1. 前往 [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载 **`RustDNS-v4.3.0-windows-x64-portable.exe`**（桌面便携版）或 **`rustdns-v4.3.0-windows-x64.exe`**（无头命令行版）。
+2. 双击直接运行，无需安装、无需驱动。首次启动按需选择 **简洁模式** 或 **专业模式**；默认中文，随时点击左下角 **`中 | EN`** 一键切换双语。
+3. 测速、解析诊断、健康体检、无驱动 WinMTR、Bufferbloat、PMTU、ARP 监测与 WFP 只读审计均无需管理员权限；仅修改网卡 DNS、监听 53 端口或下发 WFP 拦截规则时按需提权。
 
-### 🤝 如何向社区贡献共享模板（`rustdns-share-v1`）
+### 🤝 社区模板贡献（`rustdns-share-v1`）
 
-如果您调优出了一套好用的游戏低延迟、隐私去广告、校园网防劫持或开发者分流规则与 Rhai 钩子配置，欢迎分享给社区新手一键套用：
-
-1. 进入 **专业模式 → 平台扩展 → 模板 · 分享 · 演练**，填写标题与简介，点击 **「生成脱敏分享包」**。
-2. 核对页面生成的 **脱敏审计报告**：软件已自动剔除所有内网 Hosts（`192.168.x`、`10.x`、`*.local`、`*.lan` 等）、私有内网 DNS 预设、含 Wi-Fi SSID/网关 MAC 的自动化规则、本机用户目录路径及所有 Webhook / Bark / Server酱 / 同步密钥。
-3. 点击 **「保存 .json」** 后，任选以下两种方式投稿：
-   - **提交 Pull Request（推荐）**：将脱敏后的 `.json` 放入 [`templates/community/`](./templates/community/README.md) 目录，并在 [`templates/community/README.md`](./templates/community/README.md) 索引表中补充一行说明后提交 PR。
-   - **提交 GitHub Issue**：新建标题为 `[Template] 模板名称` 的 Issue，粘贴或附上导出的 `rustdns-share-v1` JSON 及适用场景说明。
-4. 其他用户在 **平台扩展 → 导入社区配置分享包** 中粘贴 JSON 即可先校验预览，点击导入时会自动创建本地还原点，随时可一键撤销。
-
-完整格式规范与审核清单请见 **[社区模板贡献指南](./templates/community/README.md)**。
-
-### 🔐 代码签名策略（Code signing policy）
-
-免费代码签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 签发（正在申请开源签名接入）。完整角色分工、可信构建说明、隐私承诺与第三方开源致谢请见 [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md)、[`PRIVACY.md`](./PRIVACY.md) 与 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
-
-### 📄 License
-
-MIT License © [4KAForever11](https://github.com/4KAForever11)
+1. 在 **专业模式 → 平台扩展 → 模板 · 分享 · 演练** 中点击 **「生成脱敏分享包」**，核对自动脱敏审计报告（内网 Hosts、私有预设、Wi-Fi SSID/MAC 与所有密钥均自动剔除）。
+2. 保存 `.json` 后，通过 Pull Request 提交至 [`templates/community/`](./templates/community/README.md) 或新建 `[Template] 模板名称` Issue 附上内容即可。

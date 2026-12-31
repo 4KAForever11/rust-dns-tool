@@ -20,7 +20,10 @@ import type {
 } from "../types/dns";
 import { Copyable } from "./Copyable";
 
+import { AuditPanel } from "./Firewall";
+
 interface AppsViewProps {
+  onFirewall: () => void;
   dict: Dict;
   lang: Lang;
   presets: DnsPreset[];
@@ -44,6 +47,7 @@ function formatPresetOption(p: DnsPreset): string {
 }
 
 export function AppsView({
+  onFirewall,
   dict,
   lang,
   presets,
@@ -227,6 +231,8 @@ export function AppsView({
           )}
         </div>
       </div>
+
+      <AuditPanel manage={onFirewall} />
 
       {/* 4-Cell Security Posture KPI Strip */}
       <section className="kpi-strip" aria-label="应用安防态势指标">

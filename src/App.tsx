@@ -27,6 +27,7 @@ import {
   type ToastAction,
   type ToastMessage,
 } from "./components/Toast";
+import { UpdateModal } from "./components/UpdateModal";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
 import { scorePreset } from "./lib/scoring";
@@ -62,6 +63,8 @@ import type {
   SystemEnvInfo,
   TelemetryDbStats,
   ThemeMode,
+  UpdateChannel,
+  UpdateCheckResult,
 } from "./types/dns";
 
 function readCachedTheme(): ThemeMode {
@@ -113,6 +116,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   automationEnabled: true,
   updateRouteMode: "auto",
   updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
+  updateChannel: "stable",
+  autoCheckUpdateOnStartup: true,
   proxyCoexist: {
     enabled: true,
     autoSuspendHostsOnProxy: true,
@@ -208,6 +213,8 @@ export function App() {
   const [togglingProxy, setTogglingProxy] = useState(false);
   const [recoveringProxy, setRecoveringProxy] = useState(false);
   const [hasUpdateBadge, setHasUpdateBadge] = useState(false);
+  const [updateModalResult, setUpdateModalResult] =
+    useState<UpdateCheckResult | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
@@ -931,10 +938,17 @@ export function App() {
   }, [settings.language, handleSetLanguage]);
 
   const updateGeneration = useRef(0);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const envRef = useRef(env);
+  envRef.current = env;
+
   const recordUpdate = useCallback((available: boolean) => {
     updateGeneration.current++;
     setHasUpdateBadge(available);
-    const key = "startupUpdate.4.0.0";
+    const ver = envRef.current?.appVersion || "4.3.0";
+    const ch = settingsRef.current.updateChannel || "stable";
+    const key = `startupUpdate.${ver}.${ch}`;
     localStorage.setItem(key, JSON.stringify({ available, until: Date.now() + 6 * 3600000 }));
   }, []);
 
@@ -942,28 +956,61 @@ export function App() {
     const generation = updateGeneration.current;
     const timer = window.setTimeout(async () => {
       if (generation !== updateGeneration.current) return;
-      const key = "startupUpdate.4.0.0";
+      const curSettings = settingsRef.current;
+      if (curSettings.autoCheckUpdateOnStartup === false) return;
+
+      const ver = envRef.current?.appVersion || "4.3.0";
+      const channel: UpdateChannel =
+        curSettings.updateChannel === "beta" ? "beta" : "stable";
+      const key = `startupUpdate.${ver}.${channel}`;
       const now = Date.now();
+      let cachedAvailable: boolean | null = null;
       try {
         const cache = JSON.parse(localStorage.getItem(key) || "null");
         if (cache?.until > now && cache.until <= now + 21600000) {
-          setHasUpdateBadge(cache.available === true);
-          return;
+          if (cache.available === false) {
+            setHasUpdateBadge(false);
+            return;
+          }
+          if (cache.available === true) {
+            cachedAvailable = true;
+          }
         }
       } catch { /* Replace invalid cache below. */ }
+
       try {
-        // Reserve a cooldown before I/O, even if the app closes mid-request.
-        localStorage.setItem(key, JSON.stringify({ until: now + 3600000 }));
-        const available = await api.startupUpdate();
+        if (cachedAvailable !== true) {
+          // Reserve a cooldown before I/O, even if the app closes mid-request.
+          localStorage.setItem(key, JSON.stringify({ until: now + 3600000 }));
+          const available = await api.startupUpdate();
+          if (generation !== updateGeneration.current) return;
+          if (!available) {
+            recordUpdate(false);
+            return;
+          }
+          setHasUpdateBadge(true);
+        } else {
+          setHasUpdateBadge(true);
+        }
+
+        const full = await api.checkAppUpdate(
+          curSettings.updateRouteMode,
+          curSettings.updateMirrorUrl || "https://gh-proxy.gdpicp.top/",
+          channel,
+        );
         if (generation !== updateGeneration.current) return;
-        recordUpdate(available);
-        if (available) pushToast("info", "发现 RustDNS 新版本", {
-          label: "查看更新", onClick: () => setActiveTab("about"),
-        });
+        recordUpdate(full.hasUpdate);
+        if (!full.hasUpdate) return;
+
+        const skipped = localStorage.getItem("rustdns.update.skippedVersion");
+        if (skipped === full.latestVersion) {
+          return;
+        }
+        setUpdateModalResult(full);
       } catch { /* Background failures are silent. Manual checks remain available. */ }
     }, 6000);
     return () => window.clearTimeout(timer);
-  }, [pushToast, recordUpdate]);
+  }, [recordUpdate]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1146,7 +1193,7 @@ export function App() {
           setProxyStatus(st);
         }}/>
         <Risk visible={activeTab==="risk"} admin={!!env?.isAdmin} elevate={handleElevate} tags={setRiskTags} toast={pushToast}/>
-        <Links visible={activeTab==="links"} admin={!!env?.isAdmin} elevate={handleElevate} presets={presets} adapter={currentAdapter} alert={msg=>pushToast("err",msg)} request={mtr}/>
+        <Links visible={activeTab==="links"} lang={settings.language} admin={!!env?.isAdmin} elevate={handleElevate} presets={presets} adapter={currentAdapter} alert={msg=>pushToast("err",msg)} request={mtr}/>
         <Firewall visible={activeTab==="firewall"} admin={env?.isAdmin} elevate={handleElevate}/>
         {activeTab==="trace" && <TraceView apps={appProfiles}/>}
         {activeTab==="quality" && <QualityView adapter={selectedAdapter} key={selectedAdapter}/>}
@@ -1561,6 +1608,7 @@ export function App() {
 
         {activeTab === "apps" && (
           <AppsView
+            onFirewall={() => setActiveTab("firewall")}
             dict={dict}
             lang={settings.language}
             presets={presets}
@@ -1997,6 +2045,25 @@ export function App() {
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
+      <UpdateModal
+        checkResult={setup ? null : updateModalResult}
+        lang={settings.language}
+        settings={settings}
+        onClose={() => setUpdateModalResult(null)}
+        onSkipVersion={(ver) => {
+          localStorage.setItem("rustdns.update.skippedVersion", ver);
+          setUpdateModalResult(null);
+          pushToast(
+            "info",
+            settings.language === "en"
+              ? `Skipped update prompt for v${ver}`
+              : `已跳过 v${ver} 自动更新提醒（仍可在「关于与更新」手动更新）`,
+          );
+        }}
+        onOpenSettings={() => setActiveTab("about")}
+        onToast={(kind, text) => pushToast(kind, text)}
+      />
     </div>
   );
 }

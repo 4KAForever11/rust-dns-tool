@@ -1,3 +1,4 @@
+import {LocalRules} from "./LocalRules";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Route,
   Save,
   Search,
   Shield,
@@ -69,7 +71,7 @@ interface ProxyViewProps {
   onCopied: (val: string) => void;
 }
 
-type ProxySubTab = "logs" | "routing" | "blocklist";
+type ProxySubTab = "local" | "logs" | "routing" | "blocklist";
 type LogFilterMode = "all" | "block" | "slow" | "error" | "cache";
 
 const COMMON_TRACKER_RULES = [
@@ -623,8 +625,14 @@ export function ProxyView({
             屏蔽规则
             <span className="tab-count">{draft?.blockRules.length ?? 0}</span>
           </button>
+          <button type="button" role="tab" className="tab-btn"
+            aria-selected={subTab === "local"} onClick={() => setSubTab("local")}>
+            本地覆写
+          </button>
         </div>
       </div>
+
+      {subTab === "local" && <LocalRules running={running} />}
 
       {/* Tab 1: Virtualized Live Query Log */}
       {subTab === "logs" && (
@@ -849,6 +857,17 @@ export function ProxyView({
                         </span>
 
                         <span className="proxy-log-actions">
+                          {item.latencyMs > 100 && (
+                            <button
+                              type="button"
+                              className="proxy-row-btn"
+                              title={`对慢域名 ${item.domain} 一键发起无驱动 MTR 路由追踪`}
+                              onClick={() => onTraceRoute(item.domain)}
+                            >
+                              <Route size={12} />
+                              <span>追踪</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="proxy-row-btn"
@@ -1592,8 +1611,36 @@ export function ProxyView({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="proxy-ctx-header mono">{ctxMenu.entry.domain}</div>
-          <button className="proxy-ctx-item" onClick={()=>{onTraceRoute(ctxMenu.entry.domain);setCtxMenu(null)}}>连续追踪域名</button>
-          {ctxMenu.entry.answers.filter(ip=>/^\d+(?:\.\d+){3}$/.test(ip)).map(ip=><button key={ip} className="proxy-ctx-item" onClick={()=>{onTraceRoute(ip);setCtxMenu(null)}}>追踪 {ip}</button>)}
+          <button
+            type="button"
+            className="proxy-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              onTraceRoute(ctxMenu.entry.domain);
+              setCtxMenu(null);
+            }}
+          >
+            <Route size={13} />
+            <span>一键路由追踪 (MTR) · {ctxMenu.entry.domain}</span>
+          </button>
+          {ctxMenu.entry.answers
+            .filter((ip) => /^\d+(?:\.\d+){3}$/.test(ip))
+            .slice(0, 3)
+            .map((ip) => (
+              <button
+                key={ip}
+                type="button"
+                className="proxy-ctx-item"
+                role="menuitem"
+                onClick={() => {
+                  onTraceRoute(ip);
+                  setCtxMenu(null);
+                }}
+              >
+                <Route size={13} />
+                <span className="mono">追踪目标 IP · {ip}</span>
+              </button>
+            ))}
           <button
             type="button"
             className="proxy-ctx-item"

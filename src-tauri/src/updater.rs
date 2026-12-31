@@ -263,7 +263,7 @@ fn build_http_client_for_profile(
         .map_err(|e| format!("构建更新 HTTP 客户端失败: {}", e))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 struct GithubReleaseDto {
     tag_name: String,
     name: Option<String>,
@@ -271,15 +271,50 @@ struct GithubReleaseDto {
     published_at: Option<String>,
     html_url: String,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<GithubAssetDto>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 struct GithubAssetDto {
     name: String,
     size: u64,
     browser_download_url: String,
     digest: Option<String>,
+}
+
+pub fn normalize_update_channel(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case("beta") {
+        "beta"
+    } else {
+        "stable"
+    }
+}
+
+/// Selects the highest valid semver release matching the requested channel:
+/// - `stable`: excludes `draft` and `prerelease` (or semver with pre-release tag)
+/// - `beta`: includes both stable releases and prereleases (whichever is newer)
+fn select_release_for_channel(
+    releases: &[GithubReleaseDto],
+    channel: &str,
+) -> Option<GithubReleaseDto> {
+    let allow_beta = normalize_update_channel(channel) == "beta";
+    releases
+        .iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let parsed = version(&r.tag_name).ok()?;
+            let is_pre = r.prerelease || !parsed.pre.is_empty();
+            if !allow_beta && is_pre {
+                return None;
+            }
+            Some((parsed, r.clone()))
+        })
+        .max_by(|a, b| a.0.cmp_precedence(&b.0))
+        .map(|(_, r)| r)
 }
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -325,8 +360,27 @@ fn portable_asset(release: &GithubReleaseDto) -> Option<&GithubAssetDto> {
 }
 
 // Keep the expected hash independent from the file mirror.
-async fn official_release(profile: &UpdateNetworkProfile) -> Result<GithubReleaseDto, String> {
+async fn official_release(
+    profile: &UpdateNetworkProfile,
+    channel: &str,
+) -> Result<GithubReleaseDto, String> {
     let client = build_http_client_for_profile(profile, 15)?;
+    if normalize_update_channel(channel) == "beta" {
+        let releases = client
+            .get(format!(
+                "https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=10"
+            ))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("无法获取 GitHub Beta 通道版本和校验值，请检查网络或代理：{e}"))?
+            .json::<Vec<GithubReleaseDto>>()
+            .await
+            .map_err(|e| e.to_string())?;
+        return select_release_for_channel(&releases, "beta")
+            .ok_or_else(|| "GitHub 仓库暂无可用的 Stable/Beta 发行版".into());
+    }
+
     let release = client
         .get(format!(
             "https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
@@ -370,24 +424,44 @@ async fn fetch_static_latest_manifest(
     Err(last_err)
 }
 
-// Startup never consumes the GitHub REST quota or downloads a binary.
-pub async fn startup_version(mode: &str, mirror: &str) -> Result<bool, String> {
+// Startup never downloads a binary; on Stable channel it reads static `latest.json` first
+// to avoid consuming GitHub REST quota, falling back to Releases API when Beta channel is enabled.
+pub async fn startup_version(mode: &str, mirror: &str, channel: &str) -> Result<bool, String> {
     let profile = detect_update_network_profile(mode, mirror).await;
-    let manifest = fetch_static_latest_manifest(&profile).await?;
-    Ok(is_newer_version(env!("CARGO_PKG_VERSION"), manifest.version.trim().trim_start_matches(['v', 'V'])))
+    let effective_channel = normalize_update_channel(channel);
+    if effective_channel == "beta" {
+        let release = official_release(&profile, "beta").await?;
+        return Ok(is_newer_version(
+            env!("CARGO_PKG_VERSION"),
+            release.tag_name.trim().trim_start_matches(['v', 'V']),
+        ));
+    }
+    if let Ok(manifest) = fetch_static_latest_manifest(&profile).await {
+        return Ok(is_newer_version(
+            env!("CARGO_PKG_VERSION"),
+            manifest.version.trim().trim_start_matches(['v', 'V']),
+        ));
+    }
+    let release = official_release(&profile, "stable").await?;
+    Ok(is_newer_version(
+        env!("CARGO_PKG_VERSION"),
+        release.tag_name.trim().trim_start_matches(['v', 'V']),
+    ))
 }
 
 pub async fn check_for_updates(
     route_mode: &str,
     mirror_url: &str,
+    channel: &str,
 ) -> Result<UpdateCheckResult, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let effective_channel = normalize_update_channel(channel).to_string();
     let profile = detect_update_network_profile(route_mode, mirror_url).await;
 
-    // Prefer official GitHub Releases API (provides exact portable EXE SHA-256 digest).
+    // Prefer official GitHub Releases API (provides exact portable EXE SHA-256 digest and Beta channel).
     // When GitHub API is unreachable or rate-limited (e.g. China IP), fall back to the
-    // static Tauri `latest.json` manifest accelerated via `gh-proxy.gdpicp.top`.
-    if let Ok(release) = official_release(&profile).await {
+    // static Tauri `latest.json` manifest accelerated via `gh-proxy.gdpicp.top` (Stable channel).
+    if let Ok(release) = official_release(&profile, &effective_channel).await {
         let latest_clean = release
             .tag_name
             .trim()
@@ -401,6 +475,10 @@ pub async fn check_for_updates(
             );
         }
         let best_asset = best_asset.filter(|_| has_update);
+        let is_prerelease = release.prerelease
+            || version(&release.tag_name)
+                .map(|v| !v.pre.is_empty())
+                .unwrap_or(false);
 
         let github_download_url = best_asset.map(|a| a.browser_download_url.clone());
         let resolved_download_url = github_download_url.as_ref().map(|gh_url| {
@@ -429,6 +507,8 @@ pub async fn check_for_updates(
             asset_size: best_asset.and_then(|a| if a.size > 0 { Some(a.size) } else { None }),
             github_download_url,
             resolved_download_url,
+            channel: effective_channel,
+            is_prerelease,
             network: profile,
         });
     }
@@ -474,6 +554,8 @@ pub async fn check_for_updates(
         asset_size: win_platform.and_then(|p| p.portable_size),
         github_download_url,
         resolved_download_url,
+        channel: "stable".to_string(),
+        is_prerelease: false,
         network: profile,
     })
 }
@@ -483,6 +565,7 @@ pub async fn download_update_binary<F>(
     version: &str,
     route_mode: &str,
     mirror_url: &str,
+    channel: &str,
     mut on_progress: F,
 ) -> Result<DownloadedUpdateInfo, String>
 where
@@ -490,7 +573,7 @@ where
 {
     let profile = detect_update_network_profile(route_mode, mirror_url).await;
     let _download = DOWNLOAD.try_lock().map_err(|_| "已有更新正在下载")?;
-    let release = official_release(&profile).await?;
+    let release = official_release(&profile, channel).await?;
     let asset = portable_asset(&release).ok_or("找不到带 SHA-256 的官方便携包")?;
     if asset.browser_download_url != github_download_url
         || release.tag_name.trim_start_matches(['v', 'V']) != version
@@ -790,5 +873,31 @@ mod tests {
         let parsed = parse_tauri_latest_manifest(sample).unwrap();
         assert_eq!(parsed.version, "2.3.0");
         assert!(parsed.platforms.contains_key("windows-x86_64"));
+    }
+
+    #[test]
+    fn stable_and_beta_channels_filter_prereleases_accurately() {
+        let mk = |tag: &str, pre: bool, draft: bool| GithubReleaseDto {
+            tag_name: tag.into(),
+            name: Some(tag.into()),
+            body: None,
+            published_at: None,
+            html_url: format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/tag/{tag}"),
+            draft,
+            prerelease: pre,
+            assets: vec![],
+        };
+        let list = vec![
+            mk("v4.1.0-beta.2", true, false),
+            mk("v4.1.0-beta.3", true, true), // draft must always be ignored
+            mk("v4.0.0", false, false),
+            mk("v3.6.0", false, false),
+        ];
+
+        let stable = select_release_for_channel(&list, "stable").unwrap();
+        assert_eq!(stable.tag_name, "v4.0.0");
+
+        let beta = select_release_for_channel(&list, "beta").unwrap();
+        assert_eq!(beta.tag_name, "v4.1.0-beta.2");
     }
 }

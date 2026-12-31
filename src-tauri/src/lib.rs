@@ -3,7 +3,7 @@ pub use rustdns_proxy as local_proxy;
 pub use rustdns_win::{dns_switch, hosts_manager, net_watcher, port_guard, single_instance, windows_net};
 pub mod firewall;
 mod insights;
-mod links;
+pub mod links;
 pub mod platform;
 pub mod risk;
 pub mod runtime_budget;
@@ -1041,7 +1041,12 @@ async fn detect_update_route(
 #[tauri::command]
 async fn startup_update(state: State<'_, AppState>) -> Result<bool, String> {
     let settings = state.store.load_settings();
-    updater::startup_version(&settings.update_route_mode, &settings.update_mirror_url).await
+    updater::startup_version(
+        &settings.update_route_mode,
+        &settings.update_mirror_url,
+        &settings.update_channel,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1049,11 +1054,13 @@ async fn check_app_update(
     state: State<'_, AppState>,
     route_mode: Option<String>,
     mirror_url: Option<String>,
+    channel: Option<String>,
 ) -> Result<UpdateCheckResult, String> {
     let settings = state.store.load_settings();
     let mode = route_mode.unwrap_or(settings.update_route_mode);
     let mirror = mirror_url.unwrap_or(settings.update_mirror_url);
-    updater::check_for_updates(&mode, &mirror).await
+    let ch = channel.unwrap_or(settings.update_channel);
+    updater::check_for_updates(&mode, &mirror, &ch).await
 }
 
 #[tauri::command]
@@ -1064,10 +1071,12 @@ async fn download_app_update(
     version: String,
     route_mode: Option<String>,
     mirror_url: Option<String>,
+    channel: Option<String>,
 ) -> Result<DownloadedUpdateInfo, String> {
     let settings = state.store.load_settings();
     let mode = route_mode.unwrap_or(settings.update_route_mode);
     let mirror = mirror_url.unwrap_or(settings.update_mirror_url);
+    let ch = channel.unwrap_or(settings.update_channel);
     let app_for_emit = app.clone();
 
     updater::download_update_binary(
@@ -1075,6 +1084,7 @@ async fn download_app_update(
         &version,
         &mode,
         &mirror,
+        &ch,
         move |prog| {
             let _ = app_for_emit.emit("update-download-progress", prog);
         },
@@ -1212,6 +1222,46 @@ async fn check_hosts_takeover(
 }
 
 // ── v2.2 Built-in Lightweight Local DNS Proxy (127.0.0.1:53) Commands ──
+
+#[tauri::command]
+async fn import_acrylic(path: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use windows_sys::Win32::UI::Controls::Dialogs::*;
+        let path = if let Some(p) = path { p } else {
+            let mut buf = vec![0u16; 32768];
+            let filter:Vec<_>="Acrylic Hosts (*.txt)\0*.txt\0\0".encode_utf16().collect();
+            let mut dlg:OPENFILENAMEW=unsafe { std::mem::zeroed() };
+            dlg.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;
+            dlg.lpstrFilter=filter.as_ptr();
+            dlg.lpstrFile=buf.as_mut_ptr();
+            dlg.nMaxFile=buf.len() as u32;
+            dlg.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST;
+            if unsafe { GetOpenFileNameW(&mut dlg) } == 0 { return Ok(None) }
+            String::from_utf16_lossy(&buf[..buf.iter().position(|&c|c==0).unwrap_or(buf.len())])
+        };
+        local_proxy::rule_files::import(std::path::Path::new(&path)).map(Some)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn get_local_rules(state: State<'_, AppState>) -> Result<local_proxy::local_rules::Config, String> {
+    local_proxy::local_rules::load(&state.store)
+}
+
+#[tauri::command]
+async fn save_local_rules(state: State<'_, AppState>, config: local_proxy::local_rules::Config) -> Result<(), String> {
+    let proxy = state.local_proxy.clone();
+    tauri::async_runtime::spawn_blocking(move || proxy.save_local_rules(config))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn preview_local_rules(state: State<'_, AppState>, text: String, host: String, qtype: u16) -> Result<String, String> {
+    let dir=state.store.base_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        local_proxy::local_rules::Rules::parse_at(&text,&dir)?.preview(&host, qtype)
+    }).await.map_err(|e| e.to_string())?
+}
 
 #[tauri::command]
 fn get_local_proxy_status(state: State<'_, AppState>) -> LocalProxyStatus {
@@ -2018,7 +2068,7 @@ pub fn run() {
             apply_hosts_workbench,
             restore_original_hosts_file,
             check_hosts_takeover,
-            get_local_proxy_status,
+            get_local_proxy_status, import_acrylic, get_local_rules, save_local_rules, preview_local_rules,
             check_proxy_port,
             update_local_proxy_config,
             start_local_proxy,
@@ -2051,9 +2101,23 @@ pub fn run() {
             suspend_hosts_for_proxy,
             resume_hosts_after_proxy,
             inspect_process_info,
-            links::boost, links::hop_batch, links::link_check, links::load_test, links::stack, links::gateway,
+            links::boost,
+            links::netdiag_focus_presets,
+            links::netdiag_focus_status,
+            links::netdiag_focus_start,
+            links::netdiag_focus_stop,
+            links::hop_batch,
+            links::link_check,
+            links::load_test,
+            links::cancel_load_test,
+            links::stack,
+            links::gateway,
+            links::arp_check,
+            links::arp_trust,
+            links::arp_reset,
+            links::arp_set_watching,
             risk::risk_set, risk::risk_view, risk::risk_sync,
-            firewall::fw_scan, firewall::fw_rule, firewall::fw_reset,
+            firewall::fw_scan, firewall::fw_strict, firewall::fw_rule, firewall::fw_reset,
             insights::trace_path, insights::quality,
             platform::platform_hooks_get,
             platform::platform_hooks_save,
@@ -2082,6 +2146,7 @@ pub fn run() {
         .expect("error while building RustDNS application")
         .run(|app_handle, event| {
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
+                links::shutdown_on_exit();
                 windows_net::cleanup_automation_notify_icon();
                 app_handle.state::<AppState>().safe_apply.rollback_unconfirmed_on_exit();
                 app_handle.state::<AppState>().local_proxy.restore_sync_on_exit();

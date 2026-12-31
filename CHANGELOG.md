@@ -1,5 +1,40 @@
 # Changelog / 更新日志
 
+## [v4.3.0] — 2027-01-01
+
+### 🌐 English Summary — Acrylic Local Rules, Independent `rustdns-wfp` & `rustdns-netdiag` Crates, Game/Meeting Focus Mode, 6s Startup Auto-Update Modal & Stable/Beta Channels
+
+- **1. Acrylic-Grade Local DNS Overrides (`crates/rustdns-proxy/src/local_rules.rs`, `LocalRules.tsx`)**:
+  - Added full wildcard (`127.0.0.1 *.test`, `::1 *.dev.local`), regex (`NX /^ads?\.example\.org$/`), and `CNAME` rewrite rules with strict precedence (**Exact > Wildcard > Regex > System Hosts > Upstream**).
+  - Lock-free `ArcSwap` hot reload (instant apply without restarting the proxy), live rule draft preview tester, and one-click drag-and-drop **`AcrylicHosts.txt` importer**.
+- **2. Independent User-Mode WFP Firewall Crate (`crates/rustdns-wfp`, `firewall.rs`, `Firewall.tsx`, `AppsView.tsx`)**:
+  - Decoupled Windows Filtering Platform & offline GeoIP/ASN into its own independent crate (`crates/rustdns-wfp`) enforcing **`FWPM_SESSION_FLAG_DYNAMIC`** so Windows kernel auto-revokes all rules on exit or crash (verified by `examples/wfp_recovery.rs`).
+  - Added embedded GeoIP/ASN outbound audit synced into **App Profiles**, single-app **Kill Switch**, complement-range **bare-IP outbound blocking**, and **unsigned new-app outbound alerts**.
+- **3. Independent Driverless Network Diagnostics Crate (`crates/rustdns-netdiag`, `links.rs`, `Links.tsx`, `ProxyView.tsx`)**:
+  - **Driverless WinMTR & Binary-Search PMTU**: Pure Rust Win32 `IcmpSendEcho2` continuous traceroute (zero Npcap) sharing Firewall's single lazy releasable GeoIP/ASN cache (eliminating permanent MMDB memory leaks), Markdown report copy, and **right-click / slow-row 1-click MTR launch** directly from Local Proxy live logs; DF-bit PMTU probe now binary-searches exact path MTU on `IP_PACKET_TOO_BIG` (e.g., PPPoE `1492 B`).
+  - **Process-Aware Game & Meeting Focus Mode**: Curated one-click **Competitive Gaming** and **Video Meeting Focus** presets; automatically activates `StrictRace` fastest-IP selection and **suppresses background OS/driver updater & telemetry domains** (intranet and whitelisted game/meeting domains are always immune) with live Accelerated / Suppressed / Deferred counters; 100% auto-reverts on process exit or shutdown.
+  - **Bufferbloat & Native Win32 `SendARP` Gateway Guard**: Unloaded-vs-loaded latency inflation test (`A+`–`F`, P50/P95, throughput Mbps, cancellable) and native Win32 `SendARP` LAN gateway MAC jump detector with jump history and explicit **Trust New MAC** baseline pinning.
+- **4. 6-Second Startup Auto-Update Popup & Stable/Beta Dual Channels (`UpdateModal.tsx`, `AboutView.tsx`, `updater.rs`)**:
+  - Launches a lightweight background update check **6 seconds after app startup** (configurable toggle in About); when a newer version is available, displays a bilingual update modal with release notes, smart route detection (System Proxy / TUN / China `gh-proxy.gdpicp.top` mirror / Direct), streaming download + SHA-256 verification bar, and a **1-click "Download & Restart"** button (plus Skip Version & Remind Later).
+  - Added **Stable / Beta dual update channel** selector with semver prerelease filtering and unit tests.
+- **5. Engineering Discipline, Resource Budget & Fuzzing CI**:
+  - Registered `netdiag` as a tracked on-demand module in Settings → **Resource Budget** (measured cold/idle **10.1 MB private / 3.6 MB WS** after trim, well under the `< 30 MB` redline).
+  - Added scheduled weekly **`cargo-fuzz` DNS packet parser CI** (`.github/workflows/dns-parser-fuzz.yml`).
+  - Expanded workspace verification to **130 automated tests + 5 integration & crash self-healing regression tests** (`scripts/verify-regression.ps1`).
+
+### 🇨🇳 简体中文说明 — Acrylic 本地覆写、独立 `rustdns-wfp` / `rustdns-netdiag` 双 Crate、游戏专注压制、启动 6 秒自动更新弹窗与双通道
+
+- **1. Acrylic 级本地 DNS 覆写**（`local_rules.rs`、`LocalRules.tsx`）：支持通配符（`127.0.0.1 *.test`、`::1 *.dev.local`）、正则拦截（`NX /^ads?\.example\.org$/`）与 `CNAME` 重写，严格按「精确 > 通配符 > 正则 > 系统 Hosts > 上游」匹配；支持 `ArcSwap` 无锁热加载、草稿即时测试与 **`AcrylicHosts.txt` 一键/拖拽导入**。
+- **2. 独立 WFP 用户态进程防火墙 Crate**（`crates/rustdns-wfp`、`Firewall.tsx`、`AppsView.tsx`）：与代理彻底解耦，强制 `FWPM_SESSION_FLAG_DYNAMIC`（崩溃/强杀内核秒级回收规则，附带独立崩溃自愈验证程序 `wfp_recovery.rs`）；提供只读 GeoIP/ASN 外联审计（联动「应用画像」）、单进程一键断网、未走 DNS 的裸 IP 出站拦截及未签名新程序联网提示。
+- **3. 独立无驱动链路诊断 Crate**（`crates/rustdns-netdiag`、`Links.tsx`、`ProxyView.tsx`）：
+  - **纯 Rust 无驱动 WinMTR 与二分法 PMTU**：基于 Win32 `IcmpSendEcho2` 免 Npcap 实时逐跳追踪，复用防火墙单一可回收 GeoIP/ASN 索引消除内存常驻泄漏；支持一键复制 Markdown 报告及在本地代理实时日志**右键慢域名 / 点击行内「追踪」**一键跳转；PMTU 遇分片要求自动二分定位实际有效 MTU（如 PPPoE `1492 B`）。
+  - **进程感知游戏 / 会议专注模式**：内置「竞技游戏加速」「视频会议专注」一键预设，检测到目标进程自动切 `StrictRace` 最速 IP 优选并**瞬时压制系统/驱动后台更新与遥测域名**（白名单与内网永久豁免），实时展示加速/压制/延后计数，进程退出自动无痕还原。
+  - **Bufferbloat 与 Win32 `SendARP` 网关守护**：空载 vs 满载延迟膨胀（`A+`~`F`、P50/P95、下行 Mbps、可随时取消）与原生 `SendARP` 网关 MAC 跳变监测（含历史记录与「确认并信任新 MAC」基线锁定）。
+- **4. 启动 6 秒自动检测更新弹窗与 Stable/Beta 双通道**（`UpdateModal.tsx`、`AboutView.tsx`、`updater.rs`）：打开软件 **6 秒后自动静默检测新版本**（可在「关于与更新」随时开关），发现更新自动弹窗展示更新说明、智能下载线路（系统代理 / TUN / `gh-proxy.gdpicp.top` 加速站 / GitHub 直连）、官方 SHA-256 校验进度条以及一键 **「下载更新并重启」** 按钮（支持跳过此版本与稍后提醒）；新增 **Stable 正式版 / Beta 预览通道** 切换。
+- **5. 工程规范与回归加固**：将 `netdiag` 接入设置页实时资源预算监控（释放空闲缓存后实测私有内存 `10.1 MB` / 工作集 `3.6 MB`）；新增每周定时 **`cargo-fuzz` 畸形 DNS 报文模糊测试 CI**；全工作区通过 **130 项单元测试 + 5 项断网/自愈回归测试** 及实机 `taskkill /F` 破坏性恢复验证。
+
+---
+
 ## [v4.0.0] — 2026-12-30
 
 ### 🌐 English Summary — Driverless Windows Network Hub, WFP App Firewall, WinMTR, Behavior Risk, Rhai Hooks, E2EE Sync & Bilingual UX

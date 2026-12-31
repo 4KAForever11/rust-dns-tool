@@ -15,6 +15,7 @@ import type {
   AppSettings,
   DownloadedUpdateInfo,
   SystemEnvInfo,
+  UpdateChannel,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
   UpdateNetworkProfile,
@@ -157,9 +158,11 @@ export function AboutView({
     setCheckError(null);
     setDownloaded(null);
     try {
+      const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
       const res = await api.checkAppUpdate(
         settings.updateRouteMode,
-        cleanMirror
+        cleanMirror,
+        channel
       );
       setCheckResult(res);
       setNetProfile(res.network);
@@ -190,11 +193,13 @@ export function AboutView({
       stage: "downloading",
     });
     try {
+      const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
       const info = await api.downloadAppUpdate(
         checkResult.githubDownloadUrl,
         checkResult.latestVersion,
         settings.updateRouteMode,
-        cleanMirror
+        cleanMirror,
+        channel
       );
       setDownloaded(info);
       onToast("ok", `新版本 v${info.version} 下载校验完成`);
@@ -222,8 +227,46 @@ export function AboutView({
     }
   };
 
+  const handleDownloadAndRestart = async () => {
+    if (!checkResult?.githubDownloadUrl) return;
+    const cleanMirror = normalizeMirror(mirrorInput);
+    if (!cleanMirror) return;
+    setDownloading(true);
+    setProgress({
+      downloadedBytes: 0,
+      totalBytes: checkResult.assetSize,
+      percent: 0,
+      routeUsed: netProfile?.chosenRouteLabel ?? "",
+      stage: "downloading",
+    });
+    try {
+      const channel: UpdateChannel = settings.updateChannel === "beta" ? "beta" : "stable";
+      const info = await api.downloadAppUpdate(
+        checkResult.githubDownloadUrl,
+        checkResult.latestVersion,
+        settings.updateRouteMode,
+        cleanMirror,
+        channel
+      );
+      setDownloaded(info);
+      setDownloading(false);
+      setInstalling(true);
+      const outcome = await api.installAppUpdate(info.filePath);
+      if (outcome.ok) {
+        onToast("ok", outcome.message);
+      } else {
+        onToast("err", outcome.message);
+      }
+    } catch (e) {
+      onToast("err", `下载更新并重启失败：${String(e)}`);
+    } finally {
+      setDownloading(false);
+      setInstalling(false);
+    }
+  };
+
   const repoUrl = env?.repoUrl || REPO_HOME_URL;
-  const appVer = env?.appVersion || "3.6.0";
+  const appVer = env?.appVersion || "4.3.0";
 
   return (
     <div className="sheet-inner">
@@ -307,6 +350,55 @@ export function AboutView({
               )}
               <span>{checking ? "正在检查…" : "检查更新"}</span>
             </button>
+          </div>
+
+          {/* Auto Check On Startup (6s delay + modal) */}
+          <div className="switch-row" style={{ marginBottom: 4 }}>
+            <div>
+              <div className="switch-label">启动 6 秒后自动检查更新并弹窗提醒</div>
+              <div className="panel-sub">
+                发现新版本时自动弹出更新窗口，支持一键下载校验并重启替换。
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="toggle"
+              aria-checked={settings.autoCheckUpdateOnStartup !== false}
+              onClick={() =>
+                onUpdateSettings({
+                  autoCheckUpdateOnStartup:
+                    settings.autoCheckUpdateOnStartup === false,
+                })
+              }
+            />
+          </div>
+
+          {/* Update Channel Selector (Stable / Beta) */}
+          <div className="field">
+            <label>更新通道</label>
+            <div className="route-seg" role="radiogroup" aria-label="发布通道选择">
+              <button
+                type="button"
+                disabled={busy}
+                role="radio"
+                aria-checked={(settings.updateChannel ?? "stable") === "stable"}
+                className={(settings.updateChannel ?? "stable") === "stable" ? "active" : undefined}
+                onClick={() => onUpdateSettings({ updateChannel: "stable" })}
+              >
+                Stable 正式版
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                role="radio"
+                aria-checked={settings.updateChannel === "beta"}
+                className={settings.updateChannel === "beta" ? "active" : undefined}
+                onClick={() => onUpdateSettings({ updateChannel: "beta" })}
+              >
+                Beta 预览通道
+              </button>
+            </div>
           </div>
 
           {/* Update Route Mode Selector */}
@@ -456,6 +548,9 @@ export function AboutView({
                       <strong>
                         发现新版本 v{checkResult.latestVersion}
                       </strong>
+                      {checkResult.isPrerelease && (
+                        <span className="pill pill-warning mono">Beta</span>
+                      )}
                       {checkResult.assetSize && (
                         <span className="pill pill-neutral mono num">
                           {formatBytes(checkResult.assetSize)}
@@ -536,21 +631,32 @@ export function AboutView({
                     <span className="mono panel-sub">
                       {checkResult.assetName ?? "Windows x64 Portable EXE"}
                     </span>
-                    <button
-                      type="button"
-                      className={`btn ${
-                        checkResult.hasUpdate ? "btn-primary" : ""
-                      }`}
-                      disabled={downloading}
-                      onClick={() => void handleDownloadUpdate()}
-                    >
-                      <Download size={13} />
-                      <span>
-                        {checkResult.hasUpdate
-                          ? `下载 v${checkResult.latestVersion} 更新包`
-                          : "重新下载当前版本"}
-                      </span>
-                    </button>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={downloading || installing}
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        <Download size={13} />
+                        <span>仅下载校验</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={downloading || installing}
+                        onClick={() => void handleDownloadAndRestart()}
+                      >
+                        <RotateCcw size={13} />
+                        <span>
+                          {installing
+                            ? "正在替换重启…"
+                            : downloading
+                              ? "正在下载…"
+                              : `下载 v${checkResult.latestVersion} 并重启`}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )
               )}

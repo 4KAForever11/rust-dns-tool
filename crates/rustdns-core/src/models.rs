@@ -371,6 +371,10 @@ fn default_update_mirror_url() -> String {
     "https://gh-proxy.gdpicp.top/".to_string()
 }
 
+fn default_update_channel() -> String {
+    "stable".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyCoexistConfig {
@@ -476,6 +480,10 @@ pub struct AppSettings {
     pub update_route_mode: String,
     #[serde(default = "default_update_mirror_url")]
     pub update_mirror_url: String,
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
+    #[serde(default = "default_true")]
+    pub auto_check_update_on_startup: bool,
     #[serde(default)]
     pub proxy_coexist: ProxyCoexistConfig,
 }
@@ -495,6 +503,8 @@ impl Default for AppSettings {
             automation_enabled: true,
             update_route_mode: default_update_route_mode(),
             update_mirror_url: default_update_mirror_url(),
+            update_channel: default_update_channel(),
+            auto_check_update_on_startup: true,
             proxy_coexist: ProxyCoexistConfig::default(),
         }
     }
@@ -633,6 +643,10 @@ pub struct UpdateCheckResult {
     pub asset_size: Option<u64>,
     pub github_download_url: Option<String>,
     pub resolved_download_url: Option<String>,
+    #[serde(default = "default_update_channel")]
+    pub channel: String,
+    #[serde(default)]
+    pub is_prerelease: bool,
     pub network: UpdateNetworkProfile,
 }
 

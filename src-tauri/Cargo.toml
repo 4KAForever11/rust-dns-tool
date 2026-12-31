@@ -19,6 +19,8 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+rustdns-wfp = { path = "../crates/rustdns-wfp" }
+rustdns-netdiag = { path = "../crates/rustdns-netdiag" }
 rustdns-core.workspace = true
 rustdns-win.workspace = true
 rustdns-proxy.workspace = true
@@ -37,6 +39,6 @@ chrono.workspace = true
 rand.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_NetworkManagement_WindowsFilteringPlatform", "Win32_System_Rpc", "Win32_System_IO", "Win32_System_ProcessStatus"] }
+windows-sys = { workspace = true, features = ["Win32_UI_Controls_Dialogs", "Win32_System_IO", "Win32_System_ProcessStatus"] }
 maxminddb = "0.24"
 flate2 = "1"

@@ -44,6 +44,7 @@ import type {
   SystemEnvInfo,
   TelemetryDbStats,
   TelemetryPrivacyConfig,
+  UpdateChannel,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
   UpdateNetworkProfile,
@@ -562,6 +563,8 @@ let previewSettings: AppSettings = {
   automationEnabled: true,
   updateRouteMode: "auto",
   updateMirrorUrl: "https://gh-proxy.gdpicp.top/",
+  updateChannel: "stable",
+  autoCheckUpdateOnStartup: true,
   proxyCoexist: {
     enabled: true,
     autoSuspendHostsOnProxy: true,
@@ -1099,30 +1102,34 @@ export const api = {
 
   async checkAppUpdate(
     routeMode?: UpdateRouteMode,
-    mirrorUrl?: string
+    mirrorUrl?: string,
+    channel?: UpdateChannel
   ): Promise<UpdateCheckResult> {
     if (isTauriRuntime()) {
       return tauriInvoke("check_app_update", {
         routeMode: routeMode ?? null,
         mirrorUrl: mirrorUrl ?? null,
+        channel: channel ?? null,
       });
     }
     const network = await this.detectUpdateRoute(routeMode, mirrorUrl);
     return {
-      currentVersion: "2.0.0",
-      latestVersion: "2.0.0",
+      currentVersion: "4.3.0",
+      latestVersion: "4.3.0",
       hasUpdate: false,
-      releaseName: "RustDNS v2.0.0",
+      releaseName: "RustDNS v4.3.0",
       releaseNotes:
-        "- 原生 Win32 SetInterfaceDnsSettings 零黑窗原子写入与快照回滚\n- 网络环境感知与规则自动切换 (Auto-Profile)\n- 智能路由在线更新中心（支持系统代理 / TUN / gh-proxy 加速站）",
+        "- 独立 rustdns-netdiag 与 rustdns-wfp 引擎、Acrylic 泛域名/正则本地覆写\n- 无驱动 WinMTR / 游戏与会议专注模式 / Bufferbloat / Win32 SendARP 网关监测\n- 启动 6 秒自动检查更新弹窗（支持一键下载更新并重启）与 Stable/Beta 双通道",
       publishedAt: new Date().toISOString(),
       htmlUrl: "https://github.com/4KAForever11/rust-dns-tool/releases",
-      assetName: "RustDNS-v2.0.0-windows-x64-portable.exe",
-      assetSize: 8011776,
+      assetName: "RustDNS-v4.3.0-windows-x64-portable.exe",
+      assetSize: 27900000,
       githubDownloadUrl:
-        "https://github.com/4KAForever11/rust-dns-tool/releases/download/v2.0.0/RustDNS-v2.0.0-windows-x64-portable.exe",
+        "https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.3.0/RustDNS-v4.3.0-windows-x64-portable.exe",
       resolvedDownloadUrl:
-        "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/v2.0.0/RustDNS-v2.0.0-windows-x64-portable.exe",
+        "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.3.0/RustDNS-v4.3.0-windows-x64-portable.exe",
+      channel: channel ?? "stable",
+      isPrerelease: false,
       network,
     };
   },
@@ -1131,7 +1138,8 @@ export const api = {
     githubDownloadUrl: string,
     version: string,
     routeMode?: UpdateRouteMode,
-    mirrorUrl?: string
+    mirrorUrl?: string,
+    channel?: UpdateChannel
   ): Promise<DownloadedUpdateInfo> {
     if (isTauriRuntime()) {
       return tauriInvoke("download_app_update", {
@@ -1139,6 +1147,7 @@ export const api = {
         version,
         routeMode: routeMode ?? null,
         mirrorUrl: mirrorUrl ?? null,
+        channel: channel ?? null,
       });
     }
     return {

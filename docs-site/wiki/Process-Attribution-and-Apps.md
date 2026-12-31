@@ -9,6 +9,7 @@
 - **Dual-Path Attribution**: Combines Windows ETW (`Microsoft-Windows-DNS-Client` events `3006/3008/3018/3020`) with Win32 UDP/TCP socket table correlation and Authenticode signature inspection to identify the exact originating executable (Chrome, Edge, Steam, VS Code, etc.) instead of generic `svchost.exe`.
 - **Accurate Separation & Reliability**: Separates measured local proxy queries from observed ETW/system-proxy events (no synthetic placeholder latency), displays High/Medium/Low attribution confidence badges, marks newly observed domains with `NEW`, and provides a per-app network timeline.
 - **Per-App Policies**: Toggle ad/tracker blocking, prefer fastest-IP SpeedPick, whitelist from Anti-Leak strict lock, or assign a dedicated upstream resolver per executable.
+- **Live GeoIP + ASN Outbound Audit (New in v4.3.0)**: Integrates read-only TCP endpoint telemetry directly from `crates/rustdns-wfp`, displaying each process's active external IP, Country, and `ASxxxx` operator without requiring admin elevation or the local DNS proxy.
 
 ---
 
@@ -41,6 +42,9 @@ RustDNS 按 `(PID, 进程创建时间)` 缓存每个识别到的应用元信息�
 - **程序名称、产品名称与厂商**：调用 `QueryFullProcessImageNameW` 与 `GetFileVersionInfoW` 提取。
 - **真实数字签名验证**：先使用 `WinVerifyTrust` 验证内嵌 Authenticode 签名；对于 Windows 系统原生二进制文件（如 `powershell.exe`、`svchost.exe`，签名存放在系统 `.cat` 目录文件中），自动回退调用 `CryptCATAdmin*` + `WTD_CHOICE_CATALOG` 验证，准确识别 `Microsoft Windows` 官方签名与未签名第三方程序。
 - **程序图标提取**：通过 `ExtractIconExW` 自动提取高清晰度图标展示在「应用画像」列表中。
+- **GeoIP / ASN 外联端点审计联动（v4.3.0 新增）**：无需启动本地代理或管理员提权，开启 [进程防火墙](Platform-Firewall-Links-and-Risk) 的只读审计后，在「应用画像」页即可直接查看各程序当前连接的远程 IP、国家代码与 `ASxxxx` 运营商归属，一键识别隐藏裸 IP 外联。
+
+![独立 WFP 进程防火墙与离线 GeoIP/ASN 外联审计](images/firewall.png)
 
 ---
 

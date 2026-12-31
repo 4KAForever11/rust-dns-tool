@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ShieldCheck, ShieldOff, Radio } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -38,15 +38,108 @@ function read(): Options {
 const countryNames = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 const country = (v: string | null) =>
   v && /^[A-Z]{2}$/.test(v) ? countryNames.of(v) + " · " + v : "未知地区";
+type Snapshot = {
+  rows: Row[];
+  strict: string[];
+  proxyRunning: boolean;
+  warning: string;
+};
+type Audit = { rows: Row[]; proxyRunning: boolean; error: string };
+let audit: Audit | null = null;
+const listeners = new Set<() => void>();
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+function endpoint(row: Row) {
+  return row.ip.includes(":")
+    ? "[" + row.ip + "]:" + row.port
+    : row.ip + ":" + row.port;
+}
+export function AuditPanel({ manage }: { manage: () => void }) {
+  const data = useSyncExternalStore(subscribe, () => audit);
+  const [filter, setFilter] = useState("");
+  const rows =
+    data?.rows.filter((r) =>
+      [r.path, r.pid, r.domain, r.ip, r.org, r.asn, country(r.country)]
+        .join(" ")
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+    ) || [];
+  return (
+    <section className="fw panel fw-audit" aria-label="外联审计">
+      <div className="fw-line">
+        <h2>外联审计 {data ? "· " + rows.length + " 个 TCP 端点" : ""}</h2>
+        {data && (
+          <input
+            type="search"
+            aria-label="筛选外联审计"
+            placeholder="按程序、地址或运营商筛选"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        )}
+        <button className="btn" onClick={manage}>
+          {data ? "管理防火墙" : "前往开启只读审计"}
+        </button>
+      </div>
+      {!data ? (
+        <small>
+          无需启动 DNS 代理。开启后可在本机查看各程序连接的国家、ASN 和运营商。
+        </small>
+      ) : data.error ? (
+        <small role="alert">{data.error}</small>
+      ) : !rows.length ? (
+        <small>暂无匹配的 TCP 连接</small>
+      ) : (
+        <div className="fw-endpoints">
+          {rows.map((r) => (
+            <div
+              className="fw-item fw-grid"
+              key={[r.instance, r.ip, r.port].join("/")}
+            >
+              <div title={r.path}>
+                <strong>{name(r.path)}</strong>
+                <small>
+                  PID {r.pid} · {r.signed ? "签名有效" : "未验证签名"}
+                </small>
+              </div>
+              <div>
+                {endpoint(r)}
+                <small>
+                  {r.domain ||
+                    (data.proxyRunning ? "未匹配本程序 DNS" : "DNS 代理未启动")}
+                </small>
+              </div>
+              <div>
+                {country(r.country)}
+                <small>
+                  {r.asn ? "AS" + r.asn + " " + r.org : "未知运营商"}
+                </small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 export function Firewall({
   visible,
-  admin,
+  admin: elevated,
   elevate,
 }: {
   visible: boolean;
   admin: boolean | undefined;
   elevate: () => void;
 }) {
+  const [enforce, setEnforce] = useState(false);
+  const admin = !!elevated && enforce;
+  const [strict, setStrict] = useState<string[]>([]);
+  const [proxyRunning, setProxyRunning] = useState(false);
+  const [warning, setWarning] = useState("");
   const [options, setOptions] = useState(read);
   const [active, setActive] = useState<Record<string, number>>({});
   const [rows, setRows] = useState<Row[]>([]);
@@ -63,8 +156,12 @@ export function Firewall({
   const [stamp, setStamp] = useState("");
   const [limit, setLimit] = useState(50);
   const restored = useRef(false);
-  const scanning = useRef<Promise<Row[]> | null>(null);
+  const scanning = useRef<Promise<Snapshot> | null>(null);
   const { enabled, ask, rules, allowed } = options;
+  useEffect(() => {
+    audit = enabled ? { rows, proxyRunning, error: scanError } : null;
+    listeners.forEach((fn) => fn());
+  }, [enabled, rows, proxyRunning, scanError]);
   function save(change: Partial<Options>) {
     const next = { ...options, ...change };
     localStorage.setItem(key, JSON.stringify(next));
@@ -106,10 +203,15 @@ export function Firewall({
       timer: number;
     async function scan() {
       try {
-        const job = invoke<Row[]>("fw_scan");
+        const job = invoke<Snapshot>("fw_scan");
         scanning.current = job;
-        const results = await job;
+        const snapshot = await job;
         if (!live) return;
+        const results = snapshot.rows;
+        setStrict(snapshot.strict);
+        setProxyRunning(snapshot.proxyRunning);
+        if (!snapshot.proxyRunning) setDirect(false);
+        setWarning(snapshot.warning);
         setRows(results);
         setStamp(new Date().toLocaleTimeString());
         setScanError("");
@@ -139,11 +241,49 @@ export function Firewall({
       window.clearTimeout(timer);
     };
   }, [enabled]);
-  async function stop() {
-    save({ enabled: false });
-    restored.current = false;
+  function changeMode() {
+    if (admin) {
+      void run(release);
+      return;
+    }
+    if (
+      rules.length &&
+      !window.confirm(
+        "启用本次拦截将恢复 " + rules.length + " 条已保存规则，是否继续？",
+      )
+    )
+      return;
+    setEnforce(true);
+  }
+  function toggleStrict(path: string, add: boolean) {
+    if (
+      add &&
+      (!admin ||
+        !proxyRunning ||
+        !window.confirm(
+          "对 " +
+            path +
+            " 开启本次裸 IP 拦截？仅放行该路径近 10 分钟在本地代理解析的目标与 127.0.0.1、::1。未能归因、缓存及自带解析器的连接可能全部被拦截。新解析约 2 秒后生效，可能需要重试。",
+        ))
+    )
+      return;
+    void run(async () => {
+      await scanning.current?.catch(() => {});
+      setStrict(await invoke<string[]>("fw_strict", { path, add }));
+    });
+  }
+  async function release() {
     await scanning.current?.catch(() => {});
     await invoke("fw_reset");
+    restored.current = false;
+    setEnforce(false);
+    setStrict([]);
+    setActive({});
+    setWarning("");
+  }
+  async function stop() {
+    await release();
+    save({ enabled: false });
     setRows([]);
     setPending([]);
     setOnce([]);
@@ -159,7 +299,7 @@ export function Firewall({
           r.path +
           " 访问 " +
           targetName(r.target) +
-          "？规则将保存，下次启用防火墙时自动恢复。",
+          "？规则将保存，下次手动启用拦截时恢复。",
       )
     )
       return;
@@ -194,7 +334,9 @@ export function Firewall({
         !once.includes(r.instance) &&
         !rules.some(
           (t) =>
-            t.target === "*" && t.path.toLowerCase() === r.path.toLowerCase(),
+            id(t) in active &&
+            t.target === "*" &&
+            t.path.toLowerCase() === r.path.toLowerCase(),
         ),
     );
   const matches = rows.filter(
@@ -219,9 +361,10 @@ export function Firewall({
             <strong>首次发现联网 · 未验证签名</strong>
             <div>{prompt.path}</div>
             <small>
-              PID {prompt.pid} → {prompt.ip} · {country(prompt.country)}
+              PID {prompt.pid} → {endpoint(prompt)} · {country(prompt.country)}{" "}
+              {prompt.asn ? "AS" + prompt.asn + " " + prompt.org : ""}
               <br />
-              已观察到连接，禁止后限制后续出站。
+              已观察到连接。允许会关闭相应提醒，断网会限制该路径的后续出站。
             </small>
             <div className="fw-line">
               <button
@@ -242,10 +385,14 @@ export function Firewall({
                 className="btn btn-danger"
                 disabled={busy}
                 onClick={() =>
-                  admin ? apply({ path: prompt.path, target: "*" }) : elevate()
+                  admin
+                    ? apply({ path: prompt.path, target: "*" })
+                    : elevated
+                      ? changeMode()
+                      : elevate()
                 }
               >
-                {admin ? "永久禁止" : "提权后管理"}
+                {admin ? "禁止联网" : elevated ? "启用本次拦截" : "提权后管理"}
               </button>
             </div>
             {message && <small>{message}</small>}
@@ -256,26 +403,32 @@ export function Firewall({
         <div className="sheet-inner fw">
           <header className="fw-line">
             <h1>进程防火墙</h1>
+            {enabled && elevated && (
+              <button className="btn" disabled={busy} onClick={changeMode}>
+                {admin ? "切回只读审计" : "启用本次拦截"}
+              </button>
+            )}
             <button
               className="btn btn-primary"
-              disabled={busy || admin === undefined}
+              disabled={busy || elevated === undefined}
               onClick={() =>
                 enabled ? void run(stop) : save({ enabled: true })
               }
             >
               {enabled ? <ShieldOff size={16} /> : <ShieldCheck size={16} />}
-              {enabled ? "关闭并释放规则" : "开启监测"}
+              {enabled ? "关闭并释放规则" : "开启只读审计"}
             </button>
           </header>
           <section className="panel">
             <div className="fw-line">
               <strong>
                 <Radio size={15} />{" "}
-                {enabled ? (admin ? "防火墙已开启" : "只读监测") : "未开启"}
+                {enabled ? (admin ? "防火墙已开启" : "只读审计") : "未开启"}
               </strong>
               <span>
-                {rows.length} 个 TCP 端点　·　{Object.keys(active).length}{" "}
-                条生效规则 {enabled && stamp && " · " + stamp}
+                {rows.length} 个 TCP 端点　·　
+                {Object.keys(active).length + strict.length} 条生效规则{" "}
+                {enabled && stamp && " · " + stamp}
               </span>
               <label>
                 <input
@@ -289,9 +442,9 @@ export function Firewall({
             </div>
             <small>
               按完整 EXE 路径限制 IPv4 / IPv6
-              出站。退出程序或关闭防火墙会释放动态规则，已保存规则在管理员模式开启时重新应用。
+              出站。启动后默认只读，手动启用拦截才恢复已保存规则。切回只读、关闭或退出都会释放动态规则。
             </small>
-            {!admin && (
+            {!elevated && (
               <div className="fw-line">
                 <span>普通权限可查看连接，拦截需要管理员权限。</span>
                 <button className="btn" onClick={elevate}>
@@ -299,6 +452,7 @@ export function Firewall({
                 </button>
               </div>
             )}
+            {warning && <div role="alert">{warning}</div>}
             {busy && <small>正在更新规则，请稍候…</small>}
             {(scanError || message) && (
               <div role="alert">{scanError || message}</div>
@@ -351,6 +505,21 @@ export function Firewall({
               * 表示整程序断网，也可填单个 IP、两位国家代码或 AS 编号。单条最多
               4096 个网段，超过时整条不生效。
             </small>
+            {strict.map((path) => (
+              <div className="fw-line fw-item" key={path}>
+                <div>
+                  <strong>{name(path)} · 本次拦截裸 IP</strong>
+                  <small>{path}</small>
+                </div>
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => toggleStrict(path, false)}
+                >
+                  解除裸 IP 拦截
+                </button>
+              </div>
+            ))}
             {rules.map((r) => (
               <div className="fw-line fw-item" key={id(r)}>
                 <div>
@@ -402,6 +571,7 @@ export function Firewall({
                 <input
                   type="checkbox"
                   checked={direct}
+                  disabled={!proxyRunning}
                   onChange={() => setDirect(!direct)}
                 />{" "}
                 疑似直连
@@ -417,9 +587,11 @@ export function Firewall({
             </div>
             <small>
               每 2.5 秒读取 TCP 连接快照，短连接和 UDP
-              可能不可见。疑似直连表示近 10 分钟未匹配到本地 DNS
+              可能不可见。疑似直连表示近 10 分钟未匹配到同路径程序的本地 DNS
               代理记录，缓存、TUN
-              和其他解析器都可能影响判断。首次提示在发现连接后出现。
+              和其他解析器都可能影响判断。首次提示在发现连接后出现。裸 IP
+              拦截需本地代理，按最近 2000 条记录核对，每 2
+              秒刷新，停止代理后自动解除。
             </small>
             {!matches.length && (
               <p>
@@ -443,7 +615,9 @@ export function Firewall({
                 </div>
                 <div>
                   {r.ip} · {r.port}
-                  <small>{r.domain || "疑似直连"}</small>
+                  <small>
+                    {r.domain || (proxyRunning ? "疑似直连" : "DNS 代理未启动")}
+                  </small>
                 </div>
                 <div>
                   {country(r.country)}
@@ -464,6 +638,18 @@ export function Firewall({
                   >
                     断网
                   </button>
+                  {admin &&
+                    !strict.some(
+                      (p) => p.toLowerCase() === r.path.toLowerCase(),
+                    ) && (
+                      <button
+                        className="btn"
+                        disabled={busy || !proxyRunning}
+                        onClick={() => toggleStrict(r.path, true)}
+                      >
+                        拦截裸 IP
+                      </button>
+                    )}
                   {!r.domain && (
                     <button
                       className="btn"

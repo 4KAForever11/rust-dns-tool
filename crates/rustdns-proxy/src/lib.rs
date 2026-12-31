@@ -5,21 +5,54 @@ pub mod speed_pick;
 /// Ephemeral overlay. Disabling it never rewrites or rolls back user settings.
 pub struct Boost {
     pub domains: Vec<String>,
+    pub suppressed_domains: Vec<String>,
     pub deferred: Vec<String>,
     pub upstream: Option<String>,
 }
 static BOOST: arc_swap::ArcSwapOption<Boost> = arc_swap::ArcSwapOption::const_empty();
+static BOOST_ACCEL_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_SUPPRESSED_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_DEFERRED_HITS: AtomicU64 = AtomicU64::new(0);
+
 pub fn set_boost(config: Option<Boost>) {
+    if config.is_none() || BOOST.load().is_none() {
+        BOOST_ACCEL_HITS.store(0, Ordering::Relaxed);
+        BOOST_SUPPRESSED_HITS.store(0, Ordering::Relaxed);
+        BOOST_DEFERRED_HITS.store(0, Ordering::Relaxed);
+    }
     BOOST.store(config.map(Arc::new));
 }
+
+pub fn is_boost_active() -> bool {
+    BOOST.load().is_some()
+}
+
+pub fn boost_counters() -> (u64, u64, u64) {
+    (
+        BOOST_ACCEL_HITS.load(Ordering::Relaxed),
+        BOOST_SUPPRESSED_HITS.load(Ordering::Relaxed),
+        BOOST_DEFERRED_HITS.load(Ordering::Relaxed),
+    )
+}
+
 impl Boost {
-    fn matches(&self, domain: &str) -> bool {
+    pub fn matches(&self, domain: &str) -> bool {
         !router::is_intranet_domain(domain) && is_blocked_domain(domain, &self.domains)
+    }
+
+    /// Suppresses background updater/telemetry domains while Focus Mode is active.
+    /// Intranet domains and explicitly accelerated whitelist domains are never suppressed.
+    pub fn is_suppressed(&self, domain: &str) -> bool {
+        !router::is_intranet_domain(domain)
+            && !self.matches(domain)
+            && is_blocked_domain(domain, &self.suppressed_domains)
     }
 }
 
 pub mod telemetry_db;
 pub mod risk;
+pub mod local_rules;
+pub mod rule_files;
 pub mod hooks;
 
 pub use rustdns_core::proxy_cache as cache;
@@ -312,6 +345,7 @@ fn build_hot_snapshot(
 }
 
 struct LiveRuntime {
+    local: local_rules::Hot,
     store: AppStore,
     hot: Arc<ArcSwap<ProxyHotSnapshot>>,
     dhcp_upstream: Mutex<Option<ResolvedUpstream>>,
@@ -390,6 +424,7 @@ impl LiveRuntime {
             store,
             hot: hot_arc,
             dhcp_upstream: Mutex::new(dhcp_up),
+            local: Arc::new(arc_swap::ArcSwapOption::empty()),
             hosts_text_cache: Mutex::new((hosts_raw, Instant::now())),
             http_client: build_doh_http_client_direct(3000),
             proxy_http_cache: Mutex::new((None, None)),
@@ -959,8 +994,17 @@ impl LiveRuntime {
         let allow_block = app_policy.as_ref().map(|p| p.block_trackers).unwrap_or(true);
         let boost = BOOST.load_full();
         let accelerated = boost.as_ref().is_some_and(|b| b.matches(&query.qname));
+        let focus_suppressed = boost.as_ref().is_some_and(|b| b.is_suppressed(&query.qname));
+        if accelerated {
+            BOOST_ACCEL_HITS.fetch_add(1, Ordering::Relaxed);
+        }
         if let (Some(profile), Some(b)) = (&attr, &boost) {
-            if b.deferred.iter().any(|name| name.eq_ignore_ascii_case(&profile.profile.name)) {
+            if !accelerated
+                && b.deferred
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&profile.profile.name))
+            {
+                BOOST_DEFERRED_HITS.fetch_add(1, Ordering::Relaxed);
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
@@ -1128,6 +1172,24 @@ impl LiveRuntime {
                 && !rustdns_win::process_info::is_system_dns_host_process(&a.profile.name)
                 && risk::deny(&query.qname)
         });
+        if focus_suppressed {
+            BOOST_SUPPRESSED_HITS.fetch_add(1, Ordering::Relaxed);
+            let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
+            self.blocked_queries.fetch_add(1, Ordering::Relaxed);
+            let entry = self.build_log_entry(
+                query.qname,
+                query.qtype_name,
+                "专注模式压制".to_string(),
+                "block",
+                rcode.to_string(),
+                round2(started.elapsed().as_secs_f64() * 1000.0),
+                answers,
+                attr.as_ref(),
+            );
+            self.record_log(entry);
+            return pkt;
+        }
+
         if threat || (allow_block && !filters::paused() && self.rule_engine.is_blocked(&query.qname)) {
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
@@ -1147,6 +1209,36 @@ impl LiveRuntime {
 
         trace::mark("Hosts");
         let hosts_suspended = hot.coexist.hosts_suspended;
+
+        // Security checks precede static DNS overrides. No cache or upstream on a local hit.
+        let local_answer = self.local.load().as_ref().and_then(|rules| {
+            rules.answer(&query, |name| {
+                if cfg.enable_hosts_override && !hosts_suspended {
+                    self.lookup_hosts_ip(name).map(|(ip, _)| ip)
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(hit) = local_answer {
+            let action = match hit.rcode {
+                "NXDOMAIN" => {
+                    self.blocked_queries.fetch_add(1, Ordering::Relaxed);
+                    "block"
+                }
+                "SERVFAIL" => "error",
+                _ => {
+                    self.hosts_overrides.fetch_add(1, Ordering::Relaxed);
+                    "hosts"
+                }
+            };
+            let entry = self.build_log_entry(
+                query.qname, query.qtype_name, hit.label, action, hit.rcode.into(),
+                round2(started.elapsed().as_secs_f64() * 1000.0), hit.answers, attr.as_ref(),
+            );
+            self.record_log(entry);
+            return hit.wire;
+        }
 
         if cfg.enable_hosts_override && !hosts_suspended && (query.qtype == 1 || query.qtype == 28) {
             if let Some((ip, grp_name)) = self.lookup_hosts_ip(&query.qname) {
@@ -1808,6 +1900,7 @@ struct RunningSession {
 }
 
 pub struct LocalProxyManager {
+    local: local_rules::Controller,
     store: AppStore,
     session: Mutex<Option<RunningSession>>,
     stopping: AtomicBool,
@@ -1824,6 +1917,7 @@ impl LocalProxyManager {
         hooks::init_hooks_from_store(&store);
         Self {
             store,
+            local: local_rules::Controller::default(),
             session: Mutex::new(None),
             stopping: AtomicBool::new(false),
             process_cache: Arc::new(process_info::ProcessCache::new()),
@@ -1833,6 +1927,10 @@ impl LocalProxyManager {
             filter_sync:tokio::sync::Mutex::new(()),
             last_coexist_msg: Mutex::new(None),
         }
+    }
+
+    pub fn save_local_rules(&self, cfg: local_rules::Config) -> Result<(), String> {
+        self.local.save(&self.store, cfg)
     }
 
     pub fn get_coexist_status(&self) -> ProxyCoexistStatus {
@@ -2496,7 +2594,7 @@ impl LocalProxyManager {
 
         let correlator = Arc::new(DnsProcessCorrelator::new());
         let notify_cb = self.native_notify.lock().ok().and_then(|g| g.clone());
-        let runtime = Arc::new(LiveRuntime::new(
+        let mut runtime = LiveRuntime::new(
             self.store.clone(),
             config.clone(),
             dhcp_upstream_ip.clone(),
@@ -2504,7 +2602,9 @@ impl LocalProxyManager {
             Arc::clone(&self.alerts),
             notify_cb,
             true,
-        ));
+        );
+        runtime.local = self.local.attach(&self.store)?;
+        let runtime = Arc::new(runtime);
         let rt_for_etw = Arc::downgrade(&runtime);
         correlator.set_event_callback(Arc::new(move |profile, domain, qtype, eid| {
             if let Some(rt) = rt_for_etw.upgrade() {
@@ -3243,14 +3343,30 @@ mod trace;
 mod scene_tests {
     use super::*;
     #[test]
-    fn temporary_whitelist() {
-        let b=Boost { domains: vec!["*.example.com".into(), "host.lan".into()], deferred: vec![], upstream: None };
+    fn temporary_whitelist_and_telemetry_suppression() {
+        let b = Boost {
+            domains: vec!["*.example.com".into(), "host.lan".into()],
+            suppressed_domains: vec![
+                "telemetry.microsoft.com".into(),
+                "*.example.com".into(),
+                "host.lan".into(),
+            ],
+            deferred: vec!["updater.exe".into()],
+            upstream: None,
+        };
         assert!(b.matches("game.example.com"));
         assert!(!b.matches("game.example.com.invalid"));
         assert!(!b.matches("host.lan"));
+
+        // Suppressed telemetry domains match, while accelerated whitelist & intranet are immune
+        assert!(b.is_suppressed("telemetry.microsoft.com"));
+        assert!(!b.is_suppressed("game.example.com"));
+        assert!(!b.is_suppressed("host.lan"));
+
         set_boost(Some(b));
-        assert!(BOOST.load().is_some());
+        assert!(is_boost_active());
         set_boost(None);
-        assert!(BOOST.load().is_none());
+        assert!(!is_boost_active());
+        assert_eq!(boost_counters(), (0, 0, 0));
     }
 }

@@ -1,0 +1,75 @@
+.local-rules {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.local-rules.dropping {
+  outline: 2px dashed var(--accent);
+  background: var(--accent-soft);
+}
+.local-rules .lr-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.local-rules .lr-row > :last-child:not(:only-child) {
+  margin-left: auto;
+}
+.local-rules label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+.local-rules label input {
+  accent-color: var(--accent);
+}
+.local-rules textarea,
+.lr-check input,
+.lr-check select {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--control);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.local-rules textarea {
+  font:
+    14px/1.7 "IBM Plex Mono",
+    monospace;
+  min-height: 148px;
+  resize: vertical;
+  padding: 12px 14px;
+}
+.local-rules .lr-row > span:first-child {
+  margin-right: auto;
+}
+.local-rules .lr-row > span:first-child ~ button:last-child {
+  margin-left: 0;
+}
+.local-rules summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.local-rules details[open] summary {
+  margin-bottom: 8px;
+}
+.local-rules [role="status"],
+.local-rules [role="alert"] {
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.local-rules [role="alert"] {
+  color: var(--negative);
+  border-color: currentColor;
+}
+.lr-check input {
+  flex: 1;
+  min-width: 100px;
+}

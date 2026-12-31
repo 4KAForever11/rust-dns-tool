@@ -34,7 +34,7 @@
     <loc>https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.85</priority>
+    <priority>0.9</priority>
   </url>
   <url>
     <loc>https://4kaforever11.github.io/rust-dns-tool/docs/Proxy-Coexistence-and-Split/</loc>
@@ -88,6 +88,6 @@
     <loc>https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/</loc>
     <lastmod>2026-12-31</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
 </urlset>

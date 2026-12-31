@@ -18,6 +18,9 @@ chrono.workspace = true
 rand.workspace = true
 dashmap.workspace = true
 arc-swap.workspace = true
+fancy-regex = "0.16"
+encoding_rs = "0.8"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 rusqlite.workspace = true
 rhai.workspace = true
 

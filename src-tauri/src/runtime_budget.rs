@@ -168,6 +168,7 @@ pub fn collect_runtime_budget(
     let cpu_pct = sample_process_cpu_pct();
 
     let (fw_mmdb_loaded, fw_rules) = fw.memory_state();
+    let (netdiag_active, netdiag_loaded, netdiag_detail) = crate::links::netdiag_runtime_state();
     let (risk_enabled, risk_armed, risk_iocs) = risk_guard.runtime_state();
     let hooks_status = hooks::get_hooks_status(&state.store);
     let proxy_status = state.local_proxy.get_status();
@@ -186,6 +187,13 @@ pub fn collect_runtime_budget(
             } else {
                 "按需未加载 · 0 内存占用 · 未挂 WFP 钩子".to_string()
             },
+        },
+        OptionalModuleState {
+            id: "netdiag".to_string(),
+            name: "无驱动 MTR · 游戏专注 · ARP 守护".to_string(),
+            active: netdiag_active,
+            loaded_in_memory: netdiag_loaded,
+            detail: netdiag_detail,
         },
         OptionalModuleState {
             id: "local-proxy".to_string(),

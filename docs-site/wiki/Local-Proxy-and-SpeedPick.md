@@ -1,4 +1,4 @@
-# Local DNS Proxy & SmartDNS-Grade Acceleration / 本地 DNS 代理与 SmartDNS 级加速
+# Local DNS Proxy, SmartDNS SpeedPick & Acrylic Local Rules / 本地 DNS 代理、优选与 Acrylic 本地覆写
 
 [English](#-english) · [简体中文](#-简体中文)
 
@@ -7,23 +7,54 @@
 ## 🌐 English
 
 - **Dual-Stack Local Proxy (`127.0.0.1:53` + `[::1]:53`)**: Opt-in (off by default, 0 RAM/port usage when stopped). Unlocks system-wide DoT/DoQ encryption, hedged dual-upstream racing, Singleflight query coalescing, and EWMA circuit breakers.
-- **Lock-Free Hot Path & Optimistic Cache**: Uses `ArcSwap<ProxyHotSnapshot>` for zero-lock reads, cache namespace isolation across route/proxy switches, background prefetch at ≥80% TTL, and adaptive stale grace during upstream outages.
-- **SmartDNS Fastest-IP Selection (`SpeedPick`)**: Probes candidate A/AAAA IPs concurrently (bounded by global `Semaphore(24)`) in **FastFirst** (zero first-packet wait) or **StrictRace** (returns top 2 fastest IPs within budget), plus dynamic IPv4-over-slow-IPv6 preference and HTTPS `ipv6hint` stripping.
-- **Pre/Post Rhai Script Hooks (v4.0)**: Optional sandboxed hooks run directly inside the proxy pipeline with zero overhead when disabled — see [Platform Extensions](Platform-Firewall-Links-and-Risk).
+- **Acrylic-Grade Local DNS Overrides (New in v4.3.0)**: Solves Windows Hosts' lack of wildcard support without legacy Acrylic service restarts:
+  - Supports **wildcards** (`127.0.0.1 *.local`, `127.0.0.1 *.test`, `::1 *.dev.local`), **regular expressions** (`127.0.0.1 /^api-\d+\.dev\.test$/`), **`CNAME` rewrites** (`CNAME api.test app.test`), and **`NX` blocks** (`NX /^ads?\.example\.org$/`).
+  - Strict deterministic precedence: **Exact Rule > Wildcard Rule > Regex Rule > System Hosts > Upstream Forward**.
+  - Lock-free `ArcSwap` hot reload (instant apply, zero restart), built-in draft query preview tester, and one-click drag-and-drop **`AcrylicHosts.txt` importer**.
+- **SmartDNS Fastest-IP Selection (`SpeedPick`)**: Probes candidate A/AAAA IPs concurrently (bounded by global `Semaphore(24)`) in **FastFirst** or **StrictRace** mode, plus dynamic IPv4-over-slow-IPv6 preference and RFC 9460 Type 65 `ipv6hint` stripping.
+- **One-Click Slow-Domain WinMTR (New in v4.3.0)**: Right-click any query (or click the inline **Trace** button on slow `>100ms` queries) in the live log to launch driverless `IcmpSendEcho2` route tracing for the domain or any resolved IPv4 address.
+- **Pre/Post Rhai Script Hooks**: Optional sandboxed hooks run directly inside the proxy pipeline with zero overhead when disabled — see [Platform Extensions](Platform-Firewall-Links-and-Risk).
+
+![Acrylic Local DNS Overrides — Wildcard, Regex, CNAME, NX & AcrylicHosts.txt Import](images/local-rules.png)
 
 ---
 
 ## 🇨🇳 简体中文
 
-Windows 原生网卡只支持明文 UDP/53 与部分 Windows 11 DoH，无法原生使用 **DoT (TLS:853)**、**DoQ (QUIC:853)**、最速 IP 优选或广告域名拦截。
+Windows 原生网卡只支持明文 UDP/53 与部分 Windows 11 DoH，无法原生使用 **DoT (TLS:853)**、**DoQ (QUIC:853)**、泛域名本地覆写、最速 IP 优选或广告域名拦截。
 
-RustDNS 内置了轻量高性能的 **本地 DNS 代理 (`127.0.0.1:53`)**（**默认关闭、按需一键开启**），开启后自动把当前选中网卡指向 `127.0.0.1`，解锁全系统加密协议桥接、SmartDNS 级加速、进程级归因与本地安防。
+RustDNS 内置了轻量高性能的 **本地 DNS 代理 (`127.0.0.1:53`)**（**默认关闭、按需一键开启**），开启后自动把当前选中网卡指向 `127.0.0.1`，解锁全系统加密协议桥接、Acrylic 级本地覆写、SmartDNS 级加速、进程级归因与本地安防。
 
 ![本地 DNS 代理工作台：127.0.0.1:53 实时查询日志、国内外分流徽章与 SmartDNS 优选统计](images/proxy.png)
 
 ---
 
-## 1. 快速启动与三重防断网护栏
+## 1. Acrylic 级本地 DNS 覆写与 `AcrylicHosts.txt` 迁移（v4.3.0 新增）
+
+Windows 原生 `hosts` 文件不支持泛域名（如 `*.local`、`*.test`），传统 Acrylic DNS Proxy 较为老旧且修改配置后常需手动重启服务。RustDNS 在 **「本地代理 → 本地覆写」** 中完整实现了现代化的无锁热加载本地覆写层：
+
+![Acrylic 级本地 DNS 覆写：通配符、正则、CNAME、NX 拦截、草稿试测与 AcrylicHosts.txt 导入](images/local-rules.png)
+
+### 支持的规则语法
+
+| 规则类型 | 示例写法 | 说明 |
+| --- | --- | --- |
+| **精确 / 泛域名 IPv4** | `127.0.0.1 *.test` | 将所有 `*.test` 解析到 `127.0.0.1` |
+| **精确 / 泛域名 IPv6** | `::1 *.dev.local` | 将所有 `*.dev.local` 的 AAAA 解析到 `::1` |
+| **正则表达式匹配** | `127.0.0.1 /^svc-[0-9]+\.local$/` | 使用 `/` 包裹正则，灵活匹配微服务命名规则 |
+| **`CNAME` 别名重写** | `CNAME api.test app.test` | 返回 CNAME 指向目标域名，并可联动本地 Hosts/规则继续解析 |
+| **`NX` 直接拦截** | `NX /^ads?\.example\.org$/` | 直接返回 `NXDOMAIN` 拦截（日志中标为 `block` 并注明命中规则） |
+
+### 严格匹配优先级与热加载
+
+1. **确定性优先级**：**精确规则 > 泛域名通配符 > 正则规则 > 标准系统 Hosts > 上游转发**（安全威胁检查仍优先于本地覆写执行，防止恶意劫持）。
+2. **零重启 `ArcSwap` 热更新**：点击 **「保存并应用」** 后通过无锁 `ArcSwap` 指针原子替换，毫秒级生效，无需重启本地代理服务，也不改动系统 `C:\Windows\System32\drivers\etc\hosts`。
+3. **草稿即时预览测试**：在底部输入框填入域名与记录类型（如 `api.test` / `A`）点击 **「测试草稿」**，保存前即可直观看到最终命中的规则类型、来源行号与解析结果。
+4. **老用户无缝迁移（导入 `AcrylicHosts.txt`）**：直接点击 **「导入 AcrylicHosts.txt」** 或把旧的 `.txt` 规则文件拖入编辑框，RustDNS 会自动转换兼容语法并报告无法识别的注释或保留行。
+
+---
+
+## 2. 快速启动与三重防断网护栏
 
 1. 以管理员身份运行 RustDNS，进入左侧 **「本地代理」** 页面。
 2. 在配置区选择主上游（默认 **阿里 AliDNS DoQ**）与备选上游（默认 **阿里 AliDNS DoT**）。
@@ -40,59 +71,44 @@ RustDNS 内置了轻量高性能的 **本地 DNS 代理 (`127.0.0.1:53`)**（**�
 
 ---
 
-## 2. 六阶段高性能转发流水线
+## 3. 六阶段高性能转发流水线
 
 每一条进入 `127.0.0.1:53` 的 DNS 请求都会依次经过低延迟 Rust 异步流水线：
 
-1. **ETW / Socket 进程溯源 & 威胁限流**：识别发起进程，执行按进程 QPS 洪泛保护与进程专属策略。
-2. **规则拦截 & Hosts 覆写**：微秒级匹配十万级反转前缀树（支持返回 `0.0.0.0` 或 `NXDOMAIN`）以及 Hosts 工作台启用分组的本机映射。
-3. **乐观内存缓存（Stale-While-Revalidate）**：
-   - 未过期命中直接返回（`< 0.2ms`）并动态扣减真实剩余 TTL。
-   - 已过期但在宽限期（默认 `3600s`）内时**先秒回旧缓存**，同时后台去重异步刷新，做到“零等待体感”。
-4. **Singleflight 并发合并**：同一毫秒内浏览器/多进程并发查询相同域名时，合并为单次上游请求并共享结果。
-5. **智能分流 + Hedged Request 竞速 + 自适应熔断**：
-   - 支持按规则将内网后缀（如 `*.corp.local`）自动回落给**原网卡 DHCP 上游**，确保公司内网/路由器域名不断联。
-   - 开启 **Hedged 并发竞速**（默认延迟 `40ms`）：若主上游 40ms 未返回，立刻向备选上游发出竞速请求，先到者胜出。
-   - **上游 EWMA 健康评分与熔断器**：实时统计各上游 EWMA 延迟与成功率；连续失败 3 次自动触发指数退避熔断（`15s → 60s → 300s`），冷却后半开探测自愈。
-6. **SmartDNS 最速 IP 优选 + 智能双栈 & Type 65 改写**：将经过真实握手测速排序后的最快 IP 返回给客户端，并将记录异步批量写入实时日志与 SQLite。
+1. **ETW / Socket 进程溯源、专注模式叠加层 & 威胁限流**：识别发起进程，执行按进程 QPS 洪泛保护与进程专属策略；若游戏/会议专注模式已激活，瞬时压制后台更新器/遥测域名（游戏白名单与内网永久豁免）。
+2. **规则拦截、Acrylic 本地覆写 & Hosts 覆写**：微秒级匹配十万级反转前缀树、Acrylic 泛域名/正则/CNAME 覆写以及 Hosts 工作台启用分组的本机映射。
+3. **乐观内存缓存（Stale-While-Revalidate）**：未过期命中直接返回（`< 0.2ms`）并动态扣减剩余 TTL；已过期但在宽限期（默认 `3600s`）内先秒回旧缓存并后台异步刷新。
+4. **Singleflight 并发合并**：同一毫秒内浏览器/多进程并发查询相同域名时合并为单次上游请求并共享结果。
+5. **智能分流 + Hedged Request 竞速 + 自适应熔断**：支持内网后缀回落原 DHCP 上游、40ms 并发竞速以及 EWMA 上游熔断自愈（`15s → 60s → 300s`）。
+6. **SmartDNS 最速 IP 优选 + 智能双栈 & Type 65 改写**：返回经过真实握手测速排序的最快 IP，并异步批量写入实时日志与 SQLite。
 
 ---
 
-## 3. SmartDNS 级最速 IP 优选（Speed-Pick）
+## 4. SmartDNS 级最速 IP 优选（Speed-Pick）
 
-当上游针对某个 CDN 域名返回多个 IP（如 6~8 个 A/AAAA 地址）时，客户端默认只会盲连第一个。开启 **最速 IP 优选** 后：
-
-- **网段去重**：按 IPv4 `/24` 与 IPv6 `/48` 去重选取代表节点（默认最多 `6` 个候选），大幅减少探针连接数。
-- **零载荷快速探活**：并发执行 `TCP:443 / 80` 握手测速（收到 SYN-ACK 立即断开，不发送任何业务字节）；若目标未开放 443/80，可选回退调用 Win32 `IcmpSendEcho` 测 RTT。
-
-### 两种运行模式对比与推荐用法
+当上游针对某个 CDN 域名返回多个 IP 时，RustDNS 按 IPv4 `/24` 与 IPv6 `/48` 去重选取代表节点（默认最多 `6` 个候选），并发执行零载荷 `TCP:443 / 80` 握手探活（可选回退 Win32 ICMP）：
 
 | 模式 | 工作方式 | 适用场景 |
 | --- | --- | --- |
-| **`FastFirst`（默认推荐）** | 首次请求**零额外等待**直接返回上游结果，后台并发测速后将最快 IP 顺序写入优选缓存（默认 TTL `300s`），后续请求立即受益 | 日常网页浏览、综合桌面使用，兼顾首包秒开与持续加速 |
-| **`StrictRace`（严格竞速）** | 首次请求即在预算时间（默认 `150ms`）内并发竞速，**当场只返回实测最快的 Top 1~2 个 IP** | 对下载/联机节点质量极度敏感的域名（如 Steam、GitHub、游戏 CDN） |
-
-> **混合最佳实践**：全局保持 `FastFirst`，并在 **「严格竞速名单 (`strictDomains`)」** 中保留或添加高价值域名（内置默认已包含 `*.steampowered.com`、`*.steamcontent.com`、`*.github.com`、`*.githubusercontent.com`），即可实现日常零延迟 + 关键服务首包必选最速节点！
+| **`FastFirst`（默认推荐）** | 首次请求**零额外等待**直接返回上游结果，后台并发测速后将最快 IP 顺序写入优选缓存（默认 TTL `300s`） | 日常网页浏览、综合桌面使用 |
+| **`StrictRace`（严格竞速）** | 首次请求即在预算时间（默认 `150ms`）内并发竞速，**当场只返回实测最快的 Top 1~2 个 IP** | Steam、GitHub、竞技游戏服务器（或通过游戏专注模式自动激活） |
 
 ---
 
-## 4. 智能双栈与 RFC 9460 Type 65 (`HTTPS`) 改写
+## 5. 智能双栈与 RFC 9460 Type 65 (`HTTPS`) 改写
 
-在部分运营商或校园网下，IPv6 出口绕路严重，导致浏览器优先尝试 AAAA 连接卡顿数秒。
-
-1. **动态双栈 RTT 优选**：引擎自动对比同一域名的 IPv4 与 IPv6 真实握手 RTT；当 IPv6 探测失败或比 IPv4 慢超过阈值（默认 `30ms`）时，自动对 AAAA 返回干净的 `NOERROR + NODATA`，引导应用秒切 IPv4。
-2. **按域名禁用 IPv6 (`dropAaaaRules`)**：可在代理日志中右键任意域名选择 **「禁用 IPv6 (Drop AAAA)」**，或手动加入规则。
-3. **RFC 9460 Type 65 (`HTTPS`) 报文改写**：现代 Chrome / Edge / Firefox 会查询 `HTTPS (Type 65)` 记录并直接读取其中的 `ipv6hint` 连接 IPv6，绕过普通的 AAAA 屏蔽。开启 **「剥离 Type 65 `ipv6hint`」**（可选同时剥离 `ech`）后，RustDNS 会在二进制层面精准剔除对应 SvcParam 同时完整保留 `alpn`、`ipv4hint` 等正常字段，彻底根治浏览器 IPv6 绕路卡顿。
+- **动态双栈 RTT 优选**：IPv6 探测失败或比 IPv4 慢超过阈值（默认 `30ms`）时，自动对 AAAA 返回干净的 `NOERROR + NODATA`，引导应用秒切 IPv4。
+- **RFC 9460 Type 65 (`HTTPS`) 报文改写**：在二进制层面精准剥离 `ipv6hint`（可选 `ech`），同时保留 `alpn` 与 `ipv4hint`，彻底解决 Chrome / Edge 绕过普通 AAAA 屏蔽导致的 IPv6 卡顿。
 
 ---
 
-## 5. 实时查询日志与高频右键操作
+## 6. 实时查询日志与右键慢域名一键路由追踪
 
-本地代理页使用虚拟滚动渲染最近 **2,000 条**实时解析记录，支持按关键字、处理动作（`proxy` / `cache` / `stale_cache` / `block` / `hosts` / `error`）过滤及暂停滚动。
+本地代理页使用虚拟滚动渲染最近 **2,000 条**实时解析记录，支持按关键字、处理动作（`proxy` / `cache` / `stale_cache` / `block` / `hosts` / `error`）以及 **「慢查询 >100ms」** 一键筛选。
 
-**右键点击任意一条日志**即可直接执行：
-- 屏蔽该域名（即时写入规则树热生效） / 放行该域名
-- 禁用该域名 IPv6（同步清理 Type 65 `ipv6hint`）
-- 将该域名与当前 IP 一键添加到 Hosts 本地分组
-- 查看发起进程的详细画像与策略（跳转 [应用画像](Process-Attribution-and-Apps)）
-- 复制域名或解析出的 IP
+- **慢查询行内快捷追踪**：延迟超过 `100ms` 的慢查询会在操作列直接出现 **「追踪」** 快捷按钮，一键跳入 [无驱动 WinMTR](Platform-Firewall-Links-and-Risk) 分析逐跳丢包与延迟瓶颈。
+- **右键任意一条日志**可执行：
+  - **一键路由追踪 (MTR)**（支持追踪查询域名，或直接追踪解析出的任意 IPv4 地址）
+  - 屏蔽 / 放行该域名（即时热生效）
+  - 仅对该域名禁用 IPv6 (`drop_aaaa`) 或指定上游分流
+  - 查看发起进程画像 / 添加到本地 Hosts / 在 VirusTotal 查信誉

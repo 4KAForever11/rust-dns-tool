@@ -3,7 +3,7 @@ use rust_dns_tool_lib::updater::{check_for_updates, is_newer_version, DEFAULT_MI
 #[tokio::test]
 #[ignore = "requires access to the public GitHub Releases API"]
 async fn official_release_only_offers_upgrades() {
-    let result = check_for_updates("auto", DEFAULT_MIRROR_URL).await.unwrap();
+    let result = check_for_updates("auto", DEFAULT_MIRROR_URL, "stable").await.unwrap();
     println!(
         "{} -> {} ({})",
         result.current_version, result.latest_version, result.network.chosen_route

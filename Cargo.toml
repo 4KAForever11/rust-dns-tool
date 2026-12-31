@@ -3,13 +3,15 @@ resolver = "2"
 members = [
     "crates/rustdns-core",
     "crates/rustdns-win",
+    "crates/rustdns-wfp",
+    "crates/rustdns-netdiag",
     "crates/rustdns-proxy",
     "crates/rustdns-cli",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "4.0.0"
+version = "4.3.0"
 authors = ["4KAForever11"]
 license = "MIT"
 repository = "https://github.com/4KAForever11/rust-dns-tool"

@@ -1,0 +1,27 @@
+name: DNS packet fuzzing
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo +nightly fuzz run fuzz_dns_parser -- -max_total_time=300 -max_len=65535 -timeout=10
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dns-parser-reproducers
+          path: fuzz/artifacts/fuzz_dns_parser/
+          if-no-files-found: ignore

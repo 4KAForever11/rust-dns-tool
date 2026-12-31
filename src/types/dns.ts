@@ -198,6 +198,7 @@ export interface LookupResult {
 export type ThemeMode = "system" | "light" | "dark";
 
 export type UpdateRouteMode = "auto" | "direct" | "mirror";
+export type UpdateChannel = "stable" | "beta";
 
 export interface ProxyCoexistConfig {
   enabled: boolean;
@@ -249,6 +250,8 @@ export interface AppSettings {
   automationEnabled: boolean;
   updateRouteMode: UpdateRouteMode;
   updateMirrorUrl: string;
+  updateChannel?: UpdateChannel;
+  autoCheckUpdateOnStartup?: boolean;
   proxyCoexist?: ProxyCoexistConfig;
 }
 
@@ -353,6 +356,8 @@ export interface UpdateCheckResult {
   assetSize: number | null;
   githubDownloadUrl: string | null;
   resolvedDownloadUrl: string | null;
+  channel?: UpdateChannel | string;
+  isPrerelease?: boolean;
   network: UpdateNetworkProfile;
 }
 

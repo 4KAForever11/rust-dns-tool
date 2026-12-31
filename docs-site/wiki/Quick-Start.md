@@ -1,4 +1,4 @@
-# Quick Start & Installation Guide / 快速上手与安装指南
+# Quick Start, Dual Modes & Auto-Update / 快速上手、双模式与自动更新
 
 [English](#-english) · [简体中文](#-简体中文)
 
@@ -6,21 +6,33 @@
 
 ## 🌐 English
 
-### 1. System Requirements
+### 1. System Requirements & Downloads
 - **OS**: Windows 10 / 11 (x64). Build 19041+ uses native Win32 `SetInterfaceDnsSettings`; Windows 11 (Build 22000+) adds native DoH template registration and Mica window backdrop.
-- **Portable GUI**: Single executable (`RustDNS-v4.0.0-windows-x64-portable.exe`), zero installation required.
-- **Headless CLI**: `rustdns-v4.0.0-windows-x64.exe` (static, zero dependencies, includes `rustdns mcp` stdio server).
+- **Portable GUI (Recommended)**: `RustDNS-v4.3.0-windows-x64-portable.exe` — single executable, zero installation, zero kernel drivers, zero Npcap.
+- **Headless CLI**: `rustdns-v4.3.0-windows-x64.exe` — zero external dependencies, includes `rustdns mcp` stdio server for AI coding tools.
 
-### 2. Simple vs. Pro Dual Modes & Instant Language Switching
-- **Simple Mode** (`简洁模式`): Focused everyday views — Network Home, Speed & Pick, Health Check, Site Doctor, Ad Filter, Restore DNS, Presets & Snapshots, Settings, and About.
-- **Pro Mode** (`专业模式`): Unlocks DNS Path Trace, Auto-Quality, Local DNS Proxy, ETW App Profiles, WFP App Firewall, Link Tools (WinMTR), Threat & Behavior Risk, Platform Extensions (Rhai Hooks, E2EE Sync, Community Templates), Telemetry, and Auto-Profile.
-- **Language Toggle (Default Chinese)**: Switch between **中文** and **EN** anytime via the **`中 | EN`** segmented button at the bottom-left of the sidebar (both Simple and Pro modes) or in **Settings → Appearance & Language**.
+```powershell
+# Verify SHA-256 against SHA256SUMS.txt on GitHub Releases
+Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+```
 
-![Simple Mode with bottom-left EN/ZH toggle](images/home-simple-en.png)
+### 2. Simple vs. Pro Dual Modes & Instant Language Toggle
+- **Simple Mode** (`简洁模式`): Clean, distraction-free workspace for daily users — Network Home, Speed & Pick, Health Check, Site Doctor, Ad Filter, Restore DNS, Presets & Snapshots, Settings, and About. Beginners can complete speed testing or health checks within 10 seconds without being overwhelmed.
+- **Pro Mode** (`专业模式`): Unlocks full expert workbenches — Local DNS Proxy & Acrylic Overrides, ETW App Profiles, WFP App Firewall (`rustdns-wfp`), Link Tools / WinMTR / Game Focus / Bufferbloat / ARP Guard (`rustdns-netdiag`), Threat Intel & Behavior Risk, Platform Extensions (Rhai Hooks, E2EE Sync, Community Templates), DNS Path Trace, Auto-Quality, Telemetry, and Auto-Profile.
+- **Language Toggle (Default Chinese)**: Switch between **中文** and **EN** anytime via the **`中 | EN`** button at the bottom-left of the sidebar or in **Settings → Appearance & Language**.
 
-### 3. Permissions, Shortcuts & Config Storage
-- Read-only actions (benchmarking, diagnostics, health check, WinMTR, sandbox dry-run) require **no admin privileges**. Writing DNS, binding port 53, or opening WFP firewall rules prompts for UAC elevation transparently.
-- **Shortcuts**: `F5` Benchmark · `Ctrl+B` Apply Fastest · `Ctrl+F` Flush Cache · `Ctrl+R` Restore DHCP · `Ctrl+K` Command Palette.
+![RustDNS v4.3.0 Simple Mode (English) with bottom-left EN/ZH toggle](images/home-simple-en.png)
+
+### 3. 6-Second Automatic Startup Update Check & Dual Channels (New in v4.3.0)
+- **6-Second Background Check + Native Popup**: Six seconds after launch, RustDNS checks for updates without blocking startup or burning GitHub REST quota (reads static `latest.json` on Stable). If a newer release exists, a bilingual **Update Modal** pops up automatically with release notes, detected route (System Proxy / TUN / China `gh-proxy.gdpicp.top` mirror / Direct), streaming download + SHA-256 checksum bar, and a **1-click "Download & Restart"** button.
+- **Full User Control**: Click **Remind Later**, **Skip This Version**, or turn off **Auto-check 6s after startup** inside **About & Update**.
+- **Stable / Beta Dual Channels**: Switch between **Stable** (official releases) and **Beta** (early previews including prereleases) directly in **About & Update**. Every update verifies official GitHub SHA-256 before atomic binary replacement and rolls back cleanly on any error.
+
+![About & Smart Updater v4.3.0 — 6s auto-check toggle, Stable/Beta channels & smart route detection](images/about.png)
+
+### 4. Permissions, Shortcuts & Config Storage
+- Read-only actions (benchmarking, diagnostics, health check, WinMTR, Bufferbloat, PMTU, ARP guard, read-only WFP audit, Rhai sandbox dry-run) require **no admin privileges**. Writing DNS, binding port 53, or enforcing WFP block rules prompts for UAC elevation transparently.
+- **Shortcuts**: `F5` Benchmark · `Ctrl+B` Apply Fastest · `Ctrl+F` Flush Cache · `Ctrl+R` Restore DHCP · `Ctrl+K` Command Palette · `Ctrl+Shift+R` Refresh Adapters.
 - **Config Directory**: `%APPDATA%\RustDNS\` (shared between GUI and CLI).
 
 ---
@@ -30,110 +42,90 @@
 ## 1. 运行环境要求
 
 - **操作系统**：Windows 10 (x64) 或 Windows 11 (x64)
-  - Windows 10 Build 19041 (2004) 及以上优先使用原生 Win32 `SetInterfaceDnsSettings` 接口写入 DNS；更早版本自动兼容隐藏 `netsh`。
+  - Windows 10 Build 19041 (2004) 及以上优先使用原生 Win32 `SetInterfaceDnsSettings` 原子写入 DNS；更早版本自动兼容隐藏 `netsh`。
   - Windows 11 (Build 22000+) 自动支持系统级 DoH 模板注册及窗口 Mica 云母材质。
-- **WebView2 运行时**：Windows 11 与最新 Windows 10 均已内置；如精简版系统缺失，可前往微软官网安装 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)。
-- **CLI 版本**：无任何外部依赖，纯静态链接可执行文件，双击或放入 `PATH` 即可运行。
+- **零驱动、零 Npcap**：WFP 防火墙运行在用户态动态会话，WinMTR 直接调用 Win32 `IcmpSendEcho2`，无需安装任何内核驱动或抓包组件。
+- **WebView2 运行时**：Windows 11 与最新 Windows 10 均已内置；精简版系统如缺失可安装微软官方 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)。
 
 ---
 
-## 2. 下载与安装
+## 2. 下载与完整性核验
 
 前往 [GitHub Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 下载对应资产（可在 `SHA256SUMS.txt` 中核对文件哈希）：
 
 | 文件名 | 适用场景 | 说明 |
 | --- | --- | --- |
-| `RustDNS-v3.3.0-windows-x64-portable.exe` | **桌面图形用户（推荐）** | 绿色单文件便携版，无需安装，放在任意固定目录（如 `D:\Tools\RustDNS\`）双击即可运行 |
-| `rustdns-v3.3.0-windows-x64.exe` | **脚本 / 运维 / 终端用户** | 无头 CLI 版本，建议重命名为 `rustdns.exe` 并加入系统环境变量 `PATH` |
-
-### 核对下载文件完整性（PowerShell）
+| `RustDNS-v4.3.0-windows-x64-portable.exe` | **桌面图形用户（推荐）** | 绿色单文件便携版，无需安装，放在任意固定目录（如 `D:\Tools\RustDNS\`）双击即可运行 |
+| `rustdns-v4.3.0-windows-x64.exe` | **脚本 / 运维 / AI MCP 用户** | 无头 CLI 版本，建议重命名为 `rustdns.exe` 并加入系统环境变量 `PATH` |
 
 ```powershell
-Get-FileHash .\RustDNS-v3.3.0-windows-x64-portable.exe -Algorithm SHA256
+# PowerShell 核对 SHA-256 哈希
+Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
 ```
-
-将输出结果与 Release 页面中的 `SHA256SUMS.txt` 对比一致即可。
 
 ---
 
-## 3. 权限模型：只读模式 vs 管理员提权
+## 3. 简洁模式 / 专业模式与中英双语切换
+
+RustDNS 严格执行「界面克制分级」：
+- **简洁模式（新手 10 秒上手）**：仅保留网络首页、测速优选、一键体检、网站故障诊断、广告过滤、恢复原始配置、预设快照、偏好设置与关于更新，不被复杂参数淹没。
+- **专业模式（资深用户与开发者工作台）**：完整展开本地代理与 Acrylic 覆写、ETW 应用画像、WFP 进程防火墙、无驱动 WinMTR 与游戏专注模式、Bufferbloat/ARP 守护、威胁行为风控、Rhai 脚本钩子与端到端加密同步。
+- **即时中英文切换**：默认中文，点击侧边栏左下角 **`中 | EN`** 按钮或在 **偏好设置 → 外观与语言** 中随时无闪烁切换。
+
+---
+
+## 4. 启动 6 秒自动检测更新弹窗与 Stable / Beta 双通道（v4.3.0 新增）
+
+1. **开机/打开软件 6 秒后自动检查**：启动后等待 6 秒执行后台轻量检测（Stable 通道优先读取静态 `latest.json`，零 GitHub API 配额消耗，且不影响启动速度）。
+2. **原生更新弹窗与一键重启**：一旦发现新版本，自动弹出居中的更新提醒窗口，清晰展示版本号变化、当前生效下载线路（系统代理 / TUN / 中国大陆 `gh-proxy.gdpicp.top` 加速站 / GitHub 直连）、完整更新日志，并提供 **「下载更新并重启」** 主按钮——点击后流式下载 → 核对 GitHub 官方 SHA-256 → 原子替换原 EXE 并自动重启进入新版本（任何异常均自动保留旧版本）。
+3. **自由控制提醒**：弹窗底部支持 **「稍后提醒」**、**「跳过此版本」** 与 **「线路与通道设置」**；也可在 **关于与更新** 页面随时开关 **「启动 6 秒后自动检查更新并弹窗提醒」**。
+4. **Stable / Beta 双发布通道**：正式用户默认留在 **Stable 正式版**；核心尝鲜用户可在「关于与更新」切至 **Beta 预览通道** 提前体验测试版本。
+
+![关于与智能在线更新中心 v4.3.0 — 启动 6 秒自动弹窗开关、Stable/Beta 双通道与智能线路探测](images/about.png)
+
+---
+
+## 5. 权限模型：只读模式 vs 管理员提权
 
 RustDNS 默认以**普通权限**启动，不会在打开瞬间强弹 UAC 窗口：
 
 | 操作类型 | 普通权限（只读模式） | 管理员权限 |
 | --- | :---: | :---: |
-| 全协议并发测速（UDP / TCP / DoH / DoT / DoQ） | ✅ 可用 | ✅ 可用 |
-| DNS 解析诊断、ECS 模拟、多节点对比、Hosts 冲突预览 | ✅ 可用 | ✅ 可用 |
-| 刷新系统 DNS 缓存 (`DnsFlushResolverCache`) | ✅ 可用 | ✅ 可用 |
-| SQLite 历史查询、趋势图查看、进程签名检查 | ✅ 可用 | ✅ 可用 |
-| 修改网卡 DNS / 恢复 DHCP / 回滚配置快照 | ⚠️ 提示提权 | ✅ 可用 |
-| 写入或还原系统 `C:\Windows\System32\drivers\etc\hosts` | ⚠️ 提示提权 | ✅ 可用 |
-| 启动本地 `127.0.0.1:53` 代理、ETW 进程追踪、防泄漏防火墙锁 | ⚠️ 提示提权 | ✅ 可用 |
+| 全协议测速（UDP/TCP/DoH/DoT/DoQ）、解析诊断、ECS 与多节点对比 | ✅ 可用 | ✅ 可用 |
+| 无驱动 WinMTR、PMTU 探测、Bufferbloat 测试、Win32 SendARP 监测 | ✅ 可用 | ✅ 可用 |
+| WFP 进程防火墙只读外联审计（GeoIP/ASN）、刷新 DNS 缓存、历史观测 | ✅ 可用 | ✅ 可用 |
+| 修改网卡 DNS / 恢复 DHCP / 回滚快照 / 写入系统 Hosts | ⚠️ 提示提权 | ✅ 可用 |
+| 启动 `127.0.0.1:53` 本地代理、ETW 追踪、WFP 拦截规则与防泄漏锁 | ⚠️ 提示提权 | ✅ 可用 |
 
-- 顶部标题栏右侧会显示当前权限状态：非管理员时为低调的 **「只读」** 徽章，点击即可通过 UAC 一键提权重启；所有写入类按钮旁也会带有盾牌提示图标。
+- 顶部标题栏右侧非管理员时显示低调的 **「只读模式 · 点击提权」** 徽章，点击即可通过标准 UAC 一键提权重启。
 
-![RustDNS 顶部一体化标题栏与测速主界面](images/benchmark.png)
+![RustDNS 顶部一体化标题栏与五维测速主界面](images/benchmark.png)
 
 ---
 
-## 4. 快捷操作：命令面板、键盘快捷键与系统托盘
+## 6. 快捷操作：命令面板、全局快捷键与系统托盘
 
-### `Ctrl + K` 轻量命令面板
-
-在任意页面按下 `Ctrl + K` 打开命令面板，支持模糊搜索与直接回车执行：
-
-- 搜索任意 DNS 预设名称或 IP（如输入 `ali`、`1.1.1.1`、`doq`）直接应用
-- 直接输入中文/英文动作命令：如 `刷新缓存`、`恢复 DHCP`、`深色主题`、`跟随系统`、`本地代理`、`安防`、`趋势观测`
-- 快速切换当前活动网卡或跳转任意工作台页面
-
-### 全局快捷键
-
-| 快捷键 | 功能 |
-| --- | --- |
-| `F5` | 开始对当前列表测速 |
-| `Ctrl + B` | 一键应用当前测速最快的可达 DNS |
-| `Ctrl + Enter` | 应用当前选中的 DNS 行 |
-| `Ctrl + R` | 恢复当前网卡为自动获取 DNS (DHCP) |
-| `Ctrl + F` | 立即刷新 Windows DNS 缓存 |
-| `Ctrl + K` | 打开 / 关闭命令面板 |
-| `Ctrl + Shift + R` | 重新枚举 Windows 网卡列表 |
-
-### 系统托盘快捷控制台
-
-在「偏好设置」中开启 **「关闭窗口时最小化至系统托盘」** 后：
-
-- 再次双击 `RustDNS.exe` 会自动唤醒已运行的主窗口（Win32 命名互斥锁单实例保护，不会启动重复进程）。
-- 右键托盘图标无需打开主窗口即可：
-  - 查看当前活动网卡及生效 DNS / DoH 状态
-  - 一键切换你收藏的常用 DNS 预设（在测速页点击星标收藏，最多 5 组）
-  - 一键刷新 DNS 缓存或恢复 DHCP
+- **`Ctrl + K` 命令面板**：任意页面呼出，支持模糊搜索 DNS 预设并回车应用，或输入动作命令（如 `刷新缓存`、`恢复 DHCP`、`深色主题`、`链路工具`、`本地代理`）。
+- **全局快捷键**：`F5` 测速 · `Ctrl+B` 应用最优 · `Ctrl+Enter` 应用选中 · `Ctrl+R` 恢复 DHCP · `Ctrl+F` 刷新缓存 · `Ctrl+Shift+R` 刷新网卡。
+- **系统托盘快捷控制台**：开启「最小化至系统托盘」后支持单实例唤醒，右键托盘即可查看活动网卡与 DoH 状态、一键切换收藏的 5 组常用预设、刷新缓存或恢复 DHCP。
 
 ---
 
-## 5. 数据与配置文件存储位置
+## 7. 数据与配置文件目录
 
-RustDNS 不修改系统注册表启动项，所有个人配置与本地数据均集中保存在当前用户的 Roaming 配置目录：
+所有个人配置、快照与观测数据均集中保存在 `%APPDATA%\RustDNS\`，绿色便携版与 CLI（`rustdns.exe`）共享同一目录，不写入安装注册表：
 
 ```text
 %APPDATA%\RustDNS\
-├── settings.json            # 主题、语言、测速参数、Safe Apply、更新线路与收藏预设
-├── custom_presets.json      # 用户自定义 DNS 预设
-├── benchmark_cache.json     # 最近一次测速缓存结果
+├── settings.json            # 主题、语言、测速参数、Safe Apply、更新线路/通道/6秒自动检查开关
+├── custom_presets.json      # 自定义 DNS 预设
 ├── snapshots.json           # 最多 30 条网卡 DNS 配置变更快照
-├── network_rules.json       # Auto-Profile 场景自动切换规则
-├── automation_logs.json     # 场景自动切换历史日志
 ├── hosts_groups.json        # Hosts 分组与远程订阅元数据
-├── hosts_suspended.json     # 代理共存自动暂停受管 Hosts 时的状态标记（关闭代理恢复后自动清除）
-├── hosts.rustdns.orig       # 首次写入系统 Hosts 前自动保留的原始备份
 ├── local_proxy.json         # 本地 127.0.0.1:53 代理、优选、规则与告警配置
-├── app_policies.json        # 进程级 DNS 策略（追踪拦截 / 最速优选 / 专属上游）
-├── proxy_active.lock        # 本地代理运行期间的防崩溃恢复锁（正常停止时自动删除）
-├── rule_subs\               # 远程规则订阅本地缓存
-└── telemetry.db             # SQLite WAL 长期观测数据库（7 天明细 + 90 天小时聚合）
+├── local_rules.txt          # Acrylic 级本地覆写规则（通配符 / 正则 / CNAME / NX）
+├── app_policies.json        # 进程级 DNS 策略
+├── proxy_active.lock        # 代理运行期防崩溃恢复锁（正常停止自动删除）
+├── hooks.json               # Rhai 沙盒脚本钩子配置
+├── sync_config.json         # E2EE 同步配置（凭据经 Windows DPAPI 保护）
+└── telemetry.db             # SQLite WAL 长期观测数据库
 ```
-
-> 便携版与 CLI (`rustdns.exe`) 共享同一份 `%APPDATA%\RustDNS\` 目录，你在桌面界面配置好的自定义预设、Hosts 分组和代理设置可以直接被 CLI 复用。
-
-### 在线智能更新中心
-
-![关于与智能在线更新中心](images/about.png)
