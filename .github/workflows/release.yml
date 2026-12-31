@@ -163,6 +163,50 @@ jobs:
           WINDOWS_CODESIGN_PFX_B64: ${{ secrets.WINDOWS_CODESIGN_PFX_B64 }}
           WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
 
+      - name: Upload unsigned binaries for SignPath Foundation
+        id: upload-unsigned
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdns-unsigned-binaries
+          path: |
+            release-dist/*.exe
+          retention-days: 7
+
+      - name: Sign release binaries via SignPath Foundation
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: rust-dns-tool
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: release-signed
+
+      - name: Replace release binaries with SignPath-signed outputs & recompute checksums
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $portableName = "RustDNS-$tag-windows-x64-portable.exe"
+          $cliName = "rustdns-$tag-windows-x64.exe"
+          Get-ChildItem -Path "release-signed" -Filter "*.exe" -Recurse | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path "release-dist" $_.Name) -Force
+          }
+          $portableItem = Get-Item "release-dist/$portableName"
+          $portableSha = (Get-FileHash $portableItem.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cliSha = (Get-FileHash "release-dist/$cliName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $latestObj = Get-Content "release-dist/latest.json" -Raw | ConvertFrom-Json
+          $latestObj.platforms."windows-x86_64".portable_sha256 = "sha256:$portableSha"
+          $latestObj.platforms."windows-x86_64".portable_size = $portableItem.Length
+          $latestObj | ConvertTo-Json -Depth 6 | Set-Content "release-dist/latest.json" -Encoding UTF8
+          @(
+            "$portableSha  $portableName"
+            "$cliSha  $cliName"
+          ) | Set-Content -Path "release-dist/SHA256SUMS.txt" -Encoding UTF8
+
       - name: Generate Build Provenance Attestation
         uses: actions/attest-build-provenance@v2
         with:

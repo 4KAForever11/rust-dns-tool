@@ -28,6 +28,9 @@ Welcome to the **RustDNS v4.0.0** documentation center. RustDNS is a **driverles
 | **Troubleshooting** | [FAQ & Troubleshooting](FAQ-and-Troubleshooting) | Port 53 conflicts, DoH fallback, crash lock recovery, WFP rule cleanup, proxy coexistence |
 | **Developers** | [Architecture, Resource Budget & Regression Suite](Architecture-and-Development) | 5-crate Cargo workspace, <30 MB/<1% CPU budget monitor, `verify-regression.ps1`, SignPath & Build Provenance |
 
+### Code signing policy
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(enrollment in progress)*. See [CODE_SIGNING_POLICY.md](https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md), [PRIVACY.md](https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md), and [THIRD_PARTY_NOTICES.md](https://github.com/4KAForever11/rust-dns-tool/blob/main/THIRD_PARTY_NOTICES.md).
+
 ---
 
 ## 🇨🇳 简体中文

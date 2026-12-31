@@ -66,6 +66,14 @@ See full schema & review rules in **[Community Templates Guide](./templates/comm
 - [Code Signing, Build Provenance & Trust / 代码签名与发布信任](./docs/CODE_SIGNING_AND_TRUST.md)
 - [FAQ & Troubleshooting / 常见问题排查](https://github.com/4KAForever11/rust-dns-tool/wiki/FAQ-and-Troubleshooting)
 
+### 🔐 Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(enrollment in progress for upcoming signed releases; all official builds are compiled on GitHub-hosted runners with SHA-256 checksums and SLSA Build Provenance)*.
+
+- **Authors / Committers & Reviewers**: [`@4KAForever11`](https://github.com/4KAForever11)
+- **Approvers**: [`@4KAForever11`](https://github.com/4KAForever11) (2FA enforced on GitHub & SignPath)
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Full details in [`PRIVACY.md`](./PRIVACY.md) · Third-party open-data notices (DB-IP Lite CC BY 4.0) in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) · Full policy in [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).
+
 ### 🛠️ Build & Automated Regression Verification
 
 ```powershell
@@ -117,6 +125,10 @@ cargo build --release -p rustdns-cli
 4. 其他用户在 **平台扩展 → 导入社区配置分享包** 中粘贴 JSON 即可先校验预览，点击导入时会自动创建本地还原点，随时可一键撤销。
 
 完整格式规范与审核清单请见 **[社区模板贡献指南](./templates/community/README.md)**。
+
+### 🔐 代码签名策略（Code signing policy）
+
+免费代码签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 签发（正在申请开源签名接入）。完整角色分工、可信构建说明、隐私承诺与第三方开源致谢请见 [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md)、[`PRIVACY.md`](./PRIVACY.md) 与 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
 
 ### 📄 License
 
