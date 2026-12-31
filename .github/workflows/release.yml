@@ -165,7 +165,7 @@ jobs:
 
       - name: Upload unsigned binaries for SignPath Foundation
         id: upload-unsigned
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: rustdns-unsigned-binaries
@@ -174,7 +174,7 @@ jobs:
           retention-days: 7
 
       - name: Sign release binaries via SignPath Foundation
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -186,7 +186,7 @@ jobs:
           output-artifact-directory: release-signed
 
       - name: Replace release binaries with SignPath-signed outputs & recompute checksums
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
