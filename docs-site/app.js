@@ -1,6 +1,11 @@
 (function () {
   const DATA = window.RUSTDNS_DOCS;
   if (!DATA) return;
+  const BASE = document.body.dataset.base || ".";
+  const INITIAL_DOC = document.body.dataset.initialDoc || "";
+  const docHref = (slug) => `${BASE}/docs/${slug}/`;
+  const overviewHref = () => `${BASE}/`;
+  const assetSrc = (rel) => `${BASE}/${rel.replace(/^\.?\//, "")}`;
 
   const UI = {
     en: {
@@ -169,10 +174,10 @@
     });
     // Images inline (rare)
     s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => {
-      const fixed = src.startsWith("http") ? src : `./${src.replace(/^\.?\//, "")}`;
+      const fixed = src.startsWith("http") ? src : assetSrc(src);
       return `<img src="${fixed}" alt="${alt}" loading="lazy" />`;
     });
-    // Links (rewrite internal Wiki page links into #doc/<Slug>)
+    // Links (rewrite internal Wiki page links into real crawlable /docs/<Slug>/ URLs)
     s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
       if (href.startsWith("http://") || href.startsWith("https://")) {
         return `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
@@ -182,7 +187,7 @@
       }
       const clean = href.replace(/\.md$/, "").replace(/^\.\//, "");
       if (DATA.pages[clean]) {
-        return `<a href="#doc/${clean}">${label}</a>`;
+        return `<a href="${docHref(clean)}">${label}</a>`;
       }
       return `<a href="${DATA.repoUrl}/blob/main/${clean}" target="_blank" rel="noopener">${label}</a>`;
     });
@@ -241,7 +246,7 @@
         const alt = imgMatch[1];
         const src = imgMatch[2].startsWith("http")
           ? imgMatch[2]
-          : `./${imgMatch[2].replace(/^\.?\//, "")}`;
+          : assetSrc(imgMatch[2]);
         out.push(
           `<figure class="md-figure"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy" data-lightbox-caption="${escapeHtml(alt)}" />${alt ? `<figcaption>${escapeHtml(alt)}</figcaption>` : ""}</figure>`
         );
@@ -369,6 +374,18 @@
     $("ft-docs").textContent = t.navDocs;
     $("copy-verify-btn").textContent = t.copy;
 
+    $("nav-overview").href = overviewHref();
+    $("nav-docs").href = docHref("Home");
+    $("nav-v4").href = docHref("Platform-Firewall-Links-and-Risk");
+    $("cta-docs").href = docHref("Quick-Start");
+    $("cta-templates").href = docHref("Platform-Firewall-Links-and-Risk");
+    $("tracks-open-all").href = docHref("Home");
+    $("trust-arch-btn").href = docHref("Architecture-and-Development");
+    $("back-overview-link").href = overviewHref();
+    $("ft-overview").href = overviewHref();
+    $("ft-docs").href = docHref("Home");
+    document.querySelector(".brand").href = overviewHref();
+
     $("lang-en").setAttribute("aria-pressed", String(lang === "en"));
     $("lang-zh").setAttribute("aria-pressed", String(lang === "zh"));
 
@@ -381,7 +398,7 @@
   function renderHeroShowcase() {
     const shots = UI[lang].shots;
     const active = shots[activeShotIdx] || shots[0];
-    $("hero-shot").src = `./images/${active.file}`;
+    $("hero-shot").src = assetSrc(`images/${active.file}`);
     $("hero-shot").alt = active.caption;
     $("showcase-caption").textContent = active.caption;
     $("hero-shot-tabs").innerHTML = shots
@@ -409,7 +426,7 @@
           .map((item) => {
             const title = lang === "zh" ? item.titleZh : item.titleEn;
             const summary = lang === "zh" ? item.summaryZh : item.summaryEn;
-            return `<li><a class="track-link" href="#doc/${item.slug}"><strong>${escapeHtml(title)} <span>→</span></strong><span>${escapeHtml(summary)}</span></a></li>`;
+            return `<li><a class="track-link" href="${docHref(item.slug)}"><strong>${escapeHtml(title)} <span>→</span></strong><span>${escapeHtml(summary)}</span></a></li>`;
           })
           .join("");
         return `<div class="track-card"><h3 class="track-title">${escapeHtml(gLabel)}</h3><ul class="track-links">${items}</ul></div>`;
@@ -425,7 +442,7 @@
           .map((item) => {
             const title = lang === "zh" ? item.titleZh : item.titleEn;
             const active = currentSlug === item.slug ? " active" : "";
-            return `<a class="sidebar-link${active}" href="#doc/${item.slug}">${escapeHtml(title)}</a>`;
+            return `<a class="sidebar-link${active}" href="${docHref(item.slug)}">${escapeHtml(title)}</a>`;
           })
           .join("");
         return `<div class="sidebar-group"><div class="sidebar-group-label">${escapeHtml(gLabel)}</div>${links}</div>`;
@@ -439,7 +456,7 @@
     const gLabel = lang === "zh" ? page.groupLabelZh : page.groupLabelEn;
     const pTitle = lang === "zh" ? page.titleZh : page.titleEn;
 
-    $("article-breadcrumbs").innerHTML = `<a href="#overview">${UI[lang].navOverview}</a> <span>/</span> <span>${escapeHtml(gLabel)}</span> <span>/</span> <strong>${escapeHtml(pTitle)}</strong>`;
+    $("article-breadcrumbs").innerHTML = `<a href="${overviewHref()}">${UI[lang].navOverview}</a> <span>/</span> <span>${escapeHtml(gLabel)}</span> <span>/</span> <strong>${escapeHtml(pTitle)}</strong>`;
     $("wiki-source-link").href = `${DATA.wikiBaseUrl}/${page.slug}`;
 
     document.querySelectorAll(".doc-lang-filter button").forEach((b) => {
@@ -495,12 +512,12 @@
     $("article-pager").innerHTML = `
       ${
         prev
-          ? `<a class="pager-card prev" href="#doc/${prev.slug}"><small>${UI[lang].prevLabel}</small><strong>${escapeHtml(lang === "zh" ? prev.titleZh : prev.titleEn)}</strong></a>`
+          ? `<a class="pager-card prev" href="${docHref(prev.slug)}"><small>${UI[lang].prevLabel}</small><strong>${escapeHtml(lang === "zh" ? prev.titleZh : prev.titleEn)}</strong></a>`
           : `<div></div>`
       }
       ${
         next
-          ? `<a class="pager-card next" href="#doc/${next.slug}"><small>${UI[lang].nextLabel}</small><strong>${escapeHtml(lang === "zh" ? next.titleZh : next.titleEn)}</strong></a>`
+          ? `<a class="pager-card next" href="${docHref(next.slug)}"><small>${UI[lang].nextLabel}</small><strong>${escapeHtml(lang === "zh" ? next.titleZh : next.titleEn)}</strong></a>`
           : `<div></div>`
       }
     `;
@@ -510,19 +527,20 @@
   }
 
   function route() {
-    const hash = window.location.hash || "#overview";
+    const hash = window.location.hash || "";
     const docMatch = hash.match(/^#doc\/([^#]+)/);
+    const activeDoc = (docMatch && DATA.pages[docMatch[1]]) ? docMatch[1] : (INITIAL_DOC && DATA.pages[INITIAL_DOC] ? INITIAL_DOC : "");
 
     closeMobileSidebar();
 
-    if (docMatch && DATA.pages[docMatch[1]]) {
+    if (activeDoc) {
       $("overview-view").hidden = true;
       $("docs-view").hidden = false;
-      renderDocPage(docMatch[1]);
+      renderDocPage(activeDoc);
       $("nav-overview").classList.remove("active");
-      $("nav-docs").classList.toggle("active", docMatch[1] !== "Platform-Firewall-Links-and-Risk");
-      $("nav-v4").classList.toggle("active", docMatch[1] === "Platform-Firewall-Links-and-Risk");
-      window.scrollTo({ top: 0, behavior: "instant" });
+      $("nav-docs").classList.toggle("active", activeDoc !== "Platform-Firewall-Links-and-Risk");
+      $("nav-v4").classList.toggle("active", activeDoc === "Platform-Firewall-Links-and-Risk");
+      if (!INITIAL_DOC) window.scrollTo({ top: 0, behavior: "instant" });
     } else {
       currentSlug = null;
       $("overview-view").hidden = false;
@@ -530,8 +548,7 @@
       $("nav-overview").classList.add("active");
       $("nav-docs").classList.remove("active");
       $("nav-v4").classList.remove("active");
-      document.title = `RustDNS v${DATA.version} — Documentation & Windows Network Hub`;
-      window.scrollTo({ top: 0, behavior: "instant" });
+      document.title = `RustDNS v${DATA.version} — Free Driverless Windows DNS Benchmark, SmartDNS Proxy & WFP Firewall`;
     }
   }
 
@@ -592,7 +609,7 @@
       .forEach((btn) => {
         btn.addEventListener("click", () => {
           closeSearch();
-          window.location.hash = `#doc/${btn.dataset.slug}`;
+          window.location.href = docHref(btn.dataset.slug);
         });
       });
   }
@@ -665,7 +682,7 @@
   });
   $("hero-shot-trigger").addEventListener("click", () => {
     const s = UI[lang].shots[activeShotIdx] || UI[lang].shots[0];
-    openLightbox(`./images/${s.file}`, s.caption);
+    openLightbox(assetSrc(`images/${s.file}`), s.caption);
   });
 
   $("copy-verify-btn").addEventListener("click", () => {

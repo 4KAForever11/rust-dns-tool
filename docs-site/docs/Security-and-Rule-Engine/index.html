@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>100k+ Rule Engine &amp; Anti-Leak (十万级规则与防泄漏锁) — RustDNS v4.0.0 Docs</title>
+  <meta name="description" content="Lock-free 100k+ AdGuard/Hosts/Regex rule trie, safe atomic filter updates, DNS Rebinding/DGA/Tunnel detection &amp; anti-leak firewall lock. 无锁前缀树规则引擎、广告过滤治理、威胁启发式检测与防泄漏严格锁。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Clash Verge DNS coexist, DNS proxy Rust, Windows DNS 测速工具, 本地 DNS 代理" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Security-and-Rule-Engine/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="100k+ Rule Engine &amp; Anti-Leak (十万级规则与防泄漏锁) — RustDNS v4.0.0 Docs" />
+  <meta property="og:description" content="Lock-free 100k+ AdGuard/Hosts/Regex rule trie, safe atomic filter updates, DNS Rebinding/DGA/Tunnel detection &amp; anti-leak firewall lock. 无锁前缀树规则引擎、广告过滤治理、威胁启发式检测与防泄漏严格锁。" />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Security-and-Rule-Engine/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/security.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="100k+ Rule Engine &amp; Anti-Leak (十万级规则与防泄漏锁) — RustDNS v4.0.0 Docs" />
+  <meta name="twitter:description" content="Lock-free 100k+ AdGuard/Hosts/Regex rule trie, safe atomic filter updates, DNS Rebinding/DGA/Tunnel detection &amp; anti-leak firewall lock. 无锁前缀树规则引擎、广告过滤治理、威胁启发式检测与防泄漏严格锁。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/security.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"100k+ Rule Engine & Anti-Leak — RustDNS v4.0.0","description":"Lock-free 100k+ AdGuard/Hosts/Regex rule trie, safe atomic filter updates, DNS Rebinding/DGA/Tunnel detection & anti-leak firewall lock.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Security-and-Rule-Engine/","image":"https://4kaforever11.github.io/rust-dns-tool/images/security.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"v4.0 Network Hub & Extensions","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"100k+ Rule Engine & Anti-Leak","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Security-and-Rule-Engine/"}]}]}</script>
+  <link rel="icon" type="image/png" href="../../images/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rustdns-docs-theme") || "system";
+        var dark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../styles.css" />
+</head>
+<body data-base="../.." data-initial-doc="Security-and-Rule-Engine">
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <a class="brand" href="../../">
+          <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
+          <span class="brand-name">RustDNS</span>
+          <span class="version-pill" id="version-pill">v4.0.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button id="search-trigger" class="search-trigger" type="button" aria-label="Search docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span id="search-placeholder-text">Search docs…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-en" type="button" aria-pressed="true">EN</button>
+          <button id="lang-zh" type="button" aria-pressed="false">中文</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/4KAForever11/rust-dns-tool" target="_blank" rel="noopener" aria-label="GitHub Repository" title="GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- View 1: Landing Overview -->
+  <main id="overview-view" class="overview-view" hidden>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" id="hero-eyebrow">Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT</div>
+          <h1 id="hero-title">The driverless Windows DNS &amp; network control center.</h1>
+          <p class="hero-lead" id="hero-lead">
+            Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.0.0 Portable</a>
+            <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">Community Templates →</a>
+          </div>
+          <div class="hero-footnote" id="hero-footnote">
+            Windows 10 / 11 x64 · GUI &amp; Headless CLI + Local MCP Server · Synced with GitHub Wiki
+          </div>
+        </div>
+
+        <div class="hero-showcase">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.0.0 — Network Home</span>
+            </div>
+            <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.0.0 Screenshot" />
+            </button>
+          </div>
+          <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="proof-band">
+      <div class="container proof-strip" id="proof-strip"></div>
+    </section>
+
+    <section class="tracks-band">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 id="tracks-title">Complete Documentation Library</h2>
+            <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
+          </div>
+          <a class="btn btn-secondary" href="../../docs/Home/" id="tracks-open-all">Open Full Reader →</a>
+        </div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="../../docs/Home/">Documentation Home</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-band">
+      <div class="container trust-grid">
+        <div class="trust-copy">
+          <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
+          <p id="trust-desc">
+            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>PowerShell · Verify v4.0.0 Release</span>
+            <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
+          </div>
+          <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
+Get-FileHash .\RustDNS-v4.0.0-windows-x64-portable.exe -Algorithm SHA256
+
+# 2. Verify GitHub Actions Build Provenance attestation
+gh attestation verify .\RustDNS-v4.0.0-windows-x64-portable.exe --owner 4KAForever11
+
+# 3. Connect headless CLI as local stdio MCP Server
+rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- View 2: Interactive Wiki Docs Reader -->
+  <div id="docs-view" class="docs-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-top-row">
+        <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <span class="sidebar-meta">14 Guides</span>
+      </div>
+      <div id="sidebar-groups" class="sidebar-groups"></div>
+    </aside>
+
+    <article class="docs-article-wrap">
+      <div class="article-toolbar">
+        <div class="breadcrumbs" id="article-breadcrumbs"></div>
+        <div class="article-controls">
+          <div class="doc-lang-filter" role="group" aria-label="Article language display">
+            <button type="button" data-filter="en" id="doc-filter-en">EN</button>
+            <button type="button" data-filter="zh" id="doc-filter-zh">中文</button>
+            <button type="button" data-filter="both" id="doc-filter-both">Both</button>
+          </div>
+          <a id="wiki-source-link" class="wiki-source-link" href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki ↗</a>
+        </div>
+      </div>
+
+      <div id="article-content" class="markdown-body"><h1>100k+ Rule Engine, Ad-Filter Governance &amp; Anti-Leak Lock / 十万级规则引擎、防泄漏锁与威胁检测</h1>
+<hr />
+<h2>🌐 English</h2>
+<ul><li><strong>Lock-Free Reversed-Label Trie</strong>: Compiles 100,000+ AdGuard, Hosts, Regex, and <code>geosite:</code> rules into an <code>ArcSwap</code> trie for microsecond lookups.</li><li><strong>Safe Atomic Filter Governance</strong>: Subscription updates validate syntax, trial-compile to guard against empty/corrupted upstream drops, back up the prior ruleset, and swap atomically with 1-click rollback. Includes Top-15 blocked domains, per-app block leaderboard, rule source lookup, temporary pause (5–60 min), and historical replay impact simulation.</li><li><strong>Local Threat Heuristics</strong>: Zero-cloud detection for DNS Rebinding, high-entropy DGA NXDOMAIN bursts, DNS tunneling, and per-process QPS flood throttling.</li><li><strong>DNS Bypass Audit &amp; Anti-Leak Strict Lock</strong>: Scans processes connecting directly to external port 53/853 or public DoH IPs, and optionally installs Windows Firewall <code>RustDNS_AntiLeak_*</code> rules (automatically cleaned up on stop, exit, or Windows shutdown). For user-mode WFP per-app blocking, see <a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall &amp; Platform Extensions</a>.</li></ul>
+<hr />
+<h2>🇨🇳 简体中文</h2>
+<p>RustDNS 在左侧 <strong>「安防引擎」</strong> 页面集成了三层本地网络安防能力：十万级无锁规则引擎、零云端本地威胁启发式检测、以及 DNS 绕过审计与 Windows 防火墙防泄漏严格锁。</p>
+<figure class="md-figure"><img src="../../images/security.png" alt="安防引擎：十万级规则树、DNS 绕过审计与 Windows 防火墙防泄漏严格锁" /></figure>
+<hr />
+<h2>1. 十万级规则引擎（反转前缀树 + <code>ArcSwap</code> 无锁热切换）</h2>
+<p>底层采用 <strong>反转标签前缀树（Reversed-Label Prefix Trie）</strong>，以 <code>.</code> 为界从顶级域倒序索引，即使加载 <strong>100,000+ 条规则</strong>，单次查询匹配仍在微秒级完成；订阅更新或编辑规则时在后台线程编译新树，通过 <code>ArcSwap</code> 原子指针交换，<strong>整个更新过程零停顿、不中断任何正在进行的 DNS 解析</strong>。</p>
+<h3>1.1 支持的规则语法全示例</h3>
+<p>| 语法类型 | 示例 | 含义与优先级 | | --- | --- | --- | | <strong>AdGuard 拦截</strong> | <code>\|\|doubleclick.net^</code> | 拦截 <code>doubleclick.net</code> 及全部子域名 | | <strong>AdGuard 放行白名单</strong> | <code>@@\|\|safe.doubleclick.net^</code> | 放行指定域名（优先级高于普通拦截规则） | | <strong>AdGuard 强制修饰符</strong> | <code>\|\|bad.example.com^$important</code> / <code>@@\|\|ok.example.com^$important</code> | 最高优先级强制拦截或强制放行 | | <strong>通配符后缀</strong> | <code>*.adservice.google.com</code> | 匹配自身及所有子域名 | | <strong>精确域名</strong> | <code>metrics.vendor.com</code> | 仅精确匹配该域名 | | <strong>标准 Hosts 格式</strong> | <code>0.0.0.0 ads.example.com</code> 或 <code>127.0.0.1 track.example.com</code> | 直接导入常见去广告 Hosts 列表 | | <strong>正则表达式</strong> | <code>/^ad\d+\.example\.com$/</code> | 正则匹配（支持尾部附加 <code>$important</code>） | | <strong>内置 GeoSite 标签</strong> | <code>geosite:category-ads-all</code>、<code>geosite:cn</code>、<code>geosite:private</code> | 使用内置精选分类标签快速拦截或分流 | | <strong>V2Ray <code>geosite.dat</code></strong> | 引擎原生内置纯 Rust Protobuf 解码器 | 可直接解析标准 V2Ray <code>geosite.dat</code> 二进制数据包 |</p>
+<h3>1.2 在线规则订阅示例</h3>
+<p>在「安防引擎 → 规则订阅」中已预置两条主流高质量规则源（默认关闭，可按需勾选并点击 <strong>「立即同步」</strong>；GitHub 地址在国内环境下可自动通过内置加速站拉取）：</p>
+<ul><li><strong>AdGuard DNS Filter</strong>：<code>https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt</code></li><li><strong>anti-AD 中文广告过滤规则</strong>：<code>https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-adguard.txt</code></li></ul>
+<p>你也可以在顶部输入框粘贴任意自定义的 AdGuard / Hosts 规则 URL 添加新订阅。</p>
+<hr />
+<h2>2. 本地威胁启发式引擎（零云端依赖）</h2>
+<p>运行在代理转发路径上，额外耗时 <code>&lt; 0.05ms</code>，不上传任何用户查询隐私：</p>
+<p>| 防护模块 | 检测原理 | 触发后的处理 | | --- | --- | --- | | <strong>DNS Rebinding 攻击防护</strong> | 公网域名解析出私网（<code>10/8</code>、<code>172.16/12</code>、<code>192.168/16</code>、<code>100.64/10</code>）、回环（<code>127/8</code>、<code>::1</code>）、链路本地（<code>169.254/16</code>、<code>fe80::/10</code>）或 IPv6 ULA（<code>fc00::/7</code>）地址时触发；自动豁免 <code>.local</code> / <code>.lan</code> / <code>.corp</code> / <code>.internal</code> / <code>.home.arpa</code> / <code>.test</code> 等内网后缀及单标签主机名 | 立即返回 <code>REFUSED</code> 拦截并记录高危安全事件、触发主动告警 | | <strong>恶意软件 DGA 突发识别</strong> | 对长度 ≥ 10 且非 <code>xn--</code> Punycode 的最左子域标签计算 <strong>香农信息熵</strong>；当某进程短时间内连续产生大量高熵（<code>&gt; 3.8</code>）且返回 <code>NXDOMAIN</code> 的域名时触发 | 标记疑似僵尸网络 / 恶意软件 C2 域生成算法并告警 | | <strong>DNS 隧道检测</strong> | 识别单标签超长（<code>&gt; 50</code> 字符）或域名总长超长（<code>&gt; 120</code> 字符），特别是伴随 <code>TXT</code> / <code>NULL</code> / <code>CNAME</code> 记录的数据外泄隧道特征 | 记录安全事件并触发主动告警 | | <strong>单进程 QPS 洪泛限流</strong> | 默认每进程限制 <code>80 QPS</code>（可自定义调整或设为 <code>0</code> 关闭） | 防止异常死循环软件打爆本地缓存或上游配额 |</p>
+<hr />
+<h2>3. DNS 绕过审计 &amp; 防泄漏严格锁</h2>
+<p>即使系统网卡已经指向 <code>127.0.0.1:53</code>，部分软件（例如硬编码 <code>8.8.8.8:53</code> 的游戏客户端、或内置私有 DoH <code>1.1.1.1:443</code> 的浏览器）仍会绕过本机 DNS 代理。</p>
+<h3>3.1 只读绕过审计（零副作用）</h3>
+<p>在「安防引擎」点击 <strong>「立即扫描绕过」</strong>（或运行 <code>rustdns security audit</code>）：</p>
+<ul><li>扫描 Windows 实时 Socket 表，精准揪出直接访问外部 <code>TCP/UDP 53</code>、<code>TCP 853 (DoT)</code> 以及已知公共 DoH IP <code>443</code>（Cloudflare / Google / Quad9 / AliDNS / DNSPod / AdGuard / NextDNS）的进程名、PID、数字签名与目标地址。</li></ul>
+<h3>3.2 防泄漏严格锁（Windows 防火墙出站规则）</h3>
+<p>开启 <strong>「防泄漏严格锁」</strong>（需管理员权限且建议先启动本地代理）后，RustDNS 会自动部署一组带有统一前缀 <code>RustDNS_AntiLeak_</code> 的 Windows Defender 防火墙出站规则：</p>
+<ol><li><code>RustDNS_AntiLeak_Allow_Self</code> — 放行 RustDNS 自身进程出站（以便代理访问 DoH/DoT/DoQ 上游）</li><li><code>RustDNS_AntiLeak_Allow_Local53_UDP/TCP</code> — 放行所有程序访问本地 <code>127.0.0.1:53</code></li><li><code>RustDNS_AntiLeak_Allow_App_*</code> — 自动放行你在「应用画像」中勾选了 <strong>「允许防泄漏锁直连白名单」</strong> 的进程（如 Clash / Mihomo / Sing-box / WSL）</li><li><code>RustDNS_AntiLeak_Block_Ext53_UDP/TCP</code> &amp; <code>RustDNS_AntiLeak_Block_Ext853_TCP</code> — 拦截其他所有进程直连外部 <code>53</code> 与 <code>853</code> 端口</li></ol>
+<blockquote><p><strong>安全退出保证</strong>：无论你是手动关闭严格锁、停止本地代理、点击托盘退出，还是正常关闭 Windows 系统，RustDNS 都会**自动彻底清理全部 <code>RustDNS_AntiLeak_*</code> 防火墙规则**，绝不留下断网隐患。应急手动清理命令见 <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/FAQ-and-Troubleshooting#4-开启防泄漏严格锁后代理工具断网或防火墙规则残留怎么办">FAQ：防泄漏锁残留如何清理</a>。</p></blockquote>
+<hr />
+<h2>5. 广告过滤与规则管理增强（v3.6.0+）</h2>
+<p>在「安防引擎」的<strong>广告过滤治理面板</strong>中，v3.6.0 新增了面向日常排误拦与订阅安全更新的一整套工具：</p>
+<ul><li><strong>安全订阅更新管线</strong>：每次拉取远程订阅都严格执行 <strong>下载 → 合法性校验（拒绝 HTML 错误页/二进制/空表）→ 试编译并检测规则数骤降 → 备份旧版 → 原子替换</strong>；若新规则异常则自动保留旧版并记录报错。</li><li><strong>更新差异对比与一键回滚</strong>：展示每次订阅更新的新增/移除规则数量及示例条目，随时支持一键恢复上一版本。</li><li><strong>临时暂停过滤</strong>：支持一键暂停广告过滤 <strong>5 分钟 / 30 分钟 / 60 分钟</strong> 或立即恢复，临时排查网页功能异常时无需手动改规则。</li><li><strong>广告拦截排行榜与精准排误拦</strong>：展示拦截域名 Top 15 与按应用拦截排行；支持查询任意域名的具体命中规则行与订阅来源，并提供一键放行误拦域名及其子域名。</li><li><strong>历史查询影响模拟</strong>：正式写入新过滤规则前，可输入草稿规则回放最近的历史 DNS 查询，提前统计「新增拦截数 / 解除拦截数」与命中示例。</li></ul></div>
+
+      <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
+    </article>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-title" id="toc-title">On this page</div>
+      <nav id="toc-list" class="toc-list"></nav>
+    </aside>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.0.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+      </div>
+      <div class="footer-links">
+        <a href="../../" id="ft-overview">Overview</a>
+        <a href="../../docs/Home/" id="ft-docs">Docs</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Text Search Modal (Ctrl+K) -->
+  <div id="search-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <button id="search-close" class="kbd-btn" type="button">Esc</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-overlay lightbox-overlay" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <figure class="lightbox-figure">
+      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="../../docs-bundle.js"></script>
+  <script src="../../app.js"></script>
+</body>
+</html>

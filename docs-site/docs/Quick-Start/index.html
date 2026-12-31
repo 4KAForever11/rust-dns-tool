@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quick Start &amp; Dual Modes (快速上手与双模式) — RustDNS v4.0.0 Docs</title>
+  <meta name="description" content="Windows 10/11 setup, Simple &amp; Pro modes, bottom-left EN/ZH toggle, shortcuts &amp; UAC permission model. 环境要求、简洁/专业双模式、左下角中英切换、快捷键与权限模型。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Clash Verge DNS coexist, DNS proxy Rust, Windows DNS 测速工具, 本地 DNS 代理" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="Quick Start &amp; Dual Modes (快速上手与双模式) — RustDNS v4.0.0 Docs" />
+  <meta property="og:description" content="Windows 10/11 setup, Simple &amp; Pro modes, bottom-left EN/ZH toggle, shortcuts &amp; UAC permission model. 环境要求、简洁/专业双模式、左下角中英切换、快捷键与权限模型。" />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Quick Start &amp; Dual Modes (快速上手与双模式) — RustDNS v4.0.0 Docs" />
+  <meta name="twitter:description" content="Windows 10/11 setup, Simple &amp; Pro modes, bottom-left EN/ZH toggle, shortcuts &amp; UAC permission model. 环境要求、简洁/专业双模式、左下角中英切换、快捷键与权限模型。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Quick Start & Dual Modes — RustDNS v4.0.0","description":"Windows 10/11 setup, Simple & Pro modes, bottom-left EN/ZH toggle, shortcuts & UAC permission model.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/","image":"https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"Getting Started","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Quick Start & Dual Modes","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Quick-Start/"}]}]}</script>
+  <link rel="icon" type="image/png" href="../../images/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rustdns-docs-theme") || "system";
+        var dark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../styles.css" />
+</head>
+<body data-base="../.." data-initial-doc="Quick-Start">
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <a class="brand" href="../../">
+          <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
+          <span class="brand-name">RustDNS</span>
+          <span class="version-pill" id="version-pill">v4.0.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button id="search-trigger" class="search-trigger" type="button" aria-label="Search docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span id="search-placeholder-text">Search docs…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-en" type="button" aria-pressed="true">EN</button>
+          <button id="lang-zh" type="button" aria-pressed="false">中文</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/4KAForever11/rust-dns-tool" target="_blank" rel="noopener" aria-label="GitHub Repository" title="GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- View 1: Landing Overview -->
+  <main id="overview-view" class="overview-view" hidden>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" id="hero-eyebrow">Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT</div>
+          <h1 id="hero-title">The driverless Windows DNS &amp; network control center.</h1>
+          <p class="hero-lead" id="hero-lead">
+            Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.0.0 Portable</a>
+            <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">Community Templates →</a>
+          </div>
+          <div class="hero-footnote" id="hero-footnote">
+            Windows 10 / 11 x64 · GUI &amp; Headless CLI + Local MCP Server · Synced with GitHub Wiki
+          </div>
+        </div>
+
+        <div class="hero-showcase">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.0.0 — Network Home</span>
+            </div>
+            <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.0.0 Screenshot" />
+            </button>
+          </div>
+          <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="proof-band">
+      <div class="container proof-strip" id="proof-strip"></div>
+    </section>
+
+    <section class="tracks-band">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 id="tracks-title">Complete Documentation Library</h2>
+            <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
+          </div>
+          <a class="btn btn-secondary" href="../../docs/Home/" id="tracks-open-all">Open Full Reader →</a>
+        </div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="../../docs/Home/">Documentation Home</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-band">
+      <div class="container trust-grid">
+        <div class="trust-copy">
+          <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
+          <p id="trust-desc">
+            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>PowerShell · Verify v4.0.0 Release</span>
+            <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
+          </div>
+          <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
+Get-FileHash .\RustDNS-v4.0.0-windows-x64-portable.exe -Algorithm SHA256
+
+# 2. Verify GitHub Actions Build Provenance attestation
+gh attestation verify .\RustDNS-v4.0.0-windows-x64-portable.exe --owner 4KAForever11
+
+# 3. Connect headless CLI as local stdio MCP Server
+rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- View 2: Interactive Wiki Docs Reader -->
+  <div id="docs-view" class="docs-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-top-row">
+        <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <span class="sidebar-meta">14 Guides</span>
+      </div>
+      <div id="sidebar-groups" class="sidebar-groups"></div>
+    </aside>
+
+    <article class="docs-article-wrap">
+      <div class="article-toolbar">
+        <div class="breadcrumbs" id="article-breadcrumbs"></div>
+        <div class="article-controls">
+          <div class="doc-lang-filter" role="group" aria-label="Article language display">
+            <button type="button" data-filter="en" id="doc-filter-en">EN</button>
+            <button type="button" data-filter="zh" id="doc-filter-zh">中文</button>
+            <button type="button" data-filter="both" id="doc-filter-both">Both</button>
+          </div>
+          <a id="wiki-source-link" class="wiki-source-link" href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki ↗</a>
+        </div>
+      </div>
+
+      <div id="article-content" class="markdown-body"><h1>Quick Start &amp; Installation Guide / 快速上手与安装指南</h1>
+<hr />
+<h2>🌐 English</h2>
+<h3>1. System Requirements</h3>
+<ul><li><strong>OS</strong>: Windows 10 / 11 (x64). Build 19041+ uses native Win32 <code>SetInterfaceDnsSettings</code>; Windows 11 (Build 22000+) adds native DoH template registration and Mica window backdrop.</li><li><strong>Portable GUI</strong>: Single executable (<code>RustDNS-v4.0.0-windows-x64-portable.exe</code>), zero installation required.</li><li><strong>Headless CLI</strong>: <code>rustdns-v4.0.0-windows-x64.exe</code> (static, zero dependencies, includes <code>rustdns mcp</code> stdio server).</li></ul>
+<h3>2. Simple vs. Pro Dual Modes &amp; Instant Language Switching</h3>
+<ul><li><strong>Simple Mode</strong> (<code>简洁模式</code>): Focused everyday views — Network Home, Speed &amp; Pick, Health Check, Site Doctor, Ad Filter, Restore DNS, Presets &amp; Snapshots, Settings, and About.</li><li><strong>Pro Mode</strong> (<code>专业模式</code>): Unlocks DNS Path Trace, Auto-Quality, Local DNS Proxy, ETW App Profiles, WFP App Firewall, Link Tools (WinMTR), Threat &amp; Behavior Risk, Platform Extensions (Rhai Hooks, E2EE Sync, Community Templates), Telemetry, and Auto-Profile.</li><li><strong>Language Toggle (Default Chinese)</strong>: Switch between <strong>中文</strong> and <strong>EN</strong> anytime via the <strong><code>中 | EN</code></strong> segmented button at the bottom-left of the sidebar (both Simple and Pro modes) or in <strong>Settings → Appearance &amp; Language</strong>.</li></ul>
+<figure class="md-figure"><img src="../../images/home-simple-en.png" alt="Simple Mode with bottom-left EN/ZH toggle" /></figure>
+<h3>3. Permissions, Shortcuts &amp; Config Storage</h3>
+<ul><li>Read-only actions (benchmarking, diagnostics, health check, WinMTR, sandbox dry-run) require <strong>no admin privileges</strong>. Writing DNS, binding port 53, or opening WFP firewall rules prompts for UAC elevation transparently.</li><li><strong>Shortcuts</strong>: <code>F5</code> Benchmark · <code>Ctrl+B</code> Apply Fastest · <code>Ctrl+F</code> Flush Cache · <code>Ctrl+R</code> Restore DHCP · <code>Ctrl+K</code> Command Palette.</li><li><strong>Config Directory</strong>: <code>%APPDATA%\RustDNS\</code> (shared between GUI and CLI).</li></ul>
+<hr />
+<h2>🇨🇳 简体中文</h2>
+<h2>1. 运行环境要求</h2>
+<ul><li><strong>操作系统</strong>：Windows 10 (x64) 或 Windows 11 (x64)</li><li>Windows 10 Build 19041 (2004) 及以上优先使用原生 Win32 <code>SetInterfaceDnsSettings</code> 接口写入 DNS；更早版本自动兼容隐藏 <code>netsh</code>。</li><li>Windows 11 (Build 22000+) 自动支持系统级 DoH 模板注册及窗口 Mica 云母材质。</li><li><strong>WebView2 运行时</strong>：Windows 11 与最新 Windows 10 均已内置；如精简版系统缺失，可前往微软官网安装 <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">WebView2 Runtime</a>。</li><li><strong>CLI 版本</strong>：无任何外部依赖，纯静态链接可执行文件，双击或放入 <code>PATH</code> 即可运行。</li></ul>
+<hr />
+<h2>2. 下载与安装</h2>
+<p>前往 <a href="https://github.com/4KAForever11/rust-dns-tool/releases">GitHub Releases</a> 下载对应资产（可在 <code>SHA256SUMS.txt</code> 中核对文件哈希）：</p>
+<p>| 文件名 | 适用场景 | 说明 | | --- | --- | --- | | <code>RustDNS-v3.3.0-windows-x64-portable.exe</code> | <strong>桌面图形用户（推荐）</strong> | 绿色单文件便携版，无需安装，放在任意固定目录（如 <code>D:\Tools\RustDNS\</code>）双击即可运行 | | <code>rustdns-v3.3.0-windows-x64.exe</code> | <strong>脚本 / 运维 / 终端用户</strong> | 无头 CLI 版本，建议重命名为 <code>rustdns.exe</code> 并加入系统环境变量 <code>PATH</code> |</p>
+<h3>核对下载文件完整性（PowerShell）</h3>
+<pre><code>Get-FileHash .\RustDNS-v3.3.0-windows-x64-portable.exe -Algorithm SHA256</code></pre>
+<p>将输出结果与 Release 页面中的 <code>SHA256SUMS.txt</code> 对比一致即可。</p>
+<hr />
+<h2>3. 权限模型：只读模式 vs 管理员提权</h2>
+<p>RustDNS 默认以<strong>普通权限</strong>启动，不会在打开瞬间强弹 UAC 窗口：</p>
+<p>| 操作类型 | 普通权限（只读模式） | 管理员权限 | | --- | :---: | :---: | | 全协议并发测速（UDP / TCP / DoH / DoT / DoQ） | ✅ 可用 | ✅ 可用 | | DNS 解析诊断、ECS 模拟、多节点对比、Hosts 冲突预览 | ✅ 可用 | ✅ 可用 | | 刷新系统 DNS 缓存 (<code>DnsFlushResolverCache</code>) | ✅ 可用 | ✅ 可用 | | SQLite 历史查询、趋势图查看、进程签名检查 | ✅ 可用 | ✅ 可用 | | 修改网卡 DNS / 恢复 DHCP / 回滚配置快照 | ⚠️ 提示提权 | ✅ 可用 | | 写入或还原系统 <code>C:\Windows\System32\drivers\etc\hosts</code> | ⚠️ 提示提权 | ✅ 可用 | | 启动本地 <code>127.0.0.1:53</code> 代理、ETW 进程追踪、防泄漏防火墙锁 | ⚠️ 提示提权 | ✅ 可用 |</p>
+<ul><li>顶部标题栏右侧会显示当前权限状态：非管理员时为低调的 <strong>「只读」</strong> 徽章，点击即可通过 UAC 一键提权重启；所有写入类按钮旁也会带有盾牌提示图标。</li></ul>
+<figure class="md-figure"><img src="../../images/benchmark.png" alt="RustDNS 顶部一体化标题栏与测速主界面" /></figure>
+<hr />
+<h2>4. 快捷操作：命令面板、键盘快捷键与系统托盘</h2>
+<h3><code>Ctrl + K</code> 轻量命令面板</h3>
+<p>在任意页面按下 <code>Ctrl + K</code> 打开命令面板，支持模糊搜索与直接回车执行：</p>
+<ul><li>搜索任意 DNS 预设名称或 IP（如输入 <code>ali</code>、<code>1.1.1.1</code>、<code>doq</code>）直接应用</li><li>直接输入中文/英文动作命令：如 <code>刷新缓存</code>、<code>恢复 DHCP</code>、<code>深色主题</code>、<code>跟随系统</code>、<code>本地代理</code>、<code>安防</code>、<code>趋势观测</code></li><li>快速切换当前活动网卡或跳转任意工作台页面</li></ul>
+<h3>全局快捷键</h3>
+<p>| 快捷键 | 功能 | | --- | --- | | <code>F5</code> | 开始对当前列表测速 | | <code>Ctrl + B</code> | 一键应用当前测速最快的可达 DNS | | <code>Ctrl + Enter</code> | 应用当前选中的 DNS 行 | | <code>Ctrl + R</code> | 恢复当前网卡为自动获取 DNS (DHCP) | | <code>Ctrl + F</code> | 立即刷新 Windows DNS 缓存 | | <code>Ctrl + K</code> | 打开 / 关闭命令面板 | | <code>Ctrl + Shift + R</code> | 重新枚举 Windows 网卡列表 |</p>
+<h3>系统托盘快捷控制台</h3>
+<p>在「偏好设置」中开启 <strong>「关闭窗口时最小化至系统托盘」</strong> 后：</p>
+<ul><li>再次双击 <code>RustDNS.exe</code> 会自动唤醒已运行的主窗口（Win32 命名互斥锁单实例保护，不会启动重复进程）。</li><li>右键托盘图标无需打开主窗口即可：</li><li>查看当前活动网卡及生效 DNS / DoH 状态</li><li>一键切换你收藏的常用 DNS 预设（在测速页点击星标收藏，最多 5 组）</li><li>一键刷新 DNS 缓存或恢复 DHCP</li></ul>
+<hr />
+<h2>5. 数据与配置文件存储位置</h2>
+<p>RustDNS 不修改系统注册表启动项，所有个人配置与本地数据均集中保存在当前用户的 Roaming 配置目录：</p>
+<pre><code>%APPDATA%\RustDNS\
+├── settings.json            # 主题、语言、测速参数、Safe Apply、更新线路与收藏预设
+├── custom_presets.json      # 用户自定义 DNS 预设
+├── benchmark_cache.json     # 最近一次测速缓存结果
+├── snapshots.json           # 最多 30 条网卡 DNS 配置变更快照
+├── network_rules.json       # Auto-Profile 场景自动切换规则
+├── automation_logs.json     # 场景自动切换历史日志
+├── hosts_groups.json        # Hosts 分组与远程订阅元数据
+├── hosts_suspended.json     # 代理共存自动暂停受管 Hosts 时的状态标记（关闭代理恢复后自动清除）
+├── hosts.rustdns.orig       # 首次写入系统 Hosts 前自动保留的原始备份
+├── local_proxy.json         # 本地 127.0.0.1:53 代理、优选、规则与告警配置
+├── app_policies.json        # 进程级 DNS 策略（追踪拦截 / 最速优选 / 专属上游）
+├── proxy_active.lock        # 本地代理运行期间的防崩溃恢复锁（正常停止时自动删除）
+├── rule_subs\               # 远程规则订阅本地缓存
+└── telemetry.db             # SQLite WAL 长期观测数据库（7 天明细 + 90 天小时聚合）</code></pre>
+<blockquote><p>便携版与 CLI (<code>rustdns.exe</code>) 共享同一份 <code>%APPDATA%\RustDNS\</code> 目录，你在桌面界面配置好的自定义预设、Hosts 分组和代理设置可以直接被 CLI 复用。</p></blockquote>
+<h3>在线智能更新中心</h3>
+<figure class="md-figure"><img src="../../images/about.png" alt="关于与智能在线更新中心" /></figure></div>
+
+      <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
+    </article>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-title" id="toc-title">On this page</div>
+      <nav id="toc-list" class="toc-list"></nav>
+    </aside>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.0.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+      </div>
+      <div class="footer-links">
+        <a href="../../" id="ft-overview">Overview</a>
+        <a href="../../docs/Home/" id="ft-docs">Docs</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Text Search Modal (Ctrl+K) -->
+  <div id="search-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <button id="search-close" class="kbd-btn" type="button">Esc</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-overlay lightbox-overlay" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <figure class="lightbox-figure">
+      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="../../docs-bundle.js"></script>
+  <script src="../../app.js"></script>
+</body>
+</html>

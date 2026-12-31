@@ -3,8 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>RustDNS v4.0 — Documentation &amp; Windows Network Hub</title>
-  <meta name="description" content="Official bilingual documentation for RustDNS v4.0: driverless Windows DNS benchmark, SmartDNS proxy, WFP app firewall, built-in WinMTR, Rhai script hooks, and E2EE config sync." />
+  <title>RustDNS v4.0 — Free Driverless Windows DNS Benchmark, SmartDNS Proxy &amp; WFP App Firewall</title>
+  <meta name="description" content="RustDNS is a free, open-source (MIT) Windows 10/11 DNS benchmark (UDP/TCP/DoH/DoT/DoQ), SmartDNS fastest-IP local proxy, driverless WFP app firewall, built-in WinMTR, Rhai script hooks &amp; E2EE config sync built with Rust." />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Clash Verge DNS coexist, DNS proxy Rust, Windows DNS 测速工具, 本地 DNS 代理" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="RustDNS v4.0 — Driverless Windows DNS Benchmark, SmartDNS Proxy &amp; WFP Firewall" />
+  <meta property="og:description" content="High-performance Rust + Tauri 2 Windows DNS &amp; network control center: 5-protocol benchmark, SmartDNS proxy, dynamic WFP app firewall, built-in WinMTR, Rhai hooks &amp; zero-knowledge E2EE sync." />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="RustDNS v4.0 — Driverless Windows DNS &amp; Network Hub" />
+  <meta name="twitter:description" content="Free MIT-licensed Rust DNS benchmark, SmartDNS fastest-IP proxy, dynamic WFP app firewall, built-in WinMTR &amp; E2EE config sync for Windows 10/11." />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"RustDNS","alternateName":"rust-dns-tool","applicationCategory":"NetworkingApplication","operatingSystem":"Windows 10, Windows 11","softwareVersion":"4.0.0","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"url":"https://4kaforever11.github.io/rust-dns-tool/","downloadUrl":"https://github.com/4KAForever11/rust-dns-tool/releases/latest","screenshot":"https://4kaforever11.github.io/rust-dns-tool/images/home-simple-en.png","codeRepository":"https://github.com/4KAForever11/rust-dns-tool","author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"description":"Driverless Rust-native Windows DNS benchmark (UDP/TCP/DoH/DoT/DoQ), SmartDNS fastest-IP local proxy, user-mode dynamic WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync."}</script>
   <link rel="icon" type="image/png" href="./images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -28,15 +42,15 @@
         <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
-        <a class="brand" href="#overview">
+        <a class="brand" href="./">
           <img src="./images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
           <span class="version-pill" id="version-pill">v4.0.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
-          <a href="#overview" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
-          <a href="#doc/Home" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="#doc/Platform-Firewall-Links-and-Risk" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
+          <a href="./" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="./docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="./docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -78,8 +92,8 @@
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.0.0 Portable</a>
-            <a class="btn btn-secondary" href="#doc/Quick-Start" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="#doc/Platform-Firewall-Links-and-Risk" id="cta-templates">Community Templates →</a>
+            <a class="btn btn-secondary" href="./docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="./docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">Community Templates →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
             Windows 10 / 11 x64 · GUI &amp; Headless CLI + Local MCP Server · Synced with GitHub Wiki
@@ -112,9 +126,28 @@
             <h2 id="tracks-title">Complete Documentation Library</h2>
             <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
           </div>
-          <a class="btn btn-secondary" href="#doc/Home" id="tracks-open-all">Open Full Reader →</a>
+          <a class="btn btn-secondary" href="./docs/Home/" id="tracks-open-all">Open Full Reader →</a>
         </div>
-        <div class="tracks-grid" id="tracks-grid"></div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="./docs/Home/">Documentation Home</a></li>
+              <li><a href="./docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
+              <li><a href="./docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
+              <li><a href="./docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
+              <li><a href="./docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
+              <li><a href="./docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="./docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="./docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
+              <li><a href="./docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
+              <li><a href="./docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="./docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="./docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="./docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="./docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
       </div>
     </section>
 
@@ -126,7 +159,7 @@
             Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-secondary" href="#doc/Architecture-and-Development" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-secondary" href="./docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
             <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
           </div>
         </div>
@@ -153,7 +186,7 @@ rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
-        <a href="#overview" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <a href="./" class="back-overview-link" id="back-overview-link">← Overview</a>
         <span class="sidebar-meta">14 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
@@ -190,8 +223,8 @@ rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
         <strong>RustDNS</strong> <span id="footer-copy">v4.0.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
-        <a href="#overview" id="ft-overview">Overview</a>
-        <a href="#doc/Home" id="ft-docs">Docs</a>
+        <a href="./" id="ft-overview">Overview</a>
+        <a href="./docs/Home/" id="ft-docs">Docs</a>
         <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
         <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
         <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>

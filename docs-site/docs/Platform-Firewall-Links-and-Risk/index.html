@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WFP Firewall, WinMTR, Risk &amp; Platform (防火墙·链路·风控·平台扩展) — RustDNS v4.0.0 Docs</title>
+  <meta name="description" content="Driverless user-mode WFP app firewall, built-in ICMP WinMTR without Npcap, threat baseline, sandboxed Rhai hooks &amp; E2EE WebDAV/Git/S3 sync. 免驱动 WFP 防火墙、WinMTR、行为风控、Rhai 脚本、E2EE 同步与社区模板投稿。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Clash Verge DNS coexist, DNS proxy Rust, Windows DNS 测速工具, 本地 DNS 代理" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="WFP Firewall, WinMTR, Risk &amp; Platform (防火墙·链路·风控·平台扩展) — RustDNS v4.0.0 Docs" />
+  <meta property="og:description" content="Driverless user-mode WFP app firewall, built-in ICMP WinMTR without Npcap, threat baseline, sandboxed Rhai hooks &amp; E2EE WebDAV/Git/S3 sync. 免驱动 WFP 防火墙、WinMTR、行为风控、Rhai 脚本、E2EE 同步与社区模板投稿。" />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/platform.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="WFP Firewall, WinMTR, Risk &amp; Platform (防火墙·链路·风控·平台扩展) — RustDNS v4.0.0 Docs" />
+  <meta name="twitter:description" content="Driverless user-mode WFP app firewall, built-in ICMP WinMTR without Npcap, threat baseline, sandboxed Rhai hooks &amp; E2EE WebDAV/Git/S3 sync. 免驱动 WFP 防火墙、WinMTR、行为风控、Rhai 脚本、E2EE 同步与社区模板投稿。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/platform.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"WFP Firewall, WinMTR, Risk & Platform — RustDNS v4.0.0","description":"Driverless user-mode WFP app firewall, built-in ICMP WinMTR without Npcap, threat baseline, sandboxed Rhai hooks & E2EE WebDAV/Git/S3 sync.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/","image":"https://4kaforever11.github.io/rust-dns-tool/images/platform.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"v4.0 Network Hub & Extensions","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"WFP Firewall, WinMTR, Risk & Platform","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Platform-Firewall-Links-and-Risk/"}]}]}</script>
+  <link rel="icon" type="image/png" href="../../images/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rustdns-docs-theme") || "system";
+        var dark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../styles.css" />
+</head>
+<body data-base="../.." data-initial-doc="Platform-Firewall-Links-and-Risk">
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <a class="brand" href="../../">
+          <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
+          <span class="brand-name">RustDNS</span>
+          <span class="version-pill" id="version-pill">v4.0.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button id="search-trigger" class="search-trigger" type="button" aria-label="Search docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span id="search-placeholder-text">Search docs…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-en" type="button" aria-pressed="true">EN</button>
+          <button id="lang-zh" type="button" aria-pressed="false">中文</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/4KAForever11/rust-dns-tool" target="_blank" rel="noopener" aria-label="GitHub Repository" title="GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- View 1: Landing Overview -->
+  <main id="overview-view" class="overview-view" hidden>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" id="hero-eyebrow">Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT</div>
+          <h1 id="hero-title">The driverless Windows DNS &amp; network control center.</h1>
+          <p class="hero-lead" id="hero-lead">
+            Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.0.0 Portable</a>
+            <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">Community Templates →</a>
+          </div>
+          <div class="hero-footnote" id="hero-footnote">
+            Windows 10 / 11 x64 · GUI &amp; Headless CLI + Local MCP Server · Synced with GitHub Wiki
+          </div>
+        </div>
+
+        <div class="hero-showcase">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.0.0 — Network Home</span>
+            </div>
+            <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.0.0 Screenshot" />
+            </button>
+          </div>
+          <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="proof-band">
+      <div class="container proof-strip" id="proof-strip"></div>
+    </section>
+
+    <section class="tracks-band">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 id="tracks-title">Complete Documentation Library</h2>
+            <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
+          </div>
+          <a class="btn btn-secondary" href="../../docs/Home/" id="tracks-open-all">Open Full Reader →</a>
+        </div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="../../docs/Home/">Documentation Home</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-band">
+      <div class="container trust-grid">
+        <div class="trust-copy">
+          <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
+          <p id="trust-desc">
+            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>PowerShell · Verify v4.0.0 Release</span>
+            <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
+          </div>
+          <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
+Get-FileHash .\RustDNS-v4.0.0-windows-x64-portable.exe -Algorithm SHA256
+
+# 2. Verify GitHub Actions Build Provenance attestation
+gh attestation verify .\RustDNS-v4.0.0-windows-x64-portable.exe --owner 4KAForever11
+
+# 3. Connect headless CLI as local stdio MCP Server
+rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- View 2: Interactive Wiki Docs Reader -->
+  <div id="docs-view" class="docs-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-top-row">
+        <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <span class="sidebar-meta">14 Guides</span>
+      </div>
+      <div id="sidebar-groups" class="sidebar-groups"></div>
+    </aside>
+
+    <article class="docs-article-wrap">
+      <div class="article-toolbar">
+        <div class="breadcrumbs" id="article-breadcrumbs"></div>
+        <div class="article-controls">
+          <div class="doc-lang-filter" role="group" aria-label="Article language display">
+            <button type="button" data-filter="en" id="doc-filter-en">EN</button>
+            <button type="button" data-filter="zh" id="doc-filter-zh">中文</button>
+            <button type="button" data-filter="both" id="doc-filter-both">Both</button>
+          </div>
+          <a id="wiki-source-link" class="wiki-source-link" href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki ↗</a>
+        </div>
+      </div>
+
+      <div id="article-content" class="markdown-body"><h1>WFP Firewall, Link Tools, Behavior Risk &amp; Platform Extensions (v4.0.0) / 防火墙、链路、风控与平台扩展</h1>
+<figure class="md-figure"><img src="../../images/platform.png" alt="Platform Extensions — Rhai Hooks, E2EE Sync &amp; Templates" /></figure>
+<hr />
+<h2>🌐 English</h2>
+<blockquote><p>All modules below live inside <strong>Pro Mode</strong> (<code>专业模式</code>) and follow RustDNS's strict <strong>lazy-loading resource budget</strong>: disabled modules consume <strong>0 RAM</strong> and register <strong>0 OS hooks</strong>.</p></blockquote>
+<h3>1. Driverless User-Mode WFP App Firewall (<code>进程防火墙</code>)</h3>
+<ul><li>Uses native Windows Filtering Platform (<code>FwpmEngineOpen0</code>) with <strong><code>FWPM_SESSION_FLAG_DYNAMIC</code></strong> — no kernel driver or EV cert required, and if RustDNS exits or crashes, the Windows kernel automatically deletes all temporary filters so your network is never locked out.</li><li><strong>Capabilities</strong>: One-click App Kill Switch, bare-IP connection blocking, unsigned executable outbound alerts, and embedded GeoIP + ASN country/operator blocking.</li><li><strong>Memory Discipline</strong>: Embedded <code>country.mmdb.gz</code> and <code>asn.mmdb.gz</code> stay compressed until you scan or add a region/ASN rule, and can be freed anytime via <strong>Settings → Trim Idle Cache</strong> when no rules are active.</li></ul>
+<h3>2. Link Tools, Built-in WinMTR &amp; Network Stack Tuning (<code>链路工具</code>)</h3>
+<ul><li><strong>Pure Rust WinMTR</strong>: Uses Win32 <code>IcmpSendEcho2</code> with incremental TTL (zero Npcap driver), displaying per-hop packet loss, min/avg/max/jitter, and ISP ASN labels. Right-click any slow query in Local Proxy to launch MTR directly.</li><li><strong>Process-Aware Boost</strong>: Auto-detects gaming or meeting processes to switch whitelisted domains to <code>StrictRace</code> fastest-IP racing and gently defer background updaters; automatically restores on exit.</li><li><strong>Network Stack Health</strong>: Bufferbloat load test (A+ to F rating), gateway ARP spoof monitoring, and snapshot-backed Windows NIC/stack tuning.</li></ul>
+<h3>3. Threat Intelligence, Behavior Baseline &amp; Local MCP (<code>威胁与行为</code>)</h3>
+<ul><li><strong>Zero-Privacy-Upload Feeds</strong>: Periodically syncs public HaGeZi TIF Mini, IPsum 5, and Spamhaus ASN-DROP lists and matches queries/connections strictly locally.</li><li><strong>Behavior Drift Baseline</strong>: Builds 7–30 day per-process connection/query baselines in local SQLite and flags sudden new countries, ASNs, ports, or query bursts.</li><li><strong>Local MCP Server (<code>rustdns mcp</code>)</strong>: Exposes <code>query_logs</code>, <code>process_profiles</code>, <code>compare_dns</code>, and <code>mtr</code> over stdio so AI coding tools can diagnose live Windows network issues directly.</li></ul>
+<h3>4. Platform Extensions (<code>平台扩展</code>)</h3>
+<h4>A. Sandboxed Rhai Script Hooks</h4>
+<ul><li>Expose safe <code>on_request(ctx)</code> (pre-query) and <code>on_response(ctx)</code> (post-query) hooks in the local DNS proxy pipeline.</li><li><strong>Safety Caps</strong>: No filesystem/network/process APIs; 5,000-op execution limit kills infinite loops in microseconds; zero hot-path overhead (<code>ArcSwapOption</code>) when disabled.</li><li><strong>Built-in Helpers</strong>: <code>domain_matches(domain, pattern)</code>, <code>hour_in_range(hour, start, end)</code>, <code>in_time_range(start, end)</code>, <code>has_ip_prefix(ips, prefix)</code>.</li><li>Includes 3 one-click starter scripts (Night-time DoH routing, Dev 600s TTL extender, Async Webhook alert with 30s dedup) + live <strong>Sandbox Dry-Run</strong> tester.</li></ul>
+<h4>B. Zero-Knowledge End-to-End Encrypted Config Sync</h4>
+<ul><li>Syncs custom presets, Hosts groups, Wi-Fi auto-switch rules, app policies, filter rules/subscriptions, Rhai hooks, and portable settings across multiple Windows PCs.</li><li><strong>Cryptography</strong>: <code>gzip</code> → <code>PBKDF2-HMAC-SHA256 (210,000 iterations)</code> → <code>AES-256-GCM</code> with random 16-byte salt &amp; 12-byte nonce (<code>rustdns-e2ee-v1</code>). Remote servers only ever see ciphertext.</li><li><strong>Supported Backends</strong>:</li><li><strong>WebDAV</strong>: Nutstore (坚果云), Nextcloud, Alist, Synology.</li><li><strong>Git Repository</strong>: GitHub / Gitea REST Contents API (no local <code>git</code> required).</li><li><strong>S3-Compatible</strong>: Pure Rust AWS SigV4 supporting Cloudflare R2, AWS S3, MinIO, Aliyun OSS.</li><li><strong>Local Credential Protection</strong>: Passphrases, passwords, PATs, and S3 secret keys are encrypted at rest with <strong>Windows DPAPI</strong> bound to your Windows user account. Every pull shows a diff preview and creates an automatic local restore point before applying.</li></ul>
+<h4>C. Built-in Templates, Sanitized Sharing &amp; How to Contribute Community Templates</h4>
+<ul><li><strong>3 One-Click Starter Templates</strong>: Gaming Low-Latency (<code>StrictRace</code>), Privacy Ad-Block (DoH + ZeroIp + domain masking), and Developer Turbo (geo-split + proxy coexist + optional dev TTL hook).</li><li><strong>Safe Rollback Drill</strong>: One-click 5-step non-destructive verification testing snapshot round-trip, AES-256-GCM tamper rejection, Rhai DoS breaker, sanitization leak check, and adapter rollback readiness.</li><li><strong>How to Contribute a Community Template (<code>rustdns-share-v1</code>)</strong>:</li><li>Go to <strong>Pro Mode → Platform → Templates · Share · Drill → Export Sanitized Share Bundle</strong>.</li><li>Fill in a clear title/description and click <strong>Generate Sanitized Share Bundle</strong>.</li><li>Verify the <strong>Redaction Audit Report</strong> (intranet Hosts <code>192.168.x</code>/<code>10.x</code>/<code>*.local</code>, private presets, Wi-Fi SSID/MAC rules, and all Webhook/Bark/ServerChan/Sync secrets are automatically stripped).</li><li>Save <code>.json</code> and submit via <strong>Pull Request</strong> to <a href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community"><code>templates/community/</code></a> (add a row to <code>templates/community/README.md</code>) OR open a <strong>GitHub Issue</strong> titled <code>[Template] &lt;Name&gt;</code> with the JSON attached.</li></ul>
+<hr />
+<h2>🇨🇳 简体中文</h2>
+<blockquote><p>以下全部能力均收口在 <strong>专业模式</strong> 中，并严格遵守 <strong>按需加载与资源预算红线</strong>：未开启时 0 内存占用、不挂系统钩子。</p></blockquote>
+<h3>1. 免驱动用户态 WFP 进程防火墙（<code>进程防火墙</code>）</h3>
+<ul><li>基于 Windows 用户态 Filtering Platform（<code>FwpmEngineOpen0</code>）并启用 <strong><code>FWPM_SESSION_FLAG_DYNAMIC</code></strong>，无需内核驱动与 EV 证书；一旦程序退出或异常崩溃，Windows 内核自动清理全部临时规则，杜绝永久断网锁死。</li><li>支持单软件一键断网、裸 IP 直连拦截、未签名程序首次外联提醒，以及内置 GeoIP/ASN 按国家或运营商拦截。</li></ul>
+<h3>2. 链路工具、内置 WinMTR 与网络栈体检（<code>链路工具</code>）</h3>
+<ul><li><strong>免驱动内置 WinMTR</strong>：基于 <code>IcmpSendEcho2</code> 实现逐跳丢包、最小/均值/最差延迟与抖动统计，并自动标注每跳运营商 ASN（支持在本地代理实时日志中右键域名一键发起路由追踪）。</li><li><strong>游戏 / 专注模式联动</strong>：检测指定游戏或会议进程启动后自动切换 <code>StrictRace</code> 最速 IP 优选并压制后台更新器，退出后自动恢复。</li><li><strong>网络栈体检</strong>：缓冲膨胀（Bufferbloat A+~F）测速评级、局域网网关 ARP 欺骗监测与带快照保护的网络栈诊断。</li></ul>
+<h3>3. 开源威胁情报、进程行为基线与本地 MCP（<code>威胁与行为</code>）</h3>
+<ul><li>零隐私上传本地比对 HaGeZi TIF Mini / IPsum 5 / Spamhaus ASN-DROP；按 7–30 天 SQLite 历史建立每进程画像并告警陌生国家/ASN/端口或突发流量漂移。</li><li>内置 <code>rustdns mcp</code>（stdio）让本地 AI 编程助手直接查询实时日志、进程画像、多节点 DNS 对比与 MTR。</li></ul>
+<h3>4. 平台扩展与多机协同（<code>平台扩展</code>）</h3>
+<ul><li><strong>Rhai 沙盒脚本钩子</strong>：支持代理请求前 <code>on_request(ctx)</code>（分流、拦截、NODATA、重定向 IP、按时段切上游）与响应后 <code>on_response(ctx)</code>（动态改写 TTL、二次拦截、异步推送 Webhook）；5,000 步硬上限防死循环，关闭时热路径零开销，自带微秒级沙盒试运行面板。</li><li><strong>零知识端到端加密同步</strong>：本地 Gzip + <code>PBKDF2-HMAC-SHA256 (210,000 次)</code> + <code>AES-256-GCM</code> 加密上传，支持 <strong>WebDAV / Git 仓库（GitHub/Gitea API）/ S3 兼容存储（Cloudflare R2 / MinIO / S3）</strong>；本机凭据使用 <strong>Windows DPAPI</strong> 保护；拉取前可预览差异并自动创建本地还原点。</li><li><strong>内置模板、安全回滚演练与社区模板投稿方式</strong>：</li><li>进入 <strong>专业模式 → 平台扩展 → 模板 · 分享 · 演练</strong>，填写标题和简介后点击 <strong>「生成脱敏分享包」</strong>。</li><li>核对 <strong>脱敏审计报告</strong>（确认内网 Hosts、私有预设、Wi-Fi SSID/MAC 规则及所有 Webhook/Bark/Server酱/同步密钥已全部剔除）。</li><li>点击 <strong>「保存 .json」</strong> 后，可通过 <strong>Pull Request</strong> 提交到仓库 <a href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community"><code>templates/community/</code></a> 目录（并在 <code>templates/community/README.md</code> 索引表中登记），或新建标题为 <code>[Template] 模板名称</code> 的 <strong>GitHub Issue</strong> 附上 JSON。</li><li>其他用户只需在「导入社区配置分享包」中粘贴 JSON，经校验预览即可一键套用（套用前自动留存本地备份，随时一键还原）。</li></ul></div>
+
+      <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
+    </article>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-title" id="toc-title">On this page</div>
+      <nav id="toc-list" class="toc-list"></nav>
+    </aside>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.0.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+      </div>
+      <div class="footer-links">
+        <a href="../../" id="ft-overview">Overview</a>
+        <a href="../../docs/Home/" id="ft-docs">Docs</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Text Search Modal (Ctrl+K) -->
+  <div id="search-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <button id="search-close" class="kbd-btn" type="button">Esc</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-overlay lightbox-overlay" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <figure class="lightbox-figure">
+      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="../../docs-bundle.js"></script>
+  <script src="../../app.js"></script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Diagnostics, SQLite &amp; Alerts (解析诊断、观测与告警) — RustDNS v4.0.0 Docs</title>
+  <meta name="description" content="EDNS0 + RFC 7871 ECS probing, IDN/PTR lookup, incremental SQLite P50/P95/P99 latency histograms, privacy modes &amp; Webhook/Bark alerts. ECS 分省排查、中文域名与反查、SQLite 增量直方图、隐私模式与主动告警。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Clash Verge DNS coexist, DNS proxy Rust, Windows DNS 测速工具, 本地 DNS 代理" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Diagnostics-and-Telemetry/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="Diagnostics, SQLite &amp; Alerts (解析诊断、观测与告警) — RustDNS v4.0.0 Docs" />
+  <meta property="og:description" content="EDNS0 + RFC 7871 ECS probing, IDN/PTR lookup, incremental SQLite P50/P95/P99 latency histograms, privacy modes &amp; Webhook/Bark alerts. ECS 分省排查、中文域名与反查、SQLite 增量直方图、隐私模式与主动告警。" />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Diagnostics-and-Telemetry/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/diagnostics.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Diagnostics, SQLite &amp; Alerts (解析诊断、观测与告警) — RustDNS v4.0.0 Docs" />
+  <meta name="twitter:description" content="EDNS0 + RFC 7871 ECS probing, IDN/PTR lookup, incremental SQLite P50/P95/P99 latency histograms, privacy modes &amp; Webhook/Bark alerts. ECS 分省排查、中文域名与反查、SQLite 增量直方图、隐私模式与主动告警。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/diagnostics.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Diagnostics, SQLite & Alerts — RustDNS v4.0.0","description":"EDNS0 + RFC 7871 ECS probing, IDN/PTR lookup, incremental SQLite P50/P95/P99 latency histograms, privacy modes & Webhook/Bark alerts.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Diagnostics-and-Telemetry/","image":"https://4kaforever11.github.io/rust-dns-tool/images/diagnostics.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"v4.0 Network Hub & Extensions","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Diagnostics, SQLite & Alerts","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Diagnostics-and-Telemetry/"}]}]}</script>
+  <link rel="icon" type="image/png" href="../../images/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rustdns-docs-theme") || "system";
+        var dark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../styles.css" />
+</head>
+<body data-base="../.." data-initial-doc="Diagnostics-and-Telemetry">
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <a class="brand" href="../../">
+          <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
+          <span class="brand-name">RustDNS</span>
+          <span class="version-pill" id="version-pill">v4.0.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.0 Hub</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button id="search-trigger" class="search-trigger" type="button" aria-label="Search docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span id="search-placeholder-text">Search docs…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-en" type="button" aria-pressed="true">EN</button>
+          <button id="lang-zh" type="button" aria-pressed="false">中文</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/4KAForever11/rust-dns-tool" target="_blank" rel="noopener" aria-label="GitHub Repository" title="GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- View 1: Landing Overview -->
+  <main id="overview-view" class="overview-view" hidden>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" id="hero-eyebrow">Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT</div>
+          <h1 id="hero-title">The driverless Windows DNS &amp; network control center.</h1>
+          <p class="hero-lead" id="hero-lead">
+            Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.0.0 Portable</a>
+            <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">Community Templates →</a>
+          </div>
+          <div class="hero-footnote" id="hero-footnote">
+            Windows 10 / 11 x64 · GUI &amp; Headless CLI + Local MCP Server · Synced with GitHub Wiki
+          </div>
+        </div>
+
+        <div class="hero-showcase">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.0.0 — Network Home</span>
+            </div>
+            <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.0.0 Screenshot" />
+            </button>
+          </div>
+          <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="proof-band">
+      <div class="container proof-strip" id="proof-strip"></div>
+    </section>
+
+    <section class="tracks-band">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 id="tracks-title">Complete Documentation Library</h2>
+            <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
+          </div>
+          <a class="btn btn-secondary" href="../../docs/Home/" id="tracks-open-all">Open Full Reader →</a>
+        </div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="../../docs/Home/">Documentation Home</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-band">
+      <div class="container trust-grid">
+        <div class="trust-copy">
+          <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
+          <p id="trust-desc">
+            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>PowerShell · Verify v4.0.0 Release</span>
+            <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
+          </div>
+          <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
+Get-FileHash .\RustDNS-v4.0.0-windows-x64-portable.exe -Algorithm SHA256
+
+# 2. Verify GitHub Actions Build Provenance attestation
+gh attestation verify .\RustDNS-v4.0.0-windows-x64-portable.exe --owner 4KAForever11
+
+# 3. Connect headless CLI as local stdio MCP Server
+rustdns-v4.0.0-windows-x64.exe mcp</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- View 2: Interactive Wiki Docs Reader -->
+  <div id="docs-view" class="docs-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-top-row">
+        <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <span class="sidebar-meta">14 Guides</span>
+      </div>
+      <div id="sidebar-groups" class="sidebar-groups"></div>
+    </aside>
+
+    <article class="docs-article-wrap">
+      <div class="article-toolbar">
+        <div class="breadcrumbs" id="article-breadcrumbs"></div>
+        <div class="article-controls">
+          <div class="doc-lang-filter" role="group" aria-label="Article language display">
+            <button type="button" data-filter="en" id="doc-filter-en">EN</button>
+            <button type="button" data-filter="zh" id="doc-filter-zh">中文</button>
+            <button type="button" data-filter="both" id="doc-filter-both">Both</button>
+          </div>
+          <a id="wiki-source-link" class="wiki-source-link" href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki ↗</a>
+        </div>
+      </div>
+
+      <div id="article-content" class="markdown-body"><h1>DNS Diagnostics, SQLite Telemetry &amp; Active Alerts / 解析诊断、SQLite 观测与主动告警</h1>
+<hr />
+<h2>🌐 English</h2>
+<ul><li><strong>Pro DNS Diagnostics</strong>: Supports <code>A / AAAA / CNAME / MX / TXT / NS / PTR / SOA / SRV / CAA / HTTPS</code>, EDNS0 + RFC 7871 <strong>ECS (EDNS Client Subnet)</strong> regional CDN probing, Unicode IDN Punycode conversion, multi-resolver hijack consensus comparison, and one-click sanitized Markdown diagnostic report export.</li><li><strong>Incremental SQLite WAL Telemetry</strong>: Fixed 25-bucket logarithmic <code>LatencyHistogram</code> computes exact hourly <code>P50 / P95 / P99</code> in O(1) without sorting raw events. Supports <strong>Full / Stats-Only / Disabled</strong> privacy modes, domain masking (<code>***.example.com</code>), per-app exclusion, range purge, and CSV/JSON export.</li><li><strong>Active Alerts</strong>: Cooldown-deduplicated notifications via Windows Toast, Webhook, Bark, and ServerChan.</li></ul>
+<hr />
+<h2>🇨🇳 简体中文</h2>
+<h2>一、专业 DNS 解析诊断（Diagnostics）</h2>
+<p>进入左侧 <strong>「解析诊断」</strong> 页面，无需安装 <code>dig</code> 或 WSL 即可完成深度协议排查：</p>
+<figure class="md-figure"><img src="../../images/diagnostics.png" alt="DNS 解析诊断、ECS 子网模拟与多节点劫持对比" /></figure>
+<h3>1. 支持的全部查询能力</h3>
+<ul><li><strong>11 种主流记录类型</strong>：<code>A</code>、<code>AAAA</code>、<code>CNAME</code>、<code>MX</code>、<code>TXT</code>、<code>NS</code>、<code>SOA</code>、<code>PTR</code>、<code>SRV</code>、<code>CAA</code>、<code>HTTPS</code>（Type 65）</li><li><strong>5 种传输协议</strong>：<code>UDP</code>（自动带 EDNS0 OPT，遇到 <code>TC=1</code> 截断自动切 TCP 重试）、<code>TCP</code>、<code>DoH</code>、<code>DoT</code>、<code>DoQ</code></li><li><strong>中文国际化域名 (IDN)</strong>：直接输入中文域名自动转 Punycode（<code>xn--...</code>）发起查询</li><li><strong>IP 反查 (PTR)</strong>：记录类型选 <code>PTR</code> 时直接输入 IPv4 / IPv6（如 <code>223.5.5.5</code>），自动转换为 <code>5.5.5.223.in-addr.arpa</code> 进行反向解析</li><li><strong>易读 TTL 展示</strong>：自动将原始秒数格式化为 <code>300s (5m)</code> 等人类可读格式</li></ul>
+<h3>2. 使用示例：EDNS Client Subnet (ECS) 排查 CDN 分省调度</h3>
+<p>想验证同一个域名在不同省份运营商用户眼里会被调度到哪个 CDN 节点？</p>
+<ol><li>域名输入 <code>www.bilibili.com</code>，记录类型选 <code>A</code>，服务器选支持 ECS 的解析器（如 <code>阿里 AliDNS</code>、<code>腾讯 DNSPod</code> 或 <code>Google Public DNS</code>）。</li><li>在 <strong>ECS 子网模拟（RFC 7871）</strong> 输入框中填入目标网段（例如广东电信 <code>113.108.0.0/24</code> 或上海移动 <code>221.130.33.0/24</code>）。</li><li>点击 <strong>「执行查询」</strong> 即可直观对比不同地区运营商获取到的 CDN 节点 IP。</li></ol>
+<h3>3. 多解析器劫持对比与一键脱敏排障报告</h3>
+<p>点击 <strong>「多节点对比」</strong> 会同时向 <strong>本机当前 DNS</strong>、<strong>阿里 DoH</strong>、<strong>腾讯 DoH</strong> 和 <strong>Cloudflare DoH</strong> 并发查询同一域名：</p>
+<ul><li><strong>共识高亮</strong>：自动聚类返回的 IP 集合——与加密上游一致的节点显示中性绿标；若本机 DNS 返回不同网段或明显污染 IP，直接以琥珀/红色边框高亮警示。</li><li><strong>一键复制脱敏 Markdown 报告</strong>：点击工具栏的 <strong>「复制脱敏诊断报告」</strong>，自动隐藏本机内网 IP 与 MAC 地址并生成结构化 Markdown，可直接粘贴到微信群、论坛或 GitHub Issue 请求协助排查。</li></ul>
+<hr />
+<h2>二、SQLite WAL 长期时序观测（Telemetry）</h2>
+<p>进入左侧 <strong>「趋势观测」</strong> 页面，查看本地代理持续沉淀的长期性能数据。</p>
+<figure class="md-figure"><img src="../../images/telemetry.png" alt="SQLite WAL 趋势观测：P50 / P95 / P99 分位延迟曲线、7 天历史检索与主动告警" /></figure>
+<h3>1. 存储与性能设计</h3>
+<ul><li>底层使用内嵌 <strong>SQLite WAL（Write-Ahead Logging）</strong> 数据库，保存在 <code>%APPDATA%\RustDNS\telemetry.db</code>。</li><li>代理转发热路径仅向有界内存 <code>mpsc</code> 通道投递事件，后台独立写入线程每 <strong>2 秒</strong> 或累计 <strong>200 条</strong> 在单事务内批量落盘，<strong>对 DNS 响应延迟零阻塞</strong>。</li><li><strong>两级滚动留存</strong>：</li><li><code>query_events</code> 明细表：自动保留最近 <strong>7 天</strong>，建有时间戳、域名、进程、动作联合索引。</li><li><code>hourly_metrics</code> 小时聚合表：自动保留 <strong>90 天</strong>，按小时精准计算真实 <strong>P50 / P95 / P99 分位延迟</strong>、查询总量、缓存命中、拦截次数、威胁事件及最速优选节省耗时。</li></ul>
+<h3>2. 三大观测子页面</h3>
+<ol><li><strong>P50 / P95 / P99 延迟趋势</strong>：顶部可切换 <strong>24 小时 / 72 小时 / 7 天</strong> 时间跨度；鼠标悬停在交互式 SVG 曲线上可查看每个小时桶的详细分位数据与优选省时，下方附小时级明细表。</li><li><strong>7 天历史检索</strong>：支持按 <strong>域名关键字</strong>（如 <code>github.com</code>）、<strong>进程名</strong>（如 <code>chrome.exe</code>）、<strong>处理动作</strong>（<code>proxy</code> / <code>cache</code> / <code>stale_cache</code> / <code>block</code> / <code>hosts</code> / <code>error</code>）与 <strong>慢查询阈值（如 <code>≥ 100 ms</code>）</strong> 组合筛选历史查询。</li><li><strong>CLI 随时查看</strong>：无需打开 GUI，在终端运行 <code>rustdns telemetry --hours 24</code> 或 <code>--json</code> 即可拉取指标。</li></ol>
+<hr />
+<h2>三、主动告警推送配置示例</h2>
+<p>在 <strong>「趋势观测 → 主动告警配置」</strong> 中，你可以让 RustDNS 在拦截 DNS Rebinding 攻击、发现 DGA 突发/DNS 隧道、或上游 DNS 连续失败触发熔断时主动通知你。</p>
+<h3>1. 防风暴冷却机制</h3>
+<ul><li>同一 <code>(告警类型, 目标键)</code> 在冷却窗口内（默认 <code>180 秒</code>，可调 <code>10 ~ 86400 秒</code>）只会推送一次，避免网络短暂抖动导致消息轰炸。</li></ul>
+<h3>2. 多渠道配置填写示例</h3>
+<p>| 推送渠道 | 配置填法示例 | 说明 | | --- | --- | --- | | <strong>Windows 系统通知</strong> | 勾选「Windows 系统通知 / 托盘提醒」 | 同时触发右下角应用内红色 Toast 与 Windows 托盘气球提醒 | | <strong>Webhook JSON</strong> | <code>https://open.feishu.cn/open-apis/bot/v2/hook/xxxx</code>&lt;br&gt;<code>https://oapi.dingtalk.com/robot/send?access_token=xxxx</code>&lt;br&gt;<code>https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxx</code>&lt;br&gt;<code>https://discord.com/api/webhooks/xxxx/yyyy</code> | 发送标准 JSON POST，字段同时兼容飞书 / 钉钉 / 企业微信 / Discord / Slack / 自定义接收端（包含 <code>title</code>、<code>body</code>、<code>text</code>、<code>content</code>、<code>msg_type</code>） | | <strong>Bark (iOS)</strong> | <code>https://api.day.app/你的DeviceKey</code> | 自动以 <code>/{title}/{body}</code> 格式推送到 iPhone / iPad | | <strong>Server酱 (微信)</strong> | <code>SCTxxxxxxxxxxxxxxxx</code> | 仅填写 SendKey，自动请求 <code>https://sctapi.ftqq.com/&lt;SendKey&gt;.send</code> |</p>
+<p>配置完成后点击 <strong>「保存告警配置」</strong>，再点击 <strong>「发送测试告警」</strong>，右侧「告警推送记录」会实时展示每个通道的送达状态与错误信息。</p></div>
+
+      <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
+    </article>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-title" id="toc-title">On this page</div>
+      <nav id="toc-list" class="toc-list"></nav>
+    </aside>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.0.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+      </div>
+      <div class="footer-links">
+        <a href="../../" id="ft-overview">Overview</a>
+        <a href="../../docs/Home/" id="ft-docs">Docs</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Text Search Modal (Ctrl+K) -->
+  <div id="search-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <button id="search-close" class="kbd-btn" type="button">Esc</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-overlay lightbox-overlay" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <figure class="lightbox-figure">
+      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="../../docs-bundle.js"></script>
+  <script src="../../app.js"></script>
+</body>
+</html>
