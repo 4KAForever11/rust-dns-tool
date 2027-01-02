@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "💬 功能建议与路线图讨论 / Discussions & Roadmap"
+    url: "https://github.com/4KAForever11/rust-dns-tool/discussions"
+    about: "查看版本规划、提问交流或提出新功能想法 / Ask questions, view roadmap updates, or suggest new features"
+  - name: "📖 使用文档与常见问题 / Docs & FAQ Wiki"
+    url: "https://github.com/4KAForever11/rust-dns-tool/wiki"
+    about: "查阅安装指南、代理共存与排障说明 / Read setup guides, proxy coexistence tips, and troubleshooting FAQ"

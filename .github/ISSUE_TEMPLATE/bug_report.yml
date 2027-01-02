@@ -1,0 +1,118 @@
+name: "🐛 Bug 反馈 / Bug Report"
+description: "反馈软件使用过程中的报错、DNS 切换失败、断网异常或界面问题 / Report a bug, DNS switch failure, or UI issue"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈 RustDNS 的使用问题！请尽量填写以下信息，帮助我们快速定位并修复。
+        > 💡 **隐私提示**：上传日志或截图前，建议使用软件内 **「网络体检 → 脱敏导出报告」** 或自行遮挡个人内网 IP、Wi-Fi SSID、公司内网域名及本地用户名路径。
+
+  - type: input
+    id: app-version
+    attributes:
+      label: "RustDNS 版本 / App Version"
+      description: "可在左下角或「关于与更新」页面查看（例如 v4.3.0 / v4.7.0）"
+      placeholder: "v4.3.0 (便携版 / 安装版)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os-version
+    attributes:
+      label: "操作系统版本 / Windows Version"
+      options:
+        - "Windows 11 24H2 / 25H2"
+        - "Windows 11 23H2 / 22H2"
+        - "Windows 10 (22H2 或更早)"
+        - "Windows Server / LTSC / 其他"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: privilege-mode
+    attributes:
+      label: "启动权限与界面模式 / Privilege & UI Mode"
+      options:
+        - "管理员权限 · 简洁模式"
+        - "管理员权限 · 专业模式"
+        - "普通权限（只读模式）· 简洁模式"
+        - "普通权限（只读模式）· 专业模式"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: feature-area
+    attributes:
+      label: "涉及功能模块 / Affected Module"
+      options:
+        - "DNS 测速与一键应用 / 切换"
+        - "本地 DNS 代理 (127.0.0.1:53) / DoH / DoT / DoQ"
+        - "安全回滚 (Safe Apply) / 恢复 DHCP / 快照"
+        - "代理共存 (Clash Verge / v2rayN / TUN / VPN)"
+        - "广告过滤 / 规则订阅 / Hosts 管理"
+        - "游戏与会议专注模式 / WinMTR / 进程防火墙"
+        - "网络体检 / 网站诊断 / 故障时间轴"
+        - "软件更新 / 托盘 / 界面显示与缩放"
+        - "其他 / Other"
+    validations:
+      required: true
+
+  - type: input
+    id: dns-and-proxy
+    attributes:
+      label: "当时选择的 DNS 协议与代理环境 / DNS Protocol & Proxy Environment"
+      description: "例如：阿里 DoQ / Cloudflare DoH；是否同时开启了 Clash Verge / v2rayN / TUN / 校园网 / 公司 VPN / 安全软件"
+      placeholder: "例如：选择阿里 DoQ 点击应用；未开 VPN；开启了 Clash Verge 系统代理"
+    validations:
+      required: true
+
+  - type: textarea
+    id: error-message
+    attributes:
+      label: "完整报错提示或异常现象 / Exact Error Message or Behavior"
+      description: "请尽量复制软件弹窗、顶部横幅或页面中的完整报错文字"
+      placeholder: "例如：本地代理自检失败（未修改网卡，已自动中止以防断网）：..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: "复现步骤 / Steps to Reproduce"
+      description: "请按操作顺序描述如何稳定复现该问题"
+      value: |
+        1. 打开 RustDNS，选择网卡「...」
+        2. 点击「...」
+        3. 出现报错或异常现象「...」
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: "期望结果 / Expected Behavior"
+      description: "你原本期望软件如何工作"
+      placeholder: "例如：应成功切换并应用所选 DNS，或给出清晰的原因提示"
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra-context
+    attributes:
+      label: "截图、脱敏诊断报告或其他补充信息 / Screenshots or Sanitized Diagnostics"
+      description: "可直接粘贴截图，或粘贴脱敏后的诊断报告 / 网络环境说明"
+      placeholder: "（选填）可附带界面截图、脱敏诊断报告或网络环境说明"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "提交前确认 / Pre-submission Checklist"
+      options:
+        - label: "我已确认提交的截图与日志中不包含个人敏感信息（如内网 IP、密码、代理节点或公司域名）"
+          required: true
+        - label: "我已搜索现有 Issues，确认未重复提交相同问题"
+          required: false
