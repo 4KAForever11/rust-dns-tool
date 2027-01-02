@@ -7,15 +7,22 @@ import type {
   ApplyDnsRequest,
   AppSettings,
   AutomationEventLog,
+  BatchSiteTestRow,
   BenchmarkConfig,
   BenchmarkProgressEvent,
   BenchmarkResult,
+  CacheEntryView,
+  CacheManagerSnapshot,
   ConnectivityCheckResult,
+  DailyQualityReport,
   DnsBypassFinding,
   DnsPreset,
   DnsProtocol,
   DnsSnapshot,
   DownloadedUpdateInfo,
+  DualEchoReply,
+  ExportedDiagnosticReport,
+  FaultTimelineResponse,
   HealthFixExecutionResult,
   HistoryQueryFilter,
   HostsGroup,
@@ -27,8 +34,13 @@ import type {
   LocalProxyConfig,
   LocalProxyStatus,
   LookupResult,
+  MtrAnalysis,
+  MtrHistorySnapshot,
+  MtrHopSnapshot,
+  NetworkBenchmarkProfile,
   NetworkContextSnapshot,
   NetworkHealthReport,
+  NetworkProfileSummary,
   NetworkRule,
   OperationOutcome,
   PortCheckResult,
@@ -38,12 +50,19 @@ import type {
   ProxyLogBatchEvent,
   ProxyQueryLogEntry,
   RecordType,
+  RedactionOptions,
   SafeApplyStateEvent,
   SecurityEvent,
+  SensitiveFieldPreview,
   SiteDoctorReport,
+  SiteMonitorSample,
+  SiteMonitorTarget,
+  SubscriptionAuditReport,
+  SubscriptionUpdatePreview,
   SystemEnvInfo,
   TelemetryDbStats,
   TelemetryPrivacyConfig,
+  TempAllowEntry,
   UpdateChannel,
   UpdateCheckResult,
   UpdateDownloadProgressEvent,
@@ -671,7 +690,7 @@ export const api = {
       dohSupported: true,
       nativeDnsApiSupported: true,
       backdropMaterial: "mica",
-      appVersion: "4.0.0",
+      appVersion: "4.7.0",
       repoUrl: "https://github.com/4KAForever11/rust-dns-tool",
     };
   },
@@ -686,17 +705,107 @@ export const api = {
     return [...PREVIEW_PRESETS, ...previewCustomPresets];
   },
 
-  async getBenchmarkCache(): Promise<Record<string, BenchmarkResult>> {
-    if (isTauriRuntime()) return tauriInvoke("get_benchmark_cache");
+  async getActiveNetworkProfile(
+    adapterName?: string | null
+  ): Promise<NetworkBenchmarkProfile> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_active_network_profile", {
+        adapterName: adapterName ?? null,
+      });
+    }
+    return {
+      profileId: "preview-eth",
+      label: adapterName || "以太网",
+      adapterName: adapterName || "以太网",
+      adapterGuid: PREVIEW_ADAPTERS[0].guid,
+      wifiSsid: null,
+      gatewayIp: "192.168.31.1",
+      proxyState: "direct",
+      routeLabel: "系统默认路由",
+      ipv4Available: true,
+      ipv6Available: false,
+      lastBenchmarkedAt: new Date().toISOString(),
+      scenario: "cn",
+      queryType: "A",
+      precisionMode: "standard",
+      configHash: null,
+      stale: false,
+      isLegacy: false,
+      bestPresetId: "builtin-ct-gd",
+      bestPresetName: "广东电信主备",
+      bestAvgMs: 7.4,
+      bestScore: 95.2,
+      results: { ...PREVIEW_RESULTS },
+      stability: {},
+    };
+  },
+
+  async listNetworkProfiles(): Promise<NetworkProfileSummary[]> {
+    if (isTauriRuntime()) return tauriInvoke("list_network_profiles");
+    return [
+      {
+        profileId: "preview-eth",
+        label: "以太网",
+        adapterName: "以太网",
+        wifiSsid: null,
+        proxyState: "direct",
+        routeLabel: "系统默认路由",
+        ipv4Available: true,
+        ipv6Available: false,
+        lastBenchmarkedAt: new Date().toISOString(),
+        stale: false,
+        isLegacy: false,
+        testedCount: Object.keys(PREVIEW_RESULTS).length,
+        bestPresetId: "builtin-ct-gd",
+        bestPresetName: "广东电信主备",
+        bestAvgMs: 7.4,
+        bestScore: 95.2,
+      },
+    ];
+  },
+
+  async getNetworkProfileById(
+    profileId: string
+  ): Promise<NetworkBenchmarkProfile> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_network_profile_by_id", { profileId });
+    }
+    return this.getActiveNetworkProfile();
+  },
+
+  async deleteNetworkProfile(
+    profileId: string
+  ): Promise<NetworkProfileSummary[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("delete_network_profile", { profileId });
+    }
+    return [];
+  },
+
+  async getBenchmarkCache(
+    adapterName?: string | null,
+    profileId?: string | null
+  ): Promise<Record<string, BenchmarkResult>> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_benchmark_cache", {
+        adapterName: adapterName ?? null,
+        profileId: profileId ?? null,
+      });
+    }
     return { ...PREVIEW_RESULTS };
   },
 
   async startBenchmark(
     presetIds: string[],
-    config: BenchmarkConfig
+    config: BenchmarkConfig,
+    adapterName?: string | null
   ): Promise<BenchmarkResult[]> {
     if (isTauriRuntime()) {
-      return tauriInvoke("start_benchmark", { presetIds, config });
+      return tauriInvoke("start_benchmark", {
+        presetIds,
+        config,
+        adapterName: adapterName ?? null,
+      });
     }
     return presetIds
       .map((id) => PREVIEW_RESULTS[id])
@@ -958,8 +1067,16 @@ export const api = {
     return { ...previewSettings };
   },
 
-  async clearBenchmarkCache(): Promise<void> {
-    if (isTauriRuntime()) return tauriInvoke("clear_benchmark_cache");
+  async clearBenchmarkCache(
+    adapterName?: string | null,
+    profileId?: string | null
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("clear_benchmark_cache", {
+        adapterName: adapterName ?? null,
+        profileId: profileId ?? null,
+      });
+    }
   },
 
   // ── v2.0 Auto-Profile Network Sensing & Rules ──
@@ -1114,20 +1231,20 @@ export const api = {
     }
     const network = await this.detectUpdateRoute(routeMode, mirrorUrl);
     return {
-      currentVersion: "4.3.0",
-      latestVersion: "4.3.0",
+      currentVersion: "4.7.0",
+      latestVersion: "4.7.0",
       hasUpdate: false,
-      releaseName: "RustDNS v4.3.0",
+      releaseName: "RustDNS v4.7.0",
       releaseNotes:
-        "- 独立 rustdns-netdiag 与 rustdns-wfp 引擎、Acrylic 泛域名/正则本地覆写\n- 无驱动 WinMTR / 游戏与会议专注模式 / Bufferbloat / Win32 SendARP 网关监测\n- 启动 6 秒自动检查更新弹窗（支持一键下载更新并重启）与 Stable/Beta 双通道",
+        "- 游戏与会议专注模式 2.0：新增 Steam、腾讯游戏、Discord、腾讯会议、Zoom、直播推流 6 大内置场景与自定义档案\n- 4 阶段独立统计：拆分规则匹配、发起探测、成功优选、改变 IP 顺序，并持久化专注会话结束报告（明确区分本机 DNS 延迟与游戏服务器延迟）\n- WFP 进程防火墙体验升级：支持 5/30/60 分钟限时拦截、进程退出自动解除、按应用分组与批量启停删除、只读规则影响范围预览、一键撤销最近修改与应用联网历史时间轴",
       publishedAt: new Date().toISOString(),
       htmlUrl: "https://github.com/4KAForever11/rust-dns-tool/releases",
-      assetName: "RustDNS-v4.3.0-windows-x64-portable.exe",
-      assetSize: 27900000,
+      assetName: "RustDNS-v4.7.0-windows-x64-portable.exe",
+      assetSize: 28500000,
       githubDownloadUrl:
-        "https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.3.0/RustDNS-v4.3.0-windows-x64-portable.exe",
+        "https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.7.0/RustDNS-v4.7.0-windows-x64-portable.exe",
       resolvedDownloadUrl:
-        "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.3.0/RustDNS-v4.3.0-windows-x64-portable.exe",
+        "https://gh-proxy.gdpicp.top/https://github.com/4KAForever11/rust-dns-tool/releases/download/v4.7.0/RustDNS-v4.7.0-windows-x64-portable.exe",
       channel: channel ?? "stable",
       isPrerelease: false,
       network,
@@ -1358,6 +1475,175 @@ export const api = {
 
   async clearProxyCache(): Promise<void> {
     if (isTauriRuntime()) return tauriInvoke("clear_proxy_cache");
+  },
+
+  // ── v4.5.0 Granular Cache Manager, Temporary Allowlist & Subscription Audit 2.0 ──
+
+  async getProxyCacheSnapshot(opts?: {
+    query?: string;
+    qtype?: string;
+    onlyNegative?: boolean;
+    limit?: number;
+  }): Promise<CacheManagerSnapshot> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_proxy_cache_snapshot", {
+        query: opts?.query ?? null,
+        qtype: opts?.qtype ?? null,
+        onlyNegative: opts?.onlyNegative ?? false,
+        limit: opts?.limit ?? 200,
+      });
+    }
+    return {
+      running: false,
+      totalEntries: 0,
+      negativeEntries: 0,
+      staleEntries: 0,
+      estimatedBytes: 0,
+      maxEntries: 4096,
+      maxMemoryBytes: 8 * 1024 * 1024,
+      freshHits: 0,
+      staleHits: 0,
+      bgRefreshes: 0,
+      upstreamQueries: 0,
+      hitRatePercent: 0,
+      hotDomains: [],
+      entries: [],
+      warmupDomains: ["www.baidu.com", "github.com", "www.bilibili.com"],
+    };
+  },
+
+  async deleteProxyCacheEntry(domain: string, qtype: number): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("delete_proxy_cache_entry", { domain, qtype });
+    }
+    return true;
+  },
+
+  async purgeProxyCacheFiltered(opts?: {
+    suffix?: string;
+    qtype?: string;
+    onlyNegative?: boolean;
+  }): Promise<number> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("purge_proxy_cache_filtered", {
+        suffix: opts?.suffix ?? null,
+        qtype: opts?.qtype ?? null,
+        onlyNegative: opts?.onlyNegative ?? false,
+      });
+    }
+    return 0;
+  },
+
+  async refreshProxyCacheEntry(
+    domain: string,
+    qtype: number
+  ): Promise<CacheEntryView> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("refresh_proxy_cache_entry", { domain, qtype });
+    }
+    return {
+      domain,
+      qtype,
+      qtypeName: qtype === 28 ? "AAAA" : "A",
+      rcodeName: "NOERROR",
+      answers: ["93.184.216.34"],
+      upstreamLabel: "Preview",
+      originalTtl: 60,
+      remainingTtl: 60,
+      hitCount: 1,
+      isNegative: false,
+      isStale: false,
+      approxBytes: 256,
+    };
+  },
+
+  async warmupProxyCache(
+    domains: string[]
+  ): Promise<{ total: number; succeeded: number; items: { domain: string; ok: boolean; ms: number; detail: string }[] }> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("warmup_proxy_cache", { domains });
+    }
+    return { total: domains.length, succeeded: domains.length, items: [] };
+  },
+
+  async listTempAllows(): Promise<TempAllowEntry[]> {
+    if (isTauriRuntime()) return tauriInvoke("list_temp_allows");
+    return [];
+  },
+
+  async addTempAllow(
+    domain: string,
+    durationMins: 5 | 30 | 60,
+    processKey?: string | null,
+    processName?: string | null
+  ): Promise<TempAllowEntry[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("add_temp_allow", {
+        domain,
+        durationMins,
+        processKey: processKey ?? null,
+        processName: processName ?? null,
+      });
+    }
+    return [];
+  },
+
+  async revokeTempAllow(id: string): Promise<TempAllowEntry[]> {
+    if (isTauriRuntime()) return tauriInvoke("revoke_temp_allow", { id });
+    return [];
+  },
+
+  async auditFilterSubscriptions(): Promise<SubscriptionAuditReport> {
+    if (isTauriRuntime()) return tauriInvoke("audit_filter_subscriptions");
+    return {
+      subscriptions: [],
+      conflicts: [],
+      totalDuplicates: 0,
+      totalOverlaps: 0,
+      sampledBlockedQueries: 0,
+    };
+  },
+
+  async previewSubscriptionUpdate(
+    subId: string
+  ): Promise<SubscriptionUpdatePreview> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("preview_subscription_update", { subId });
+    }
+    return {
+      subId,
+      name: subId,
+      added: 0,
+      removed: 0,
+      newRuleCount: 0,
+      newlyBlockedCommonSites: [],
+      newlyAllowedCommonSites: [],
+      sampleAdded: [],
+      sampleRemoved: [],
+    };
+  },
+
+  async restoreSubscriptionVersion(
+    subId: string,
+    versionId: string
+  ): Promise<LocalProxyStatus> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("restore_subscription_version", { subId, versionId });
+    }
+    return this.getLocalProxyStatus();
+  },
+
+  async batchTestFilterSites(
+    domains: string[],
+    process?: string | null
+  ): Promise<BatchSiteTestRow[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("batch_test_filter_sites", {
+        domains,
+        process: process ?? null,
+      });
+    }
+    return [];
   },
 
   async onProxyLogBatch(
@@ -1706,9 +1992,17 @@ export const api = {
     };
   },
 
-  async diagnoseWebsite(domain: string): Promise<SiteDoctorReport> {
+  async diagnoseWebsite(
+    domain: string,
+    adapter: string | null,
+    compareProxyDirect?: boolean
+  ): Promise<SiteDoctorReport> {
     if (isTauriRuntime()) {
-      return tauriInvoke("diagnose_website", { domain });
+      return tauriInvoke("diagnose_website", {
+        domain,
+        adapter,
+        compareProxyDirect: compareProxyDirect ?? false,
+      });
     }
     return {
       domain,
@@ -1722,13 +2016,223 @@ export const api = {
       ipv4Reachable: true,
       ipv6Reachable: false,
       httpStatus: 200,
+      ttfbMs: 42.3,
+      redirects: [],
+      ipProbes: [
+        { ip: "140.82.113.4", family: "IPv4", ok: true, ms: 28.4, error: null },
+      ],
+      tlsInfo: {
+        verified: true,
+        protocolVersion: "TLSv1.3",
+        cipherSuite: "TLS13_AES_256_GCM_SHA384",
+        certChainLen: 3,
+        leafSubject: domain,
+        targetIp: "140.82.113.4",
+        handshakeMs: 46.2,
+        error: null,
+      },
+      pathComparison: compareProxyDirect
+        ? [
+            {
+              path: "direct",
+              label: "直连路径（跳过系统 HTTP 代理）",
+              ok: true,
+              httpStatus: 200,
+              ttfbMs: 45.1,
+              finalUrl: `https://${domain}/`,
+              error: null,
+            },
+          ]
+        : [],
       steps: [],
       actions: [],
     };
   },
 
-  async getBenchmarkStability(): Promise<Record<string, PresetStabilityRecord>> {
-    if (isTauriRuntime()) return tauriInvoke("get_benchmark_stability");
+  // ── v4.6.0 Network Fault Analysis Center, Site Monitor, Daily Report & WinMTR Pro ──
+
+  async getFaultTimeline(
+    hours = 24,
+    category?: string | null
+  ): Promise<FaultTimelineResponse> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_fault_timeline", {
+        hours,
+        category: category ?? null,
+      });
+    }
+    return {
+      hours,
+      events: [],
+      episodes: [],
+      totalOutageSecs: 0,
+      errorCount: 0,
+      warnCount: 0,
+      summary: `最近 ${hours} 小时内尚未记录到网络异常事件。`,
+    };
+  },
+
+  async clearFaultTimeline(): Promise<void> {
+    if (isTauriRuntime()) {
+      await tauriInvoke("clear_fault_timeline");
+    }
+  },
+
+  async getMonitorSites(): Promise<SiteMonitorTarget[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_monitor_sites");
+    return [
+      { id: "baidu", name: "百度", domain: "www.baidu.com", enabled: true },
+      { id: "github", name: "GitHub", domain: "github.com", enabled: true },
+    ];
+  },
+
+  async saveMonitorSites(
+    targets: SiteMonitorTarget[]
+  ): Promise<SiteMonitorTarget[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("save_monitor_sites_cmd", { targets });
+    }
+    return targets;
+  },
+
+  async runSiteMonitor(): Promise<SiteMonitorSample[]> {
+    if (isTauriRuntime()) return tauriInvoke("run_site_monitor_cmd");
+    return [];
+  },
+
+  async getMonitorSamples(hours = 24): Promise<SiteMonitorSample[]> {
+    if (isTauriRuntime()) return tauriInvoke("get_monitor_samples_cmd", { hours });
+    return [];
+  },
+
+  async getDailyQualityReport(hours = 24): Promise<DailyQualityReport> {
+    if (isTauriRuntime()) return tauriInvoke("get_daily_quality_report", { hours });
+    return {
+      generatedAt: new Date().toISOString(),
+      hours,
+      grade: "A+",
+      headline: "网络质量优秀 · 零故障中断",
+      adapterSummary: "以太网 · DNS 223.5.5.5",
+      proxyRunning: false,
+      totalQueries: 0,
+      cacheHitRatePct: 0,
+      blockRatePct: 0,
+      avgDnsLatencyMs: 0,
+      episodeCount: 0,
+      recoveredEpisodes: 0,
+      totalOutageSecs: 0,
+      errorEvents: 0,
+      warnEvents: 0,
+      siteAvailabilityPct: null,
+      siteSummaries: [],
+      recentEpisodes: [],
+    };
+  },
+
+  async previewDiagnosticExport(
+    options?: Partial<RedactionOptions>
+  ): Promise<SensitiveFieldPreview> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("preview_diagnostic_export_cmd", {
+        options: options ?? null,
+      });
+    }
+    return {
+      domains: [],
+      ips: [],
+      ssids: [],
+      paths: [],
+      eventCount: 0,
+      monitorSampleCount: 0,
+      mtrSnapshotCount: 0,
+    };
+  },
+
+  async exportDiagnosticReport(
+    format: "csv" | "json" | "html",
+    options?: Partial<RedactionOptions>
+  ): Promise<ExportedDiagnosticReport> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("export_diagnostic_report_cmd", {
+        format,
+        options: options ?? null,
+      });
+    }
+    return {
+      format,
+      filename: `RustDNS-diagnostic-report.${format}`,
+      content: "",
+      savedPath: "",
+      redactedDomains: 0,
+      redactedIps: 0,
+      redactedSsids: 0,
+      redactedPaths: 0,
+    };
+  },
+
+  async hopBatchV6(
+    host: string,
+    start: number
+  ): Promise<[string, DualEchoReply[]]> {
+    return tauriInvoke("hop_batch_v6", { host, start });
+  },
+
+  async analyzeMtr(hops: MtrHopSnapshot[]): Promise<MtrAnalysis> {
+    if (isTauriRuntime()) return tauriInvoke("analyze_mtr", { hops });
+    return {
+      verdict: "incomplete",
+      summary: "预览模式",
+      hasIcmpRateLimitHint: false,
+      icmpRateLimitedHops: [],
+      realDestLoss: false,
+      destLossPercent: null,
+      onsetLossHop: null,
+      biggestJumpHop: null,
+      biggestJumpMs: null,
+      routeChangedHops: [],
+      hints: [],
+    };
+  },
+
+  async saveMtrSnapshot(
+    host: string,
+    resolvedIp: string,
+    family: "ipv4" | "ipv6",
+    rounds: number,
+    hops: MtrHopSnapshot[]
+  ): Promise<MtrHistorySnapshot> {
+    return tauriInvoke("save_mtr_snapshot_cmd", {
+      host,
+      resolvedIp,
+      family,
+      rounds,
+      hops,
+    });
+  },
+
+  async listMtrHistory(
+    host?: string | null,
+    limit = 20
+  ): Promise<MtrHistorySnapshot[]> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("list_mtr_history_cmd", {
+        host: host ?? null,
+        limit,
+      });
+    }
+    return [];
+  },
+
+  async getBenchmarkStability(
+    adapterName?: string | null,
+    profileId?: string | null
+  ): Promise<Record<string, PresetStabilityRecord>> {
+    if (isTauriRuntime()) {
+      return tauriInvoke("get_benchmark_stability", {
+        adapterName: adapterName ?? null,
+        profileId: profileId ?? null,
+      });
+    }
     return {};
   },
 

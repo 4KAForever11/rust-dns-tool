@@ -169,6 +169,8 @@ pub fn collect_runtime_budget(
 
     let (fw_mmdb_loaded, fw_rules) = fw.memory_state();
     let (netdiag_active, netdiag_loaded, netdiag_detail) = crate::links::netdiag_runtime_state();
+    let (fault_active, fault_loaded, fault_detail) =
+        crate::fault_center::fault_center_runtime_state(&state.store);
     let (risk_enabled, risk_armed, risk_iocs) = risk_guard.runtime_state();
     let hooks_status = hooks::get_hooks_status(&state.store);
     let proxy_status = state.local_proxy.get_status();
@@ -194,6 +196,13 @@ pub fn collect_runtime_budget(
             active: netdiag_active,
             loaded_in_memory: netdiag_loaded,
             detail: netdiag_detail,
+        },
+        OptionalModuleState {
+            id: "fault-center".to_string(),
+            name: "网络故障时间轴 & 网站监测库".to_string(),
+            active: fault_active,
+            loaded_in_memory: fault_loaded,
+            detail: fault_detail,
         },
         OptionalModuleState {
             id: "local-proxy".to_string(),

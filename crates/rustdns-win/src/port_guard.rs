@@ -200,13 +200,15 @@ fn find_port_owners_windows(_target_port: u16) -> Vec<PortConflictInfo> {
 }
 
 /// Pre-flight check on `127.0.0.1:<port>` (UDP + TCP).
-/// Identifies exact occupying process names via Win32 `GetExtendedUdpTable` / `GetExtendedTcpTable`.
+/// Identifies exact occupying process names via Win32 `GetExtendedUdpTable` / `GetExtendedTcpTable`,
+/// including wildcard `0.0.0.0:<port>` listeners that Windows would otherwise let `127.0.0.1` shadow silently.
 pub fn check_port_availability(port: u16) -> PortCheckResult {
+    let mut conflicts = find_port_owners_windows(port);
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let udp_err = UdpSocket::bind(addr).err();
     let tcp_err = TcpListener::bind(addr).err();
 
-    if udp_err.is_none() && tcp_err.is_none() {
+    if udp_err.is_none() && tcp_err.is_none() && conflicts.is_empty() {
         return PortCheckResult {
             available: true,
             conflicts: Vec::new(),
@@ -214,7 +216,6 @@ pub fn check_port_availability(port: u16) -> PortCheckResult {
         };
     }
 
-    let mut conflicts = find_port_owners_windows(port);
     if conflicts.is_empty() {
         if let Some(e) = udp_err {
             conflicts.push(PortConflictInfo {

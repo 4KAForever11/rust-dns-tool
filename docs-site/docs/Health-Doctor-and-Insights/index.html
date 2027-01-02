@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Health Check, Site Doctor &amp; Trace (一键体检、网站诊断与解析追踪) — RustDNS v4.3.0 Docs</title>
-  <meta name="description" content="9-item Windows network health check, 7-step unreachable website doctor, DNS path trace &amp; per-network auto-quality. 9 项网络体检、网站打不开 7 步排查、解析路径追踪与智能优选。" />
-  <meta name="keywords" content="RustDNS, Windows DNS benchmark, Acrylic DNS wildcard Windows, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Game Focus Mode DNS, Bufferbloat Windows, Clash Verge DNS coexist, RustDNS v4.3" />
+  <title>Health Check, Path Trace &amp; Smart Quality 2.0 (一键体检、解析追踪与长期质量分析 2.0) — RustDNS v4.7.0 Docs</title>
+  <meta name="description" content="9-item Windows network health check, DNS Path Trace with direct Edit Rule jumps &amp; 18-site batch test, and 3–10 candidate Smart Quality Analysis 2.0. 9 项网络体检、解析追踪一键跳规则与 18 站批量测试、3–10 候选长期智能质量分析 2.0。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
   <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="RustDNS" />
-  <meta property="og:title" content="Health Check, Site Doctor &amp; Trace (一键体检、网站诊断与解析追踪) — RustDNS v4.3.0 Docs" />
-  <meta property="og:description" content="9-item Windows network health check, 7-step unreachable website doctor, DNS path trace &amp; per-network auto-quality. 9 项网络体检、网站打不开 7 步排查、解析路径追踪与智能优选。" />
+  <meta property="og:title" content="Health Check, Path Trace &amp; Smart Quality 2.0 (一键体检、解析追踪与长期质量分析 2.0) — RustDNS v4.7.0 Docs" />
+  <meta property="og:description" content="9-item Windows network health check, DNS Path Trace with direct Edit Rule jumps &amp; 18-site batch test, and 3–10 candidate Smart Quality Analysis 2.0. 9 项网络体检、解析追踪一键跳规则与 18 站批量测试、3–10 候选长期智能质量分析 2.0。" />
   <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/" />
-  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home.png" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/trace.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Health Check, Site Doctor &amp; Trace (一键体检、网站诊断与解析追踪) — RustDNS v4.3.0 Docs" />
-  <meta name="twitter:description" content="9-item Windows network health check, 7-step unreachable website doctor, DNS path trace &amp; per-network auto-quality. 9 项网络体检、网站打不开 7 步排查、解析路径追踪与智能优选。" />
-  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/home.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Health Check, Site Doctor & Trace — RustDNS v4.3.0","description":"9-item Windows network health check, 7-step unreachable website doctor, DNS path trace & per-network auto-quality.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/","image":"https://4kaforever11.github.io/rust-dns-tool/images/home.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"Getting Started","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Health Check, Site Doctor & Trace","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/"}]}]}</script>
+  <meta name="twitter:title" content="Health Check, Path Trace &amp; Smart Quality 2.0 (一键体检、解析追踪与长期质量分析 2.0) — RustDNS v4.7.0 Docs" />
+  <meta name="twitter:description" content="9-item Windows network health check, DNS Path Trace with direct Edit Rule jumps &amp; 18-site batch test, and 3–10 candidate Smart Quality Analysis 2.0. 9 项网络体检、解析追踪一键跳规则与 18 站批量测试、3–10 候选长期智能质量分析 2.0。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/trace.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Health Check, Path Trace & Smart Quality 2.0 — RustDNS v4.7.0","description":"9-item Windows network health check, DNS Path Trace with direct Edit Rule jumps & 18-site batch test, and 3–10 candidate Smart Quality Analysis 2.0.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/","image":"https://4kaforever11.github.io/rust-dns-tool/images/trace.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"2. Benchmark, Quality & Fault Center","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Health Check, Path Trace & Smart Quality 2.0","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Health-Doctor-and-Insights/"}]}]}</script>
   <link rel="icon" type="image/png" href="../../images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,12 +46,12 @@
         <a class="brand" href="../../">
           <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
-          <span class="version-pill" id="version-pill">v4.3.0</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
           <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
           <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.3 Hub</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -92,12 +92,12 @@
             Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.3.0 Portable</a>
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
             <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">WFP · WinMTR · Focus →</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
-            Windows 10 / 11 x64 · 7 Rust Crates · GUI &amp; Headless CLI + Local MCP · Synced 1:1 with GitHub Wiki
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
           </div>
         </div>
 
@@ -105,10 +105,10 @@
           <div class="window-frame">
             <div class="window-chrome">
               <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
-              <span class="win-caption" id="showcase-caption">RustDNS v4.3.0 — Network Home</span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
             </div>
             <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
-              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.3.0 Screenshot" />
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
             </button>
           </div>
           <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
@@ -133,19 +133,20 @@
           <noscript>
             <ul>
               <li><a href="../../docs/Home/">Documentation Home</a></li>
-              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
-              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
-              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
-              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
-              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
               <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
-              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
-              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
-              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
               <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
               <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
               <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
-              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
             </ul>
           </noscript>
         </div>
@@ -157,7 +158,7 @@
         <div class="trust-copy">
           <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
           <p id="trust-desc">
-            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
             <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
@@ -166,17 +167,17 @@
         </div>
         <div class="code-card">
           <div class="code-card-head">
-            <span>PowerShell · Verify v4.3.0 Release</span>
+            <span>PowerShell · Verify v4.7.0 Release</span>
             <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
           </div>
           <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
-Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
 
 # 2. Verify GitHub Actions Build Provenance attestation
-gh attestation verify .\RustDNS-v4.3.0-windows-x64-portable.exe --owner 4KAForever11
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
 
 # 3. Connect headless CLI as local stdio MCP Server
-rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
     </section>
@@ -188,7 +189,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
         <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
-        <span class="sidebar-meta">14 Guides</span>
+        <span class="sidebar-meta">15 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
     </aside>
@@ -206,47 +207,41 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
 
-      <div id="article-content" class="markdown-body"><h1>Health Check, Site Doctor, Path Trace &amp; Auto-Quality / 一键体检、网站诊断、解析追踪与智能优选</h1>
+      <div id="article-content" class="markdown-body"><h1>Health Check, Path Trace &amp; Smart Quality Analysis 2.0 / 一键体检、解析追踪与长期质量分析 2.0</h1>
 <hr />
 <h2>🌐 English</h2>
-<ul><li><strong>Network Home &amp; Dual Mode</strong>: At-a-glance status card (Active Adapter, Active DNS, Protocol, Health Score), 24-hour resolution latency chart with inline <code>P50 / P95 / P99</code> switcher &amp; hover readout, recommended DNS, recent alerts, and proxy coexistence summary.</li><li><strong>One-Click Network Health Check</strong> (<code>体检与排障</code>): Runs 9 concurrent end-to-end checks in ~2 seconds (adapter link, system DNS, DNS latency, IPv6 reachability, HTTPS TCP:443, Hosts conflicts, system proxy/TUN, DNS cache, local proxy lock) and generates a 0–100 score with previewable, reversible one-click fixes.</li><li><strong>Site Doctor</strong> (<code>网站打不开诊断助手</code>): Enter any domain or URL to execute a 7-step diagnosis (Hosts/ad-filter check → multi-resolver hijack comparison → IPv4 vs. IPv6 TCP:443 → TLS handshake → HTTP status → proxy/geo-split check → plain-language verdict &amp; action).</li><li><strong>DNS Path Trace &amp; Rule Simulator</strong> (<code>解析追踪</code>): Inspect every stage a query passes through (App Policy → Filter Rule with exact source line → Hosts → Smart Dual-Stack → Cache → Upstream) or test draft rules against a specific process without touching live traffic.</li><li><strong>Per-Network Auto-Quality</strong> (<code>智能优选</code>): Learns per-network quality profiles (<code>quality-&lt;id&gt;.json</code>) across Manual, Smart Recommend, and Full Auto modes, automatically yielding plain UDP probes when encrypted DNS or proxy locks are active.</li></ul>
+<ul><li><strong>Network Home &amp; Dual Mode</strong>: At-a-glance status card (Active Adapter, Active DNS, Protocol, Health Score), 24-hour resolution latency curve (<code>P50 / P95 / P99</code>), per-network recommended DNS, recent alerts, and proxy coexistence summary.</li><li><strong>One-Click 9-Item Network Health Check</strong>: Concurrently checks adapter link, system DNS, DNS speed, IPv6 reachability, HTTPS <code>TCP:443</code>, Hosts conflicts, system proxy/TUN, DNS cache, and local proxy lock in ~2 seconds, producing a <code>0–100</code> score with previewable, reversible one-click fixes and automatic post-fix re-verification. (For Site Doctor 2.0, Fault Timeline, and 24h Site Monitor, see <a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center &amp; Site Doctor 2.0</a>.)</li><li><strong>DNS Path Trace, Rule Simulator, 18-Site Batch Tester &amp; Direct Rule Jumps (v4.5.0)</strong>:</li><li><strong>Live Query Trace</strong>: Inspects every stage a query passes through (<code>App Policy → Security Check → Rhai Hook → Focus Mode → Filter Rule → Acrylic Local Override → System Hosts → Cache / Upstream</code>) with millisecond timings and <strong><code>Edit Rule →</code></strong> jump buttons that open the exact matching configuration panel.</li><li><strong>Rule Simulator &amp; Zero-Network 18-Site Batch Tester</strong>: Safely dry-run draft rules against specific apps or batch-test 18 built-in common CN/global/developer websites with zero external network requests.</li><li><strong>Long-Term Smart Quality Analysis 2.0 (v4.4.0)</strong>:</li><li>Expands per-network monitoring (<code>quality-&lt;id&gt;.json</code>) from 2 resolvers to <strong>3–10 candidate DNS servers</strong> (auto-migrating legacy 2-DNS configs), with quick-add chips for major public DNS providers and 1-click primary selection.</li><li>Evaluates <strong><code>24h / 7d / 30d</code> windows</strong> across <strong>4 time-of-day buckets</strong> (<code>00–06 Late Night</code>, <code>06–12 Morning</code>, <code>12–18 Daytime</code>, <code>18–24 Evening Peak</code>), computing health score rankings, success rate, estimated outage minutes, and P50/P95 tail latency (<code>&gt;= 5</code> sample gate), plus automatic evening congestion detection and natural-language recommendations.</li><li><strong>Guarded Auto-Switch</strong>: Defaults to *Smart Recommend* (never alters NIC automatically). Opting into *Auto Switch* enforces minimum success rate, max latency ceiling, consecutive degradation streak, switch cooldown, daily switch cap, automatic switchback when the original primary recovers, and a full Before/After switch log.</li></ul>
+<figure class="md-figure"><img src="../../images/trace.png" alt="DNS Path Trace v4.7.0 — Multi-stage timing breakdown with direct Edit Rule jump buttons" /></figure>
+<figure class="md-figure"><img src="../../images/insights.png" alt="Smart Quality Analysis 2.0 (v4.7.0) — 3–10 candidate DNS rankings, 4 time-of-day buckets &amp; guarded auto-switch" /></figure>
 <hr />
 <h2>🇨🇳 简体中文</h2>
-<blockquote><p>适用版本：RustDNS v3.6.0 及以上。本页涵盖网络首页、简洁/专业双模式、一键网络体检中心、网站打不开诊断助手、DNS 解析路径追踪与规则模拟器，以及智能 DNS 自动优选。</p></blockquote>
-<hr />
-<h2>1. 网络首页与简洁 / 专业双模式</h2>
-<p>首次启动 RustDNS v3.6.0 时，会弹出简洁的<strong>首次配置向导</strong>，引导选择界面模式与首选网卡（不会修改任何系统 DNS 配置）：</p>
-<p>| 模式 | 适用人群 | 展示的功能入口 | | --- | --- | --- | | <strong>简洁模式</strong> | 普通日常用户 | 网络首页、测速与切换、一键体检、网站打不开诊断、广告过滤、一键恢复与偏好设置 | | <strong>专业模式</strong> | 开发者 / 进阶运维 | 全部工具，包括解析追踪、规则模拟器、智能优选、ETW 应用画像、Hosts 工作台、本地代理、安防引擎与趋势观测 |</p>
-<ul><li>随时可在顶部标题栏或「偏好设置」中自由切换简洁 / 专业模式，所有底层数据与配置完全互通。</li><li><strong>启动自动更新检查</strong>：软件启动后会在后台静默检测最新发行版（自动走直连、系统代理或 <code>gh-proxy-next</code> 镜像），发现新版时在左侧「关于与更新」显示提醒角标。</li></ul>
-<figure class="md-figure"><img src="../../images/home.png" alt="网络首页与简洁/专业双模式（v3.6.0）" /></figure>
-<hr />
-<h2>2. 一键网络体检中心</h2>
+<h2>1. 一键网络体检中心（9 项全链路并发检测）</h2>
 <figure class="md-figure"><img src="../../images/health.png" alt="一键网络体检中心（9 项全链路并发检测）" /></figure>
-<p>进入左侧 <strong>「体检与排障 → 一键网络体检」</strong>，点击 <strong>「开始体检」</strong>，约 2 秒内并发完成 9 项全链路检测并输出 <strong>0–100 健康分</strong>：</p>
-<p>| 检测项目 | 检测内容 | 异常时的典型原因 | | --- | --- | --- | | <strong>网络连接</strong> | 活动网卡连接状态与 IPv4/IPv6 地址 | 网线松动、Wi-Fi 断开或未获取到 IP | | <strong>DNS 解析</strong> | Windows 系统解析器对基准域名的实际解析 | 网卡 DNS 不可达或本地代理异常退出 | | <strong>DNS 响应速度</strong> | 对当前主 DNS 直连探活耗时 | ≤ 45ms 正常、45–120ms 较慢、&gt; 120ms 异常 | | <strong>IPv6 连通性</strong> | 检测是否分配公网 IPv6 及 <code>TCP:443</code> 是否可达 | 运营商下发了不通的 IPv6 导致网页卡顿 2–5 秒 | | <strong>HTTPS 连接</strong> | 目标 IP 的 <code>TCP:443</code> 真实握手检测 | 防火墙阻断、代理端口异常或出口故障 | | <strong>Hosts 文件</strong> | 检查受管 Hosts 语法与跨分组冲突数 | 多个启用分组对同一域名配置了不同 IP | | <strong>系统代理</strong> | 识别 Clash Verge / v2rayN 系统代理与 TUN 状态 | 开启代理但受管 Hosts 尚未同步暂停 | | <strong>DNS 缓存</strong> | Windows <code>Dnscache</code> 与本地代理乐观缓存命中状态 | 存在过期或失败负缓存记录 | | <strong>本地代理服务</strong> | <code>127.0.0.1:53</code> 运行状态与 <code>proxy_active.lock</code> 检查 | 上次异常崩溃遗留代理锁 |</p>
-<h3>可选修复、改动预览与撤销</h3>
-<p>体检完成后，软件会按检测结果自动生成<strong>可勾选修复列表</strong>：</p>
-<ol><li>勾选希望执行的修复项（例如「刷新系统 DNS 缓存」「启用智能双栈优选」「同步代理共存策略」「安全切换高速公共 DNS」）。</li><li>点击 <strong>「预览改动」</strong> 可提前查看每一项将要执行的底层操作。</li><li>点击 <strong>「执行所选修复」</strong> 一键完成修复并自动复检；凡涉及修改网卡 DNS 的操作均会自动创建配置快照，结果栏提供 <strong>「撤销 DNS 改动」</strong> 按钮一键还原。</li></ol>
+<p>进入左侧 <strong>「体检与排障 → 一键网络体检」</strong>（简洁模式入口为 <strong>「网络体检」</strong>），点击 <strong>「开始体检」</strong>，约 2 秒内并发完成 9 项检测并输出 <strong>0–100 健康分</strong>：</p>
+<p>| 检测项目 | 检测内容 | 异常时的典型原因 | | --- | --- | --- | | <strong>网络连接</strong> | 活动网卡连接状态与 IPv4/IPv6 地址 | 网线松动、Wi-Fi 断开或未获取到 IP | | <strong>DNS 解析</strong> | Windows 系统解析器对基准域名的实际解析 | 网卡 DNS 不可达或本地代理异常退出 | | <strong>DNS 响应速度</strong> | 对当前主 DNS 直连探活耗时 | <code>≤ 45ms</code> 正常、<code>45–120ms</code> 较慢、<code>&gt; 120ms</code> 异常 | | <strong>IPv6 连通性</strong> | 检测公网 IPv6 与 <code>TCP:443</code> 是否真实可达 | 运营商下发不通的 IPv6 导致网页卡顿 2–5 秒 | | <strong>HTTPS 连接</strong> | 目标 IP 的 <code>TCP:443</code> 真实握手检测 | 防火墙阻断、代理端口异常或出口故障 | | <strong>Hosts 文件</strong> | 检查受管 Hosts 语法与跨分组冲突数 | 多个启用分组对同一域名配置了不同 IP | | <strong>系统代理</strong> | 识别 Clash Verge / v2rayN 系统代理与 TUN 状态 | 开启代理但受管 Hosts 尚未同步暂停 | | <strong>DNS 缓存</strong> | Windows <code>Dnscache</code> 与本地代理缓存状态 | 存在过期或失败负缓存记录 | | <strong>本地代理服务</strong> | <code>127.0.0.1:53</code> 运行状态与 <code>proxy_active.lock</code> 检查 | 上次异常崩溃遗留代理锁 |</p>
+<h3>预览改动、执行后自动复检与一键撤销</h3>
+<ol><li>勾选希望执行的修复项（如「刷新系统 DNS 缓存」「启用智能双栈优选」「同步代理共存策略」「安全切换高速公共 DNS」）。</li><li>点击 <strong>「预览改动」</strong> 先查看每项修复将执行的底层操作。</li><li>点击 <strong>「执行所选修复」</strong> 后，v4.6.0+ 会自动按原条件复测并展示 <strong>修复前后对比卡片</strong>；凡改动网卡 DNS 的操作均会自动创建配置快照，支持 <strong>「撤销 DNS 改动」</strong> 一键还原。</li></ol>
+<blockquote><p>关于 <strong>网站诊断 2.0（TLS 证书/TTFB/代理对照）</strong>、<strong>网络故障时间轴</strong>、<strong>常用网站监测与 24h 日报</strong> 以及 <strong>脱敏报告导出</strong>，请参阅专门文档：<a href="../../docs/Fault-Center-and-Monitoring/">网络故障分析中心、网站诊断 2.0 与脱敏日报</a>。</p></blockquote>
 <hr />
-<h2>3. 网站打不开诊断助手</h2>
-<figure class="md-figure"><img src="../../images/site-doctor.png" alt="网站打不开诊断助手（7 步全链路排查）" /></figure>
-<p>当某个特定网站（如 <code>github.com</code>、<code>store.steampowered.com</code>、<code>registry.npmjs.org</code>）打不开或加载很慢时，切换到 <strong>「体检与排障 → 网站打不开诊断助手」</strong>，输入域名或完整网址即可自动执行 7 步全链路诊断：</p>
-<ol><li><strong>检查 Hosts 与本地规则</strong>：排查是否被系统 Hosts 过期 IP 接管，或被广告过滤规则误拦截。</li><li><strong>对比系统 DNS 与多个加密上游</strong>：对比本机 DNS 与阿里 / 腾讯 / Cloudflare DoH 的返回结果，识别 DNS 污染、保留地址或本机 DNS 故障。</li><li><strong>并发检查 IPv4 与 IPv6 连接</strong>：分别测试 IPv4 与 IPv6 的 <code>TCP:443</code> 建连耗时，精准发现「IPv4 正常但 IPv6 超时」的典型卡顿元凶。</li><li><strong>检查 TCP 与 TLS 握手</strong>：测试真实 HTTPS TLS 握手耗时，定位 SNI 干扰或连接重置。</li><li><strong>检查 HTTP 响应状态码</strong>：区分网络不通与目标站点返回 <code>403 / 5xx</code>。</li><li><strong>分析代理与分流状态</strong>：结合 Clash Verge / v2rayN 系统代理与国内外分流规则判断海外站点是否缺少代理出口。</li><li><strong>通俗结论与一键修复</strong>：以自然语言展示最终结论（例如「发现 IPv6 连接异常：IPv4 正常但 IPv6 连续超时」），并直接附带一键启用智能双栈优选、前往安防放行或刷新缓存按钮。</li></ol>
+<h2>2. DNS 解析路径追踪、规则模拟器与一键跳规则（v4.5.0 升级）</h2>
+<figure class="md-figure"><img src="../../images/trace.png" alt="DNS 解析路径追踪 v4.7.0 — 实测查询、7 阶段毫秒耗时与「前往编辑 →」直达规则" /></figure>
+<p>在专业模式下打开 <strong>「解析追踪」</strong>，顶部提供三个清晰模式：</p>
+<h3>2.1 实测查询（真实路径 + 规则推演）</h3>
+<p>输入域名与记录类型（<code>A</code> / <code>AAAA</code>），点击 <strong>「开始追踪」</strong>：</p>
+<ul><li><strong>实测结果</strong>：优先使用本地代理，系统代理/TUN 或网卡直查失败时公网域名自动对比阿里/Google DoH，展示最终解析协议、毫秒耗时、<code>RCODE</code> 与 IP。</li><li><strong>7 阶段代理规则推演</strong>：按真实执行顺序逐一列出 <code>① 应用策略 → ② 安全检查 → ③ Rhai 脚本 → ④ 专注模式 → ⑤ 域名过滤 → ⑥ Acrylic 本地覆写 → ⑦ 系统 Hosts → 缓存与上游分流</code>，每步附带精确耗时（毫秒）。</li><li><strong>「前往编辑 →」直达规则源（v4.5.0 新增）</strong>：点击任意阶段或命中结果旁的 <strong>「前往编辑 →」</strong>，直接跳至对应的本地覆写、Hosts、屏蔽规则、分流、缓存、应用策略或专注模式页面，免去手动翻找。</li></ul>
+<h3>2.2 规则模拟器与 18 站批量规则测试（零网络请求）</h3>
+<ul><li><strong>规则模拟器</strong>：在正式改规则前指定目标进程（如 <code>chrome.exe</code>）并粘贴草稿规则（如 <code>||ads.example.com^</code> 或 <code>@@||api.example.com^</code>），即时预演命中结果，不影响线上流量（推演阶段不执行脚本与在线探测，保证纯粹与安全）。</li><li><strong>批量测试常用站（v4.5.0 新增）</strong>：内置 18 个常用国内 / 国际 / 开发者网站（也支持自定义输入），零网络请求一次性批量验证当前屏蔽/放行/覆写规则是否造成误拦，并支持对任意命中项一键跳转编辑。</li></ul>
 <hr />
-<h2>4. DNS 解析路径可视化与规则模拟器</h2>
-<figure class="md-figure"><img src="../../images/trace.png" alt="DNS 解析路径追踪与规则模拟器" /></figure>
-<p>在专业模式下打开 <strong>「解析追踪」</strong>，可彻底看清任何一个域名为何被解析到某个 IP 或被拦截：</p>
-<ul><li><strong>实测查询</strong>：输入域名与记录类型（<code>A</code> / <code>AAAA</code>），实时追踪并按顺序展示每一步耗时（毫秒）、命中来源与执行结果：</li></ul>
-<p><code>应用策略 → 域名过滤规则（精确到具体命中的规则行与订阅来源）→ Hosts 接管 → 智能双栈 / drop_aaaa → 内存缓存 → 国内外分流与上游解析</code>。</p>
-<ul><li><strong>规则模拟器</strong>：在正式修改过滤规则前，切换至「规则模拟器」，可选定特定应用进程（如 <code>chrome.exe</code>）并粘贴多行临时草稿规则（如 <code>||ads.example.com^</code> 或 <code>@@||api.example.com^</code>），即时预演生效后的完整路径，不影响真实网络。</li></ul>
-<hr />
-<h2>5. 智能 DNS 自动优选</h2>
-<p>在专业模式下打开 <strong>「智能优选」</strong>，RustDNS 会按当前<strong>网络指纹（Wi-Fi / 网卡）</strong>分别建立独立的质量档案（<code>quality-&lt;id&gt;.json</code>），让家庭宽带、公司内网与手机热点各自学习最优 DNS：</p>
-<p>| 运行模式 | 行为说明 | | --- | --- | | <strong>手动模式</strong> | 仅记录用户手动点击探测时的主/备 DNS 延迟历史，不主动切换 | | <strong>智能推荐</strong> | 后台低频定时对比主/备 DNS，当备用节点连续达标且延迟收益超过设定阈值时弹出提醒 | | <strong>全自动模式</strong> | 在满足连续达标次数、收益阈值且不在冷却期内时自动安全切换，网络恢复后重新评估原主 DNS |</p>
-<blockquote><p><strong>安全避让</strong>：当检测到已启用加密 DNS（DoH）或处于代理锁定状态时，后台质量巡检会自动跳过明文 UDP 探测，避免绕过加密链路。</p></blockquote>
+<h2>3. 长期智能质量分析 2.0（v4.4.0 升级）</h2>
+<figure class="md-figure"><img src="../../images/insights.png" alt="长期智能质量分析 2.0（v4.7.0）— 3–10 候选 DNS 池、24h/7d/30d 四时段质量排名与安全切换边界" /></figure>
+<p>在专业模式下打开 <strong>「智能优选」</strong>，RustDNS 按当前<strong>网络指纹</strong>独立维护长期质量档案（<code>quality-&lt;id&gt;.json</code>），彻底告别“测一次用一年”的盲选：</p>
+<h3>3.1 核心升级特性</h3>
+<ol><li><strong>3–10 个候选 DNS 池</strong>：自动兼容并迁移旧版主备 2 DNS 配置；支持一键点击底部常用快捷按钮（阿里 <code>223.5.5.5</code>、腾讯 <code>119.29.29.29</code>、百度、字节、114、Cloudflare <code>1.1.1.1</code>、Google <code>8.8.8.8</code>）或输入任意自定义 IPv4 DNS，点击任意候选胶囊即可设为默认主 DNS。</li><li><strong>24 小时 / 7 天 / 30 天多窗口 + 四时段分析</strong>：</li><li>表格按健康分排名展示每个候选 DNS 的 <strong>综合健康分、成功率、估算故障时长、均值 / P50 / P95</strong>（同样严格遵守有效样本 <code>≥ 5</code> 才计算 P95 的诚实门控）。</li><li>拆分 <strong><code>凌晨 00-06</code>、<code>早晨 06-12</code>、<code>白天 12-18</code>、<code>晚高峰 18-24</code></strong> 四个时段延迟均值，自动识别晚高峰周期性拥堵，在顶部生成通俗的自然语言建议摘要。</li><li><strong>三档运行策略与安全切换边界</strong>：</li></ol>
+<p>| 运行策略 | 行为说明 | 安全保护机制 | | --- | --- | --- | | <strong>手动观察</strong> | 仅在用户点击「立即探测全部候选」时记录采样 | 绝不修改网卡 DNS | | <strong>智能推荐（默认）</strong> | 后台低频定时观测候选池，发现显著更优节点时给出推荐摘要 | 仅推荐不自动改动网卡 | | <strong>自动切换</strong> | 当主 DNS 连续劣化且候选节点显著更稳时自动安全切换 | 受 <strong>最低成功率、最大延迟上限、连续劣化次数、切换冷却、每日自动切换上限</strong> 与 <strong>原主 DNS 恢复后逐步切回</strong> 多重护栏保护，并完整记录每次切换前后延迟对比 |</p>
+<blockquote><p><strong>加密避让原则</strong>：当系统启用了加密 DNS（DoH）或处于代理锁定状态时，后台质量巡检会自动避让明文 UDP 探测，绝不悄悄绕过加密链路。</p></blockquote>
 <hr />
 <h2>相关文档</h2>
-<ul><li><a href="../../docs/Benchmark-and-Switching/">测速工作台、安全切换与快照回滚</a></li><li><a href="../../docs/Security-and-Rule-Engine/">十万级规则引擎、广告过滤治理与安防锁</a></li><li><a href="../../docs/Proxy-Coexistence-and-Split/">代理共存与国内外分流指南</a></li></ul></div>
+<ul><li><a href="../../docs/Fault-Center-and-Monitoring/">网络故障分析中心、网站诊断 2.0 与脱敏日报</a></li><li><a href="../../docs/Benchmark-and-Switching/">精准测速、独立网络档案与安全回滚</a></li><li><a href="../../docs/Security-and-Rule-Engine/">十万级规则订阅审计 2.0 与防泄漏锁</a></li></ul></div>
 
       <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
     </article>
@@ -261,7 +256,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>RustDNS</strong> <span id="footer-copy">v4.3.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
         <a href="../../" id="ft-overview">Overview</a>
@@ -280,7 +275,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <div class="search-dialog">
       <div class="search-input-row">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
         <button id="search-close" class="kbd-btn" type="button">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>

@@ -17,6 +17,7 @@ import type {
   DnsSnapshot,
   HourlyMetricPoint,
   LocalProxyStatus,
+  NetworkBenchmarkProfile,
   NetworkHealthReport,
   ProxyCoexistStatus,
   ProxyQueryLogEntry,
@@ -117,6 +118,7 @@ interface Props {
   adapter: AdapterInfo | null;
   proxy: LocalProxyStatus | null;
   coexist: ProxyCoexistStatus | null;
+  networkProfile?: NetworkBenchmarkProfile | null;
   report: NetworkHealthReport | null;
   presets: DnsPreset[];
   best?: DnsPreset;
@@ -598,12 +600,23 @@ export function Home(p: Props) {
   );
 
   const result = best ? p.results[best.id] : null;
+  const prof = p.networkProfile;
   const recommendation = (
     <section className="panel">
       <h2>
         <Gauge />
         {isEn ? "Recommended DNS" : "DNS 推荐"}
       </h2>
+      {prof && (
+        <small style={{ display: "block", marginBottom: 6, opacity: 0.85 }}>
+          {prof.label} · {prof.routeLabel}
+          {prof.stale && (
+            <span style={{ color: "var(--warning)", marginLeft: 6, fontWeight: 600 }}>
+              {isEn ? "· >24h stale, re-test suggested" : "· 超过 24 小时，建议复测"}
+            </span>
+          )}
+        </small>
+      )}
       {running ? (
         <p>
           {isEn ? "Benchmarking" : "正在测速"} · {p.progress?.done ?? 0} /{" "}
@@ -618,8 +631,8 @@ export function Home(p: Props) {
       ) : (
         <p>
           {isEn
-            ? "Benchmark candidate resolvers for latency and stability before applying to this adapter."
-            : "测试候选 DNS 的速度与稳定性，确认后再应用到当前网卡。"}
+            ? "No fresh benchmark recorded for this network yet. Run a speed test to rank resolvers for this environment."
+            : "当前网络环境暂无测速档案。一键测速后将独立保存本网络的最优推荐，不与其他网络混用。"}
         </p>
       )}
       <div className="home-actions">

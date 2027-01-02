@@ -46,6 +46,8 @@ interface SecurityViewProps {
   onSyncRuleSub: (subId: string) => Promise<void>;
   onClearSecurityEvents: () => Promise<void>;
   onInspectApp: (processKey: string) => void;
+  onJumpToRule?: (tab: string, subTab?: string | null) => void;
+  onRetestDomain?: (domain: string) => void;
   onCopied: (val: string) => void;
 }
 
@@ -96,6 +98,8 @@ export function SecurityView({
   onSyncRuleSub,
   onClearSecurityEvents,
   onInspectApp,
+  onJumpToRule,
+  onRetestDomain,
   onCopied,
 }: SecurityViewProps) {
   const [subTab, setSubTab] = useState<SecuritySubTab>("antileak");
@@ -588,7 +592,12 @@ export function SecurityView({
             </div>
           </div>
 
-          <FilterPanel subs={subscriptions} refresh={refreshFilters}/>
+          <FilterPanel
+            subs={subscriptions}
+            refresh={refreshFilters}
+            onJumpToRule={onJumpToRule}
+            onRetestDomain={onRetestDomain}
+          />
           <form className="sec-sub-form" onSubmit={handleAddSub}>
             <input
               type="text"

@@ -93,6 +93,14 @@ fn default_scenario() -> String {
     "domestic".to_string()
 }
 
+fn default_precision_mode() -> String {
+    "fast".to_string()
+}
+
+fn default_continuous_interval() -> u64 {
+    60
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BenchmarkConfig {
@@ -107,6 +115,12 @@ pub struct BenchmarkConfig {
     pub anti_cache: bool,
     #[serde(default)]
     pub check_cdn_tcp443: bool,
+    /// Precision profile: "fast" (3), "standard" (10), "precise" (30), "deep" (100), "continuous"
+    #[serde(default = "default_precision_mode")]
+    pub precision_mode: String,
+    /// Interval in seconds when `precision_mode == "continuous"`
+    #[serde(default = "default_continuous_interval")]
+    pub continuous_interval_secs: u64,
 }
 
 impl Default for BenchmarkConfig {
@@ -120,8 +134,19 @@ impl Default for BenchmarkConfig {
             scenario: "domestic".to_string(),
             anti_cache: false,
             check_cdn_tcp443: false,
+            precision_mode: default_precision_mode(),
+            continuous_interval_secs: default_continuous_interval(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainProbeStat {
+    pub domain: String,
+    pub ok_count: u8,
+    pub total_count: u8,
+    pub avg_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,11 +160,22 @@ pub struct BenchmarkResult {
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
     #[serde(default)]
+    pub p50_ms: Option<f64>,
+    /// Only populated when `success_count >= 5` to prevent misleading P95 on tiny samples.
+    #[serde(default)]
+    pub p95_ms: Option<f64>,
+    #[serde(default)]
+    pub outlier_count: u8,
+    #[serde(default)]
     pub first_ms: Option<f64>,
     #[serde(default)]
     pub warm_avg_ms: Option<f64>,
     #[serde(default)]
     pub cdn_tcp_ms: Option<f64>,
+    #[serde(default)]
+    pub cdn_probes: Vec<CdnProbe>,
+    #[serde(default)]
+    pub domain_probes: Vec<DomainProbeStat>,
     #[serde(default)]
     pub suspected_pollution: bool,
     pub success_count: u8,
@@ -149,6 +185,16 @@ pub struct BenchmarkResult {
     pub rcode: Option<String>,
     pub error: Option<String>,
     pub tested_at: String,
+    #[serde(default)]
+    pub network_profile_id: Option<String>,
+    #[serde(default)]
+    pub route_label: Option<String>,
+    #[serde(default)]
+    pub scenario: Option<String>,
+    #[serde(default)]
+    pub query_type: Option<RecordType>,
+    #[serde(default)]
+    pub precision_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -191,6 +237,73 @@ pub struct PresetScore {
     pub disqualify_reason: Option<String>,
     pub breakdown: PresetScoreBreakdown,
     pub summary: String,
+    #[serde(default)]
+    pub confidence: String,
+    #[serde(default)]
+    pub confidence_label: String,
+    #[serde(default)]
+    pub confidence_reason: String,
+    #[serde(default)]
+    pub sample_count: u8,
+}
+
+/// Isolated per-network benchmark & stability profile (v4.4.0).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkBenchmarkProfile {
+    pub profile_id: String,
+    pub label: String,
+    pub adapter_name: String,
+    pub adapter_guid: String,
+    pub wifi_ssid: Option<String>,
+    pub gateway_ip: Option<String>,
+    /// "direct" | "system_proxy" | "tun" | "tun_and_system_proxy"
+    pub proxy_state: String,
+    /// Honest probe route label (e.g. "系统默认路由" / "系统代理活跃" / "TUN 隧道活跃")
+    pub route_label: String,
+    pub ipv4_available: bool,
+    pub ipv6_available: bool,
+    pub last_benchmarked_at: Option<String>,
+    pub scenario: Option<String>,
+    pub query_type: Option<RecordType>,
+    pub precision_mode: Option<String>,
+    pub config_hash: Option<String>,
+    /// True when last benchmark is older than 24 hours.
+    #[serde(default)]
+    pub stale: bool,
+    /// True for read-only migrated pre-v4.4.0 cache with unknown network origin.
+    #[serde(default)]
+    pub is_legacy: bool,
+    pub best_preset_id: Option<String>,
+    pub best_preset_name: Option<String>,
+    pub best_avg_ms: Option<f64>,
+    pub best_score: Option<f64>,
+    #[serde(default)]
+    pub results: std::collections::HashMap<String, BenchmarkResult>,
+    #[serde(default)]
+    pub stability: std::collections::HashMap<String, PresetStabilityRecord>,
+}
+
+/// Lightweight summary item returned when listing saved network environments.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkProfileSummary {
+    pub profile_id: String,
+    pub label: String,
+    pub adapter_name: String,
+    pub wifi_ssid: Option<String>,
+    pub proxy_state: String,
+    pub route_label: String,
+    pub ipv4_available: bool,
+    pub ipv6_available: bool,
+    pub last_benchmarked_at: Option<String>,
+    pub stale: bool,
+    pub is_legacy: bool,
+    pub tested_count: usize,
+    pub best_preset_id: Option<String>,
+    pub best_preset_name: Option<String>,
+    pub best_avg_ms: Option<f64>,
+    pub best_score: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -839,6 +952,12 @@ fn default_hedged_delay_ms() -> u64 {
 fn default_stale_grace_secs() -> u64 {
     3600
 }
+fn default_cache_max_entries() -> usize {
+    4096
+}
+fn default_cache_max_memory_kb() -> usize {
+    8192
+}
 fn default_primary_preset_id() -> String {
     "builtin-doh-ali".to_string()
 }
@@ -871,6 +990,12 @@ pub struct LocalProxyConfig {
     pub cache_enabled: bool,
     #[serde(default = "default_stale_grace_secs")]
     pub stale_grace_secs: u64,
+    #[serde(default = "default_cache_max_entries")]
+    pub cache_max_entries: usize,
+    #[serde(default = "default_cache_max_memory_kb")]
+    pub cache_max_memory_kb: usize,
+    #[serde(default)]
+    pub cache_warmup_domains: Vec<String>,
     #[serde(default = "default_true")]
     pub enable_hosts_override: bool,
     #[serde(default = "default_true")]
@@ -1154,6 +1279,13 @@ impl Default for LocalProxyConfig {
             hedged_delay_ms: 40,
             cache_enabled: true,
             stale_grace_secs: 3600,
+            cache_max_entries: default_cache_max_entries(),
+            cache_max_memory_kb: default_cache_max_memory_kb(),
+            cache_warmup_domains: vec![
+                "www.baidu.com".to_string(),
+                "github.com".to_string(),
+                "www.bilibili.com".to_string(),
+            ],
             enable_hosts_override: true,
             enable_intranet_dhcp_fallback: true,
             enable_geo_split: false,
@@ -1347,6 +1479,143 @@ pub struct ProxyStats {
     pub threats_blocked: u64,
     #[serde(default)]
     pub qps_throttled: u64,
+    #[serde(default)]
+    pub bg_refreshes: u64,
+    #[serde(default)]
+    pub upstream_queries: u64,
+}
+
+// ── v4.5.0 Granular Cache Manager, Temporary Allowlist & Subscription Audit 2.0 ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheEntryView {
+    pub domain: String,
+    pub qtype: u16,
+    pub qtype_name: String,
+    pub rcode_name: String,
+    pub answers: Vec<String>,
+    pub upstream_label: String,
+    pub original_ttl: u32,
+    pub remaining_ttl: u32,
+    pub hit_count: u32,
+    pub is_negative: bool,
+    pub is_stale: bool,
+    pub approx_bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotDomainEntry {
+    pub domain: String,
+    pub qtype_name: String,
+    pub hit_count: u32,
+    pub remaining_ttl: u32,
+    pub is_negative: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheManagerSnapshot {
+    pub running: bool,
+    pub total_entries: usize,
+    pub negative_entries: usize,
+    pub stale_entries: usize,
+    pub estimated_bytes: usize,
+    pub max_entries: usize,
+    pub max_memory_bytes: usize,
+    pub fresh_hits: u64,
+    pub stale_hits: u64,
+    pub bg_refreshes: u64,
+    pub upstream_queries: u64,
+    pub hit_rate_percent: f64,
+    pub hot_domains: Vec<HotDomainEntry>,
+    pub entries: Vec<CacheEntryView>,
+    pub warmup_domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TempAllowEntry {
+    pub id: String,
+    pub domain: String,
+    pub process_key: Option<String>,
+    pub process_name: Option<String>,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub remaining_secs: i64,
+    pub duration_mins: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionVersionInfo {
+    pub version_id: String,
+    pub saved_at: String,
+    pub rule_count: usize,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionAuditItem {
+    pub sub_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub rule_count: usize,
+    pub duplicate_count: usize,
+    pub overlap_count: usize,
+    pub hit_count: usize,
+    pub stale_warning: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub last_error: Option<String>,
+    pub versions: Vec<SubscriptionVersionInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleConflictItem {
+    pub domain: String,
+    pub block_source: String,
+    pub allow_source: String,
+    pub effective: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionAuditReport {
+    pub subscriptions: Vec<SubscriptionAuditItem>,
+    pub conflicts: Vec<RuleConflictItem>,
+    pub total_duplicates: usize,
+    pub total_overlaps: usize,
+    pub sampled_blocked_queries: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionUpdatePreview {
+    pub sub_id: String,
+    pub name: String,
+    pub added: usize,
+    pub removed: usize,
+    pub new_rule_count: usize,
+    pub newly_blocked_common_sites: Vec<String>,
+    pub newly_allowed_common_sites: Vec<String>,
+    pub sample_added: Vec<String>,
+    pub sample_removed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchSiteTestRow {
+    pub domain: String,
+    pub blocked: bool,
+    pub stage: String,
+    pub action: String,
+    pub source: String,
+    pub jump_tab: Option<String>,
+    pub jump_sub_tab: Option<String>,
+    pub ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1533,4 +1802,12 @@ pub fn validate_doh_url(input: &str) -> Result<String, String> {
         return Err(format!("DoH 地址必须以 https:// 开头: {}", trimmed));
     }
     Ok(trimmed.to_string())
+}
+
+#[derive(Debug,Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct CdnProbe {
+ pub ip:String,
+ pub ms:Option<f64>,
+ pub error:Option<String>,
 }

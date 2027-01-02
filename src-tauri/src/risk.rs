@@ -579,6 +579,9 @@ mod tests {
             asn: Some(1234),
             org: String::new(),
             domain: None,
+            evidence_status: "dns_evidence_missing".into(),
+            evidence_label: String::new(),
+            matched_rules: vec![],
         };
         let cfg = Default::default();
         let t = now();

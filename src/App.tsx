@@ -30,7 +30,8 @@ import {
 import { UpdateModal } from "./components/UpdateModal";
 import { api } from "./lib/api";
 import { getDict } from "./lib/i18n";
-import { scorePreset } from "./lib/scoring";
+import type { PresetScore } from "./types/dns";
+import { invoke } from "@tauri-apps/api/core";
 import type {
   AdapterInfo,
   AlertDispatchRecord,
@@ -50,7 +51,9 @@ import type {
   HourlyMetricPoint,
   LocalProxyConfig,
   LocalProxyStatus,
+  NetworkBenchmarkProfile,
   NetworkContextSnapshot,
+  NetworkProfileSummary,
   NetworkRule,
   PortCheckResult,
   PresetStabilityRecord,
@@ -97,10 +100,12 @@ const DEFAULT_SETTINGS: AppSettings = {
     scenario: "cn",
     antiCache: false,
     checkCdnTcp443: false,
-    rounds: 3,
+    rounds: 10,
     timeoutMs: 1500,
     concurrency: 24,
     queryType: "A",
+    precisionMode: "standard",
+    continuousIntervalSecs: 60,
   },
   minimizeToTray: false,
   autoFlushCache: true,
@@ -173,6 +178,10 @@ export function App() {
   const [maximized, setMaximized] = useState(false);
   const [diagServerId, setDiagServerId] = useState<string | null>(null);
   const [hostsFocusGroupId, setHostsFocusGroupId] = useState<string | null>(null);
+  const [proxyFocusSubTab, setProxyFocusSubTab] = useState<
+    "local" | "logs" | "cache" | "routing" | "blocklist" | null
+  >(null);
+  const [traceFocusDomain, setTraceFocusDomain] = useState<string | null>(null);
 
   const [env, setEnv] = useState<SystemEnvInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -182,6 +191,19 @@ export function App() {
 
   const [presets, setPresets] = useState<DnsPreset[]>([]);
   const [results, setResults] = useState<Record<string, BenchmarkResult>>({});
+  const [activeNetworkProfile, setActiveNetworkProfile] =
+    useState<NetworkBenchmarkProfile | null>(null);
+  const [savedNetworkProfiles, setSavedNetworkProfiles] = useState<
+    NetworkProfileSummary[]
+  >([]);
+  const [inspectingProfileId, setInspectingProfileId] = useState<string | null>(
+    null
+  );
+  const [continuousActive, setContinuousActive] = useState(false);
+  const activeProfileIdRef = useRef<string | null>(null);
+  const inspectingProfileIdRef = useRef<string | null>(null);
+  const continuousTimerRef = useRef<number | null>(null);
+  const continuousPresetIdsRef = useRef<string[]>([]);
   const [snapshots, setSnapshots] = useState<DnsSnapshot[]>([]);
   const [networkContext, setNetworkContext] =
     useState<NetworkContextSnapshot | null>(null);
@@ -325,6 +347,46 @@ export function App() {
   }, [pushToast]);
 
   useEffect(() => {
+    activeProfileIdRef.current = activeNetworkProfile?.profileId ?? null;
+  }, [activeNetworkProfile?.profileId]);
+
+  useEffect(() => {
+    inspectingProfileIdRef.current = inspectingProfileId;
+  }, [inspectingProfileId]);
+
+  const refreshActiveNetworkProfile = useCallback(
+    async (adapterOverride?: string | null, inspectId?: string | null) => {
+      try {
+        const targetAdapter =
+          adapterOverride !== undefined ? adapterOverride : selectedAdapter || null;
+        const [activeProf, profList] = await Promise.all([
+          api.getActiveNetworkProfile(targetAdapter),
+          api.listNetworkProfiles(),
+        ]);
+        setActiveNetworkProfile(activeProf);
+        setSavedNetworkProfiles(profList);
+        const viewId =
+          inspectId !== undefined ? inspectId : inspectingProfileIdRef.current;
+        if (viewId && viewId !== activeProf.profileId) {
+          try {
+            const inspected = await api.getNetworkProfileById(viewId);
+            setResults(inspected.results ?? {});
+            setStabilityMap(inspected.stability ?? {});
+            return;
+          } catch {
+            setInspectingProfileId(null);
+          }
+        }
+        setResults(activeProf.results ?? {});
+        setStabilityMap(activeProf.stability ?? {});
+      } catch {
+        // ignore transient refresh failure
+      }
+    },
+    [selectedAdapter]
+  );
+
+  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -332,7 +394,8 @@ export function App() {
           sysEnv,
           appSettings,
           presetList,
-          cacheMap,
+          activeProf,
+          profList,
           snapList,
           netCtx,
           ruleList,
@@ -348,13 +411,13 @@ export function App() {
           tStats,
           aHistory,
           cStatus,
-          stabMap,
           saState,
         ] = await Promise.all([
           api.getSystemEnv(),
           api.getSettings(),
           api.listPresets(),
-          api.getBenchmarkCache(),
+          api.getActiveNetworkProfile(),
+          api.listNetworkProfiles(),
           api.listSnapshots(),
           api.getNetworkContext(),
           api.listNetworkRules(),
@@ -370,14 +433,16 @@ export function App() {
           api.getTelemetryDbStats(),
           api.getAlertHistory(),
           api.getProxyCoexistStatus(),
-          api.getBenchmarkStability(),
           api.getSafeApplyState(),
         ]);
         if (!active) return;
         setEnv(sysEnv);
         setSettings(appSettings);
         setPresets(presetList);
-        setResults(cacheMap);
+        setActiveNetworkProfile(activeProf);
+        setSavedNetworkProfiles(profList);
+        setResults(activeProf.results ?? {});
+        setStabilityMap(activeProf.stability ?? {});
         setSnapshots(snapList);
         setNetworkContext(netCtx);
         setNetworkRules(ruleList);
@@ -393,7 +458,6 @@ export function App() {
         setTelemetryStats(tStats);
         setAlertHistory(aHistory);
         setCoexistStatus(cStatus);
-        setStabilityMap(stabMap);
         if (saState) setSafeApplySession(saState);
       } catch (e) {
         if (active) pushToast("err", `初始化失败：${String(e)}`);
@@ -407,11 +471,25 @@ export function App() {
     };
   }, [loadAdapters, pushToast]);
 
+  // Reload isolated network profile whenever active adapter, network fingerprint, or proxy/TUN state changes
+  const netEnvKey = `${selectedAdapter}|${networkContext?.primaryInterface?.adapterGuid ?? ""}|${networkContext?.primaryInterface?.wifiSsid ?? ""}|${networkContext?.primaryInterface?.gatewayIp ?? ""}|${networkContext?.vpnActive ? "vpn" : ""}|${networkContext?.systemProxy ?? ""}|${coexistStatus?.mode ?? ""}`;
+  useEffect(() => {
+    if (!selectedAdapter) return;
+    setInspectingProfileId(null);
+    void refreshActiveNetworkProfile(selectedAdapter, null);
+  }, [netEnvKey, selectedAdapter, refreshActiveNetworkProfile]);
+
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     api
       .onBenchmarkProgress((evt) => {
         setProgress({ done: evt.done, total: evt.total });
+        // Drop late streaming results if the user switched networks or is inspecting another archive
+        if (inspectingProfileIdRef.current) return;
+        const evtPid = evt.result.networkProfileId;
+        if (evtPid && activeProfileIdRef.current && evtPid !== activeProfileIdRef.current) {
+          return;
+        }
         setResults((prev) => ({
           ...prev,
           [evt.result.presetId]: evt.result,
@@ -436,6 +514,42 @@ export function App() {
       void api.setActiveAdapter(selectedAdapter);
     }
   }, [selectedAdapter]);
+
+  const handleJumpToRule = useCallback(
+    (tab: string, subTab?: string | null) => {
+      if (simple) changeMode(false);
+      if (tab === "proxy") {
+        if (
+          subTab === "local" ||
+          subTab === "logs" ||
+          subTab === "cache" ||
+          subTab === "routing" ||
+          subTab === "blocklist"
+        ) {
+          setProxyFocusSubTab(subTab);
+        }
+        setActiveTab("proxy");
+      } else if (
+        tab === "security" ||
+        tab === "hosts" ||
+        tab === "apps" ||
+        tab === "links" ||
+        tab === "trace"
+      ) {
+        setActiveTab(tab);
+      }
+    },
+    [simple]
+  );
+
+  const handleRetestDomain = useCallback(
+    (domain: string) => {
+      if (simple) changeMode(false);
+      setTraceFocusDomain(domain);
+      setActiveTab("trace");
+    },
+    [simple]
+  );
 
   const handleElevate = useCallback(async () => {
     try {
@@ -462,6 +576,7 @@ export function App() {
 
     track(
       api.onAdapterUpdated((payload) => {
+        void api.getLocalProxyStatus().then(setProxyStatus);
         void loadAdapters();
         void api.listSnapshots().then(setSnapshots);
         pushToast(payload.ok ? "ok" : "err", payload.message);
@@ -594,43 +709,146 @@ export function App() {
     [env, handleElevate, loadAdapters, pushToast]
   );
 
-  const handleStartBenchmark = useCallback(
-    async (presetIds: string[]) => {
-      if (benchmarking || presetIds.length === 0) return;
+  const runSingleBenchmarkPass = useCallback(
+    async (presetIds: string[], silent = false) => {
+      if (presetIds.length === 0) return;
+      setInspectingProfileId(null);
       setBenchmarking(true);
       setProgress({ done: 0, total: presetIds.length });
+      const startedProfileId = activeProfileIdRef.current;
       try {
-        const list = await api.startBenchmark(presetIds, settings.benchmark);
-        setResults((prev) => {
-          const next = { ...prev };
-          for (const item of list) next[item.presetId] = item;
-          return next;
-        });
-        const okCount = list.filter((r) => r.avgMs !== null).length;
-        pushToast(
-          "ok",
-          list.length === 1
-            ? `单节点重测完成：${
-                list[0].avgMs !== null ? `${list[0].avgMs.toFixed(1)} ms` : "超时"
-              }`
-            : `测速完成：${okCount}/${list.length} 组 DNS 可达`
+        const list = await api.startBenchmark(
+          presetIds,
+          settings.benchmark,
+          selectedAdapter || null
         );
+        const latestActive = await api.getActiveNetworkProfile(
+          selectedAdapter || null
+        );
+        const profList = await api.listNetworkProfiles();
+        setActiveNetworkProfile(latestActive);
+        setSavedNetworkProfiles(profList);
+
+        // Guard against mid-benchmark network switch: only paint results if still on the SAME network
+        const resultPid = list[0]?.networkProfileId ?? startedProfileId;
+        if (!resultPid || resultPid === latestActive.profileId) {
+          setResults(latestActive.results ?? {});
+          setStabilityMap(latestActive.stability ?? {});
+        } else {
+          setResults(latestActive.results ?? {});
+          setStabilityMap(latestActive.stability ?? {});
+          pushToast(
+            "info",
+            "测速期间网络已切换：旧网络成绩已独立归档，当前新网络未受污染"
+          );
+          return;
+        }
+
+        if (!silent) {
+          const okCount = list.filter((r) => r.avgMs !== null).length;
+          pushToast(
+            "ok",
+            list.length === 1
+              ? `单节点重测完成：${
+                  list[0].avgMs !== null
+                    ? `${list[0].avgMs.toFixed(1)} ms`
+                    : "超时"
+                }`
+              : `测速完成：${okCount}/${list.length} 组 DNS 可达`
+          );
+        }
       } catch (e) {
-        pushToast("err", `测速失败：${String(e)}`);
+        if (!silent) pushToast("err", `测速失败：${String(e)}`);
       } finally {
         setBenchmarking(false);
         setProgress(null);
       }
     },
-    [benchmarking, settings.benchmark, pushToast]
+    [settings.benchmark, selectedAdapter, pushToast]
+  );
+
+  const handleStartBenchmark = useCallback(
+    async (presetIds: string[]) => {
+      if (benchmarking || presetIds.length === 0) return;
+      if (continuousTimerRef.current !== null) {
+        window.clearInterval(continuousTimerRef.current);
+        continuousTimerRef.current = null;
+      }
+      const isContinuous =
+        settings.benchmark.precisionMode === "continuous" && presetIds.length > 1;
+      if (isContinuous) {
+        continuousPresetIdsRef.current = presetIds;
+        setContinuousActive(true);
+      }
+      await runSingleBenchmarkPass(presetIds, false);
+      if (isContinuous) {
+        const secs = Math.max(
+          15,
+          Math.min(600, settings.benchmark.continuousIntervalSecs ?? 60)
+        );
+        continuousTimerRef.current = window.setInterval(() => {
+          void runSingleBenchmarkPass(continuousPresetIdsRef.current, true);
+        }, secs * 1000);
+      }
+    },
+    [benchmarking, settings.benchmark, runSingleBenchmarkPass]
   );
 
   const handleCancelBenchmark = useCallback(async () => {
+    if (continuousTimerRef.current !== null) {
+      window.clearInterval(continuousTimerRef.current);
+      continuousTimerRef.current = null;
+    }
+    setContinuousActive(false);
     await api.cancelBenchmark();
     setBenchmarking(false);
     setProgress(null);
     pushToast("info", "已停止当前测速任务");
   }, [pushToast]);
+
+  useEffect(() => {
+    return () => {
+      if (continuousTimerRef.current !== null) {
+        window.clearInterval(continuousTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleInspectProfile = useCallback(
+    async (profileId: string | null) => {
+      if (!profileId || profileId === activeNetworkProfile?.profileId) {
+        setInspectingProfileId(null);
+        await refreshActiveNetworkProfile(selectedAdapter || null, null);
+        return;
+      }
+      try {
+        const prof = await api.getNetworkProfileById(profileId);
+        setInspectingProfileId(profileId);
+        setResults(prof.results ?? {});
+        setStabilityMap(prof.stability ?? {});
+      } catch (e) {
+        pushToast("err", `加载网络档案失败：${String(e)}`);
+      }
+    },
+    [activeNetworkProfile?.profileId, refreshActiveNetworkProfile, selectedAdapter, pushToast]
+  );
+
+  const handleDeleteNetworkProfile = useCallback(
+    async (profileId: string) => {
+      try {
+        const nextList = await api.deleteNetworkProfile(profileId);
+        setSavedNetworkProfiles(nextList);
+        if (inspectingProfileId === profileId || activeNetworkProfile?.profileId === profileId) {
+          setInspectingProfileId(null);
+          await refreshActiveNetworkProfile(selectedAdapter || null, null);
+        }
+        pushToast("info", "已删除该网络环境的测速档案");
+      } catch (e) {
+        pushToast("err", `删除档案失败：${String(e)}`);
+      }
+    },
+    [inspectingProfileId, activeNetworkProfile?.profileId, refreshActiveNetworkProfile, selectedAdapter, pushToast]
+  );
 
   const handleApplyRequest = useCallback(
     async (req: ApplyDnsRequest) => {
@@ -759,13 +977,7 @@ export function App() {
         return;
       }
 
-      const needsSmartProxyRoute =
-        preset.protocol === "dot" ||
-        preset.protocol === "doq" ||
-        preset.protocol === "tcp" ||
-        (preset.protocol === "doh" && !(env?.dohSupported ?? false));
-
-      if (needsSmartProxyRoute) {
+      {
         setApplying(true);
         try {
           const outcome = await api.applyPresetSmart(
@@ -788,53 +1000,35 @@ export function App() {
         return;
       }
 
-      const isPureIpv6 = preset.primary.includes(":");
-      const hasIpv6Target = isPureIpv6 || Boolean(preset.ipv6Primary);
-      const isDoh = preset.protocol === "doh" && Boolean(preset.dohUrl);
-      const req: ApplyDnsRequest = {
-        adapterName: currentAdapter.name,
-        ipv4Primary: isPureIpv6 ? null : preset.primary || null,
-        ipv4Secondary: isPureIpv6 ? null : preset.secondary,
-        ipv6Primary: isPureIpv6 ? preset.primary : preset.ipv6Primary,
-        ipv6Secondary: isPureIpv6 ? preset.secondary : preset.ipv6Secondary,
-        // Clear stale static IPv6 DNS when switching to an IPv4-only preset
-        ipv4ResetDhcp: false,
-        ipv6ResetDhcp: !hasIpv6Target && currentAdapter.ipv6DnsMode === "static",
-        dohUrl: isDoh ? preset.dohUrl : null,
-        dohAllowFallback: settings.dohAllowFallback,
-        clearDohIps:
-          !isDoh && currentAdapter.dohEnabled
-            ? [...currentAdapter.ipv4Dns, ...currentAdapter.ipv6Dns]
-            : [],
-        label: preset.name,
-      };
-      void handleApplyRequest(req);
-    },
-    [
-      currentAdapter,
-      env,
-      handleApplyRequest,
-      handleElevate,
-      loadAdapters,
-      pushToast,
-      settings.dohAllowFallback,
-    ]
+    },[currentAdapter,env,handleElevate,loadAdapters,pushToast]
   );
+  useEffect(()=>{
+    if(!("__TAURI_INTERNALS__" in window))return;
+    const off=import("@tauri-apps/api/event").then(({listen})=>listen("tray-session-ended",async()=>{
+      setSafeApplySession(await api.getSafeApplyState());
+      setProxyStatus(await api.getLocalProxyStatus());
+    }));
+    return ()=>{void off.then(f=>f())};
+  },[]);
 
-  const best = useMemo(() => {
-    const scored = presets
-      .map((p) => {
-        const r = results[p.id];
-        if (!r) return null;
-        return {
-          preset: p,
-          score: scorePreset(p, r, stabilityMap[p.id], recommendMode),
-        };
+  const [ranking,setRanking] = useState<PresetScore[]>([]);
+  useEffect(() => {
+    let current=true;
+    setRanking([]);
+    if(!Object.keys(results).length || !("__TAURI_INTERNALS__" in window)) return;
+    const timer=window.setTimeout(()=>{
+      void invoke<PresetScore[]>("rank_benchmark_presets",{
+        results,
+        mode:recommendMode,
+        adapterName: selectedAdapter || null,
+        profileId: inspectingProfileId,
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null && x.score.eligible)
-      .sort((a, b) => b.score.totalScore - a.score.totalScore);
-    return scored[0]?.preset;
-  },[presets, results, stabilityMap, recommendMode]);
+        .then(rows=>{if(current)setRanking(rows)})
+        .catch(err=>{if(current)pushToast("err",String(err))});
+    },90);
+    return ()=>{current=false;window.clearTimeout(timer)};
+  },[results, recommendMode, presets, stabilityMap, selectedAdapter, inspectingProfileId, pushToast]);
+  const best=presets.find(p=>p.id===ranking.find(s=>s.eligible)?.presetId);
   const handleApplyFastest = useCallback(()=>{
     if (best) {
       handleApplyPreset(best);
@@ -946,7 +1140,7 @@ export function App() {
   const recordUpdate = useCallback((available: boolean) => {
     updateGeneration.current++;
     setHasUpdateBadge(available);
-    const ver = envRef.current?.appVersion || "4.3.0";
+    const ver = envRef.current?.appVersion || "4.3.1";
     const ch = settingsRef.current.updateChannel || "stable";
     const key = `startupUpdate.${ver}.${ch}`;
     localStorage.setItem(key, JSON.stringify({ available, until: Date.now() + 6 * 3600000 }));
@@ -959,7 +1153,7 @@ export function App() {
       const curSettings = settingsRef.current;
       if (curSettings.autoCheckUpdateOnStartup === false) return;
 
-      const ver = envRef.current?.appVersion || "4.3.0";
+      const ver = envRef.current?.appVersion || "4.3.1";
       const channel: UpdateChannel =
         curSettings.updateChannel === "beta" ? "beta" : "stable";
       const key = `startupUpdate.${ver}.${channel}`;
@@ -1160,6 +1354,7 @@ export function App() {
         }}/>}
         {(activeTab==="home" || activeTab==="restore" || (simple && activeTab==="benchmark")) &&
           <Home key={activeTab+selectedAdapter} lang={settings.language} page={activeTab} simple={simple} adapter={currentAdapter} proxy={proxyStatus} coexist={coexistStatus}
+            networkProfile={activeNetworkProfile}
             report={report?.adapterName===selectedAdapter?report:null} presets={presets} best={best} results={results}
             logs={proxyLogs} events={securityEvents} automation={automationLogs}
             snapshots={snapshots} busy={applying||!!safeApplySession||togglingProxy} onRestore={handleRollbackSnapshot} onDhcp={handleResetDhcp}
@@ -1195,13 +1390,20 @@ export function App() {
         <Risk visible={activeTab==="risk"} admin={!!env?.isAdmin} elevate={handleElevate} tags={setRiskTags} toast={pushToast}/>
         <Links visible={activeTab==="links"} lang={settings.language} admin={!!env?.isAdmin} elevate={handleElevate} presets={presets} adapter={currentAdapter} alert={msg=>pushToast("err",msg)} request={mtr}/>
         <Firewall visible={activeTab==="firewall"} admin={env?.isAdmin} elevate={handleElevate}/>
-        {activeTab==="trace" && <TraceView apps={appProfiles}/>}
+        {activeTab==="trace" && (
+          <TraceView
+            apps={appProfiles}
+            initialDomain={traceFocusDomain}
+            onJumpToRule={handleJumpToRule}
+          />
+        )}
         {activeTab==="quality" && <QualityView adapter={selectedAdapter} key={selectedAdapter}/>}
         {(activeTab === "health" || activeTab==="site") && (
           <HealthDoctorView key={activeTab+selectedAdapter} initial={activeTab} simple={simple} autoRun={autoRun} onReport={setReport}
             adapter={currentAdapter}
             env={env}
             onNavigate={tab=>{if(simple) changeMode(false);setActiveTab(tab)}}
+            onTraceRoute={host=>{if(simple) changeMode(false);setMtr({host});setActiveTab("links")}}
             onRollbackSnapshot={handleRollbackSnapshot}
             onRefreshState={async () => {
               await loadAdapters();
@@ -1222,9 +1424,15 @@ export function App() {
             adapter={currentAdapter}
             proxyStatus={proxyStatus}
             dohAllowFallback={settings.dohAllowFallback}
+            activeNetworkProfile={activeNetworkProfile}
+            savedNetworkProfiles={savedNetworkProfiles}
+            inspectingProfileId={inspectingProfileId}
+            onInspectProfile={handleInspectProfile}
+            onDeleteNetworkProfile={handleDeleteNetworkProfile}
+            continuousActive={continuousActive}
             presets={presets}
             results={results}
-            stabilityMap={stabilityMap}
+            ranking={ranking}
             recommendMode={recommendMode}
             onChangeRecommendMode={setRecommendMode}
             benchmarkConfig={settings.benchmark}
@@ -1427,6 +1635,9 @@ export function App() {
 
         {activeTab === "proxy" && (
           <ProxyView riskTags={riskTags} onTraceRoute={host=>{setMtr({host});setActiveTab("links")}}
+            initialSubTab={proxyFocusSubTab}
+            onRetestDomain={handleRetestDomain}
+            onToast={(kind, text) => pushToast(kind, text)}
             dict={dict}
             env={env}
             adapter={currentAdapter}
@@ -1766,6 +1977,8 @@ export function App() {
               setAppsFocusKey(processKey);
               setActiveTab("apps");
             }}
+            onJumpToRule={handleJumpToRule}
+            onRetestDomain={handleRetestDomain}
             onCopied={handleCopied}
           />
         )}
@@ -1989,9 +2202,12 @@ export function App() {
             onChangeLang={handleSetLanguage}
             onSaveSettings={handleSaveSettings}
             onClearCache={async () => {
-              await api.clearBenchmarkCache();
-              setResults({});
-              pushToast("info", "已清空本地测速缓存");
+              await api.clearBenchmarkCache(
+                selectedAdapter || null,
+                inspectingProfileId
+              );
+              await refreshActiveNetworkProfile(selectedAdapter || null, null);
+              pushToast("info", "已清空当前网络环境的测速缓存");
             }}
             onElevate={handleElevate}
           />

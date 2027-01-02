@@ -3217,7 +3217,7 @@ dependencies = [
 
 [[package]]
 name = "rust-dns-tool"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3226,11 +3226,13 @@ dependencies = [
  "rand 0.8.8",
  "reqwest 0.12.28",
  "ring",
+ "rusqlite",
  "rustdns-core",
  "rustdns-netdiag",
  "rustdns-proxy",
  "rustdns-wfp",
  "rustdns-win",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -3239,6 +3241,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "tokio",
+ "tokio-rustls",
  "windows-sys 0.59.0",
 ]
 
@@ -3259,7 +3262,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-cli"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "chrono",
  "clap",
@@ -3275,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-core"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -3289,6 +3292,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.24",
  "tokio",
  "tokio-rustls",
@@ -3297,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-netdiag"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "chrono",
  "reqwest 0.12.28",
@@ -3308,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-proxy"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -3330,7 +3334,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-wfp"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "flate2",
  "maxminddb",
@@ -3340,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "rustdns-win"
-version = "4.3.0"
+version = "4.7.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

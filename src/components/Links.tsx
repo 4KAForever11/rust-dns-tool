@@ -7,20 +7,34 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Gamepad2,
   Gauge,
+  Headphones,
+  History,
+  Info,
   Play,
+  Radio,
   RotateCcw,
   Route,
+  Save,
   Shield,
   ShieldCheck,
   SlidersHorizontal,
   Square,
+  Trash2,
   Video,
   Zap,
 } from "lucide-react";
+import { api } from "../lib/api";
 import type { Lang } from "../lib/i18n";
-import type { AdapterInfo, DnsPreset } from "../types/dns";
+import type {
+  AdapterInfo,
+  DnsPreset,
+  MtrAnalysis,
+  MtrHistorySnapshot,
+  MtrHopSnapshot,
+} from "../types/dns";
 import "./links.css";
 
 type Props = {
@@ -56,6 +70,23 @@ type Hop = {
   sum: number;
   diff: number;
   last: number;
+  historyMs: number[];
+  routeChanges: number;
+  prevIps: string[];
+  reachedDest: boolean;
+};
+
+type MtrTrackKey = string; // `${host}|${family}`
+
+type MtrTrackState = {
+  key: MtrTrackKey;
+  host: string;
+  family: "ipv4" | "ipv6";
+  resolved: string;
+  round: number;
+  hops: Hop[];
+  analysis: MtrAnalysis | null;
+  error: string | null;
 };
 
 type FocusSceneConfig = {
@@ -77,19 +108,51 @@ type FocusPreset = {
   scene: FocusSceneConfig;
 };
 
+type FocusSessionReport = {
+  id: string;
+  presetId: string;
+  presetName: string;
+  matchedProcess: string;
+  startedAt: string;
+  endedAt: string;
+  durationSecs: number;
+  matchedHits: number;
+  probeStartedHits: number;
+  pickSucceededHits: number;
+  orderChangedHits: number;
+  suppressedHits: number;
+  deferredHits: number;
+  baselineDnsAvgMs: number | null;
+  focusDnsAvgMs: number | null;
+  dnsLatencySamples: number;
+  activeUpstream: string | null;
+  endReason: string;
+  honestNote: string;
+};
+
 type FocusStatus = {
   listening: boolean;
   active: boolean;
   presetId: string;
+  presetName?: string;
   matchedProcess: string | null;
   proxyRunning: boolean;
   activeUpstream: string | null;
   strictRaceActive: boolean;
   suppressedDomainCount: number;
   acceleratedHits: number;
+  matchedHits?: number;
+  probeStartedHits?: number;
+  pickSucceededHits?: number;
+  orderChangedHits?: number;
   suppressedHits: number;
   deferredHits: number;
+  baselineDnsAvgMs?: number | null;
+  focusDnsAvgMs?: number | null;
+  dnsLatencySamples?: number;
+  durationSecs?: number;
   activatedAt: string | null;
+  lastReport?: FocusSessionReport | null;
   summary: string;
 };
 
@@ -159,10 +222,17 @@ type DraftScene = {
   upstream: string;
 };
 
-const split = (s: string) =>
+const splitApps = (s: string) =>
   s
     .toLowerCase()
-    .split(/[\s,，\r\n]+/)
+    .split(/[,，;；\r\n]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+
+const splitDomains = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[\s,，;；\r\n]+/)
     .map((v) => v.trim())
     .filter(Boolean);
 
@@ -208,6 +278,16 @@ function gradeTone(grade: string): string {
   return "bad";
 }
 
+function formatDurationZh(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h} 小时 ${m} 分`;
+  if (m > 0) return `${m} 分 ${r} 秒`;
+  return `${r} 秒`;
+}
+
 function formatClock(iso: string): string {
   try {
     const d = new Date(iso);
@@ -216,6 +296,65 @@ function formatClock(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function toHopSnapshots(hops: Hop[]): MtrHopSnapshot[] {
+  return hops.map((h) => ({
+    ttl: h.ttl,
+    ip: h.ip || null,
+    org: h.org,
+    sent: h.n,
+    received: h.ok,
+    lossPercent: h.n > 0 ? Number(((100 * (h.n - h.ok)) / h.n).toFixed(1)) : 0,
+    avgMs: h.ok > 0 ? Number((h.sum / h.ok).toFixed(1)) : null,
+    minMs: h.ok > 0 ? Number(h.min.toFixed(1)) : null,
+    maxMs: h.ok > 0 ? Number(h.max.toFixed(1)) : null,
+    jitterMs: h.ok > 1 ? Number((h.diff / (h.ok - 1)).toFixed(1)) : null,
+    reachedDestination: h.reachedDest,
+    routeChanges: h.routeChanges,
+  }));
+}
+
+function downloadMtrFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function HopSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) {
+    return <span className="panel-sub mono">—</span>;
+  }
+  const w = 64;
+  const h = 16;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(max - min, 1);
+  const pts = values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * (w - 2) + 1;
+      const y = h - 2 - ((v - min) / span) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ display: "block" }}>
+      <polyline
+        fill="none"
+        stroke="var(--accent, #2563eb)"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={pts}
+      />
+    </svg>
+  );
 }
 
 export function Links({
@@ -231,20 +370,31 @@ export function Links({
   const isEn = lang === "en";
   const [tab, select] = useState(0);
 
-  // Focus Mode state
+  // Focus Mode 2.0 state
   const [focusPresets, setFocusPresets] = useState<FocusPreset[]>([]);
   const [cfg, setCfg] = useState<DraftScene>(readInitialDraft);
   const [focusStatus, setFocusStatus] = useState<FocusStatus | null>(null);
+  const [focusReports, setFocusReports] = useState<FocusSessionReport[]>([]);
   const [showAdvancedScene, setShowAdvancedScene] = useState(false);
 
-  // Driverless MTR state
+  // Driverless MTR Pro state (IPv4 / IPv6 / Dual-Stack, Multi-Target, Round/Duration Limit, History Diff)
   const [host, setHost] = useState("1.1.1.1");
-  const [hops, setHops] = useState<Hop[]>([]);
-  const [round, setRound] = useState(0);
-  const [resolved, setResolved] = useState("");
+  const [mtrMode, setMtrMode] = useState<"ipv4" | "ipv6" | "dual">("ipv4");
+  const [mtrLimit, setMtrLimit] = useState<number>(0); // 0 = continuous, >0 = rounds, <0 = duration secs
+  const [tracks, setTracks] = useState<Record<MtrTrackKey, MtrTrackState>>({});
+  const [activeTrackKey, setActiveTrackKey] = useState<MtrTrackKey>("");
   const [running, setRunning] = useState(false);
   const [copiedMtr, setCopiedMtr] = useState(false);
+  const [mtrHistory, setMtrHistory] = useState<MtrHistorySnapshot[]>([]);
+  const [showHistoryCompare, setShowHistoryCompare] = useState(false);
+  const [compareSnapId, setCompareSnapId] = useState<string>("");
+  const [savingSnap, setSavingSnap] = useState(false);
   const token = useRef(0);
+
+  const activeTrack = activeTrackKey ? tracks[activeTrackKey] ?? null : null;
+  const hops = activeTrack?.hops ?? [];
+  const round = activeTrack?.round ?? 0;
+  const resolved = activeTrack?.resolved ?? "";
 
   // Network Stack Health state (Bufferbloat, ARP Guard, PMTU, NIC Tuning)
   const [task, setTask] = useState("");
@@ -265,17 +415,24 @@ export function Links({
   notify.current = alert;
   const lastAlertedJump = useRef<string>("");
 
-  // Load built-in Focus presets once when tab becomes visible
+  // Load built-in Focus presets & past reports lazily when tab becomes visible
   useEffect(() => {
-    if (!visible || focusPresets.length > 0) return;
-    void invoke<FocusPreset[]>("netdiag_focus_presets")
+    if (!visible) return;
+    if (focusPresets.length === 0) {
+      void invoke<FocusPreset[]>("netdiag_focus_presets")
+        .then((list) => {
+          if (Array.isArray(list) && list.length > 0) {
+            setFocusPresets(list);
+          }
+        })
+        .catch(() => {});
+    }
+    void invoke<FocusSessionReport[]>("netdiag_focus_reports")
       .then((list) => {
-        if (Array.isArray(list) && list.length > 0) {
-          setFocusPresets(list);
-        }
+        if (Array.isArray(list)) setFocusReports(list);
       })
       .catch(() => {});
-  }, [visible, focusPresets.length]);
+  }, [visible, focusPresets.length, focusStatus?.lastReport?.id]);
 
   // Reset per-adapter state when adapter changes
   useEffect(() => {
@@ -360,84 +517,264 @@ export function Links({
     }
   }, [request]);
 
-  async function trace(target: string) {
+  async function trace(rawTarget: string) {
+    const targets = rawTarget
+      .split(/[,，;\r\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    if (targets.length === 0) return;
+
+    const families: ("ipv4" | "ipv6")[] =
+      mtrMode === "dual" ? ["ipv4", "ipv6"] : [mtrMode];
     const id = ++token.current;
     setRunning(true);
-    setResolved("");
     setError("");
-    setHops([]);
-    setRound(0);
-    let dest = target.trim();
-    const map = new Map<number, Hop>();
-    try {
-      for (let i = 1; id === token.current; i++) {
-        setRound(i);
-        let trailingTimeouts = 0;
-        for (let start = 1; start <= 30; start += 4) {
-          const [ip, batch] = await invoke<[string, Echo[]]>("hop_batch", {
-            host: dest,
-            start,
-          });
-          if (id !== token.current) return;
-          dest = ip;
-          setResolved(ip);
-          let batchHasReply = false;
-          for (const e of batch) {
-            let h = map.get(e.ttl);
-            if (!h || (e.ip && h.ip && e.ip !== h.ip)) {
-              h = {
-                ttl: e.ttl,
-                ip: "",
-                org: "",
-                country: null,
-                n: 0,
-                ok: 0,
-                min: Infinity,
-                max: 0,
-                sum: 0,
-                diff: 0,
-                last: 0,
-              };
-            }
-            h.n++;
-            if (e.ms !== null && e.ip) {
-              batchHasReply = true;
-              h.ip = e.ip;
-              h.org = e.org;
-              h.country = e.country ?? null;
-              if (h.ok) h.diff += Math.abs(e.ms - h.last);
-              h.ok++;
-              h.min = Math.min(h.min, e.ms);
-              h.max = Math.max(h.max, e.ms);
-              h.sum += e.ms;
-              h.last = e.ms;
-            }
-            map.set(e.ttl, h);
-          }
-          const end = batch.find((r) => r.status === 0);
-          if (end) {
-            for (const k of map.keys()) if (k > end.ttl) map.delete(k);
-          }
-          const ordered = [...map.values()].sort((a, b) => a.ttl - b.ttl);
-          setHops(ordered.map((v) => ({ ...v })));
-          if (end) break;
 
-          if (batchHasReply) {
-            trailingTimeouts = 0;
-          } else {
-            trailingTimeouts += batch.length;
-            // Stop probing beyond 8 consecutive dead hops once at least 12 hops were checked
-            if (start >= 13 && trailingTimeouts >= 8) break;
+    const initialTracks: Record<MtrTrackKey, MtrTrackState> = {};
+    const trackMaps = new Map<MtrTrackKey, Map<number, Hop>>();
+    const resolvedCache = new Map<MtrTrackKey, string>();
+
+    for (const t of targets) {
+      for (const fam of families) {
+        const key = `${t}|${fam}`;
+        initialTracks[key] = {
+          key,
+          host: t,
+          family: fam,
+          resolved: "",
+          round: 0,
+          hops: [],
+          analysis: null,
+          error: null,
+        };
+        trackMaps.set(key, new Map());
+        resolvedCache.set(key, t);
+      }
+    }
+    const keys = Object.keys(initialTracks);
+    setTracks(initialTracks);
+    setActiveTrackKey(keys[0] ?? "");
+
+    const maxRounds = mtrLimit > 0 ? mtrLimit : Number.MAX_SAFE_INTEGER;
+    const deadlineMs = mtrLimit < 0 ? Date.now() + Math.abs(mtrLimit) * 1000 : Infinity;
+
+    try {
+      for (let i = 1; i <= maxRounds && id === token.current && Date.now() < deadlineMs; i++) {
+        for (const key of keys) {
+          if (id !== token.current || Date.now() >= deadlineMs) return;
+          const [tHost, fam] = key.split("|") as [string, "ipv4" | "ipv6"];
+          const map = trackMaps.get(key)!;
+          let dest = resolvedCache.get(key) || tHost;
+          let trailingTimeouts = 0;
+
+          setTracks((prev) => ({
+            ...prev,
+            [key]: { ...prev[key], round: i },
+          }));
+
+          try {
+            for (let start = 1; start <= 30; start += 4) {
+              if (id !== token.current || Date.now() >= deadlineMs) return;
+              const [ip, batch] =
+                fam === "ipv6"
+                  ? await api.hopBatchV6(dest, start)
+                  : await invoke<[string, Echo[]]>("hop_batch", {
+                      host: dest,
+                      start,
+                    });
+              if (id !== token.current) return;
+              dest = ip;
+              resolvedCache.set(key, ip);
+
+              let batchHasReply = false;
+              for (const e of batch) {
+                let h = map.get(e.ttl);
+                if (!h) {
+                  h = {
+                    ttl: e.ttl,
+                    ip: "",
+                    org: "",
+                    country: null,
+                    n: 0,
+                    ok: 0,
+                    min: Infinity,
+                    max: 0,
+                    sum: 0,
+                    diff: 0,
+                    last: 0,
+                    historyMs: [],
+                    routeChanges: 0,
+                    prevIps: [],
+                    reachedDest: false,
+                  };
+                } else if (e.ip && h.ip && e.ip !== h.ip) {
+                  const prevIps = h.prevIps.includes(h.ip)
+                    ? h.prevIps
+                    : [...h.prevIps.slice(-4), h.ip];
+                  h = {
+                    ttl: e.ttl,
+                    ip: e.ip,
+                    org: e.org,
+                    country: e.country ?? null,
+                    n: 0,
+                    ok: 0,
+                    min: Infinity,
+                    max: 0,
+                    sum: 0,
+                    diff: 0,
+                    last: 0,
+                    historyMs: [],
+                    routeChanges: h.routeChanges + 1,
+                    prevIps,
+                    reachedDest: false,
+                  };
+                }
+                h.n++;
+                if (e.ms !== null && e.ip) {
+                  batchHasReply = true;
+                  h.ip = e.ip;
+                  if (e.org) h.org = e.org;
+                  if (e.country) h.country = e.country;
+                  if (h.ok) h.diff += Math.abs(e.ms - h.last);
+                  h.ok++;
+                  h.min = Math.min(h.min, e.ms);
+                  h.max = Math.max(h.max, e.ms);
+                  h.sum += e.ms;
+                  h.last = e.ms;
+                  h.historyMs = [...h.historyMs.slice(-15), Number(e.ms.toFixed(1))];
+                  if (e.status === 0) h.reachedDest = true;
+                }
+                map.set(e.ttl, h);
+              }
+              const end = batch.find((r) => r.status === 0);
+              if (end) {
+                for (const k of map.keys()) if (k > end.ttl) map.delete(k);
+              }
+              const ordered = [...map.values()].sort((a, b) => a.ttl - b.ttl);
+              setTracks((prev) => ({
+                ...prev,
+                [key]: {
+                  ...prev[key],
+                  resolved: ip,
+                  hops: ordered.map((v) => ({ ...v })),
+                  error: null,
+                },
+              }));
+              if (end) break;
+
+              if (batchHasReply) {
+                trailingTimeouts = 0;
+              } else {
+                trailingTimeouts += batch.length;
+                if (start >= 13 && trailingTimeouts >= 8) break;
+              }
+              await new Promise((r) => setTimeout(r, 80));
+            }
+
+            // Compute live route anomaly & intermediate ICMP rate-limit diagnosis
+            const finalHops = [...map.values()].sort((a, b) => a.ttl - b.ttl);
+            const analysis = await api.analyzeMtr(toHopSnapshots(finalHops));
+            if (id === token.current) {
+              setTracks((prev) => ({
+                ...prev,
+                [key]: { ...prev[key], analysis },
+              }));
+            }
+          } catch (trackErr) {
+            if (id === token.current) {
+              setTracks((prev) => ({
+                ...prev,
+                [key]: { ...prev[key], error: String(trackErr) },
+              }));
+            }
           }
-          await new Promise((r) => setTimeout(r, 90));
-          if (id !== token.current) return;
         }
-        await new Promise((r) => setTimeout(r, 1200));
+        if (i < maxRounds && Date.now() < deadlineMs) {
+          await new Promise((r) => setTimeout(r, 1100));
+        }
       }
     } catch (e) {
       if (id === token.current) setError(String(e));
     } finally {
       if (id === token.current) setRunning(false);
+    }
+  }
+
+  async function saveCurrentMtrSnapshot() {
+    if (!activeTrack || activeTrack.hops.length === 0) return;
+    setSavingSnap(true);
+    try {
+      const saved = await api.saveMtrSnapshot(
+        activeTrack.host,
+        activeTrack.resolved || activeTrack.host,
+        activeTrack.family,
+        activeTrack.round,
+        toHopSnapshots(activeTrack.hops)
+      );
+      const list = await api.listMtrHistory(activeTrack.host, 15);
+      setMtrHistory(list);
+      setCompareSnapId(saved.id);
+      setNotice(`已保存 ${activeTrack.host} (${activeTrack.family.toUpperCase()}) 路由快照`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSavingSnap(false);
+    }
+  }
+
+  async function loadMtrHistoryForHost(targetHost?: string) {
+    try {
+      const list = await api.listMtrHistory(targetHost ?? (activeTrack?.host || host.trim() || null), 15);
+      setMtrHistory(list);
+      if (list.length > 0 && !compareSnapId) {
+        setCompareSnapId(list[0].id);
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  function exportMtrReport(fmt: "csv" | "json" | "html") {
+    if (!activeTrack || activeTrack.hops.length === 0) return;
+    const snaps = toHopSnapshots(activeTrack.hops);
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const safeHost = activeTrack.host.replace(/[^a-zA-Z0-9.-]/g, "_");
+    const filename = `RustDNS-MTR-${safeHost}-${activeTrack.family}-${ts}.${fmt}`;
+
+    if (fmt === "csv") {
+      const header = "ttl,ip,org,sent,received,loss_pct,min_ms,avg_ms,max_ms,jitter_ms,route_changes\n";
+      const body = snaps
+        .map(
+          (s) =>
+            `${s.ttl},"${s.ip ?? "*"}","${(s.org || "").replace(/"/g, '""')}",${s.sent},${s.received},${s.lossPercent},${s.minMs ?? ""},${s.avgMs ?? ""},${s.maxMs ?? ""},${s.jitterMs ?? ""},${s.routeChanges}`
+        )
+        .join("\n");
+      downloadMtrFile(filename, header + body, "text/csv;charset=utf-8");
+    } else if (fmt === "json") {
+      const payload = JSON.stringify(
+        {
+          generatedAt: new Date().toISOString(),
+          host: activeTrack.host,
+          resolvedIp: activeTrack.resolved,
+          family: activeTrack.family,
+          rounds: activeTrack.round,
+          analysis: activeTrack.analysis,
+          hops: snaps,
+        },
+        null,
+        2
+      );
+      downloadMtrFile(filename, payload, "application/json;charset=utf-8");
+    } else {
+      const rowsHtml = snaps
+        .map(
+          (s) =>
+            `<tr><td>${s.ttl}</td><td>${s.ip ?? "*"}</td><td>${s.org || "—"}</td><td>${s.sent}</td><td>${s.lossPercent}%</td><td>${s.minMs ?? "—"}</td><td>${s.avgMs ?? "—"}</td><td>${s.maxMs ?? "—"}</td><td>${s.jitterMs ?? "—"}</td><td>${s.routeChanges}</td></tr>`
+        )
+        .join("");
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>RustDNS WinMTR Pro 报告</title><style>body{font-family:Segoe UI,Microsoft YaHei,sans-serif;padding:24px;color:#0f172a;background:#f8fafc}table{width:100%;border-collapse:collapse;background:#fff;font-size:12px}th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}th{background:#f1f5f9}.note{padding:10px 12px;background:#e0f2fe;border-radius:8px;margin:12px 0;font-size:13px}</style></head><body><h1>RustDNS WinMTR Pro 路由追踪报告</h1><p>目标：${activeTrack.host} → ${activeTrack.resolved} (${activeTrack.family.toUpperCase()}) · 轮次：${activeTrack.round}</p>${activeTrack.analysis ? `<div class="note"><strong>自动诊断：</strong>${activeTrack.analysis.summary}<br/>${activeTrack.analysis.hints.join("<br/>")}</div>` : ""}<table><thead><tr><th>跳</th><th>IP</th><th>运营商/ASN</th><th>发送</th><th>丢包</th><th>最小</th><th>均值</th><th>最大</th><th>抖动</th><th>路由变更</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+      downloadMtrFile(filename, html, "text/html;charset=utf-8");
     }
   }
 
@@ -474,15 +811,17 @@ export function Links({
       if (isListening) {
         const res = await invoke<FocusStatus>("netdiag_focus_stop");
         setFocusStatus(res);
+        const list = await invoke<FocusSessionReport[]>("netdiag_focus_reports").catch(() => []);
+        if (Array.isArray(list)) setFocusReports(list);
         return;
       }
       const scene: FocusSceneConfig = {
         presetId: cfg.presetId || "custom",
-        apps: split(cfg.apps),
-        domains: split(cfg.domains),
-        background: split(cfg.background),
+        apps: splitApps(cfg.apps),
+        domains: splitDomains(cfg.domains),
+        background: splitApps(cfg.background),
         suppressTelemetry: cfg.suppressTelemetry,
-        suppressedDomains: split(cfg.suppressedDomains),
+        suppressedDomains: splitDomains(cfg.suppressedDomains),
         upstream: cfg.upstream,
       };
       const res = await invoke<FocusStatus>("netdiag_focus_start", { scene });
@@ -742,36 +1081,69 @@ export function Links({
             </div>
 
             {listening && (
-              <div className="links-metric-strip">
-                <div className="links-metric-cell">
-                  <span>{isEn ? "StrictRace Hits" : "优选加速命中"}</span>
-                  <strong className="mono num">
-                    {focusStatus?.acceleratedHits ?? 0}
-                  </strong>
+              <>
+                <div className="links-metric-strip">
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "1. Matched" : "1. 域名匹配"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.matchedHits ?? focusStatus?.acceleratedHits ?? 0}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "2. Probed" : "2. 发起探测"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.probeStartedHits ?? 0}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "3. Picked" : "3. 成功优选"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.pickSucceededHits ?? 0}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "4. Reordered" : "4. 改变 IP 顺序"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.orderChangedHits ?? 0}
+                    </strong>
+                  </div>
                 </div>
-                <div className="links-metric-cell">
-                  <span>{isEn ? "Telemetry Suppressed" : "遥测/更新已压制"}</span>
-                  <strong className="mono num">
-                    {focusStatus?.suppressedHits ?? 0}
-                  </strong>
+                <div className="links-metric-strip" style={{ marginTop: 6 }}>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "Duration" : "专注持续时间"}</span>
+                    <strong className="mono num">
+                      {focusActive ? formatDurationZh(focusStatus?.durationSecs ?? 0) : "等待进程"}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "Telemetry Suppressed" : "遥测/更新已压制"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.suppressedHits ?? 0}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "Background Deferred" : "后台查询延后"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.deferredHits ?? 0}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>{isEn ? "Local DNS Avg" : "本机 DNS 延迟变化"}</span>
+                    <strong className="mono num">
+                      {focusStatus?.baselineDnsAvgMs != null || focusStatus?.focusDnsAvgMs != null
+                        ? `${focusStatus?.baselineDnsAvgMs != null ? `${ms(focusStatus.baselineDnsAvgMs)}ms` : "—"} → ${focusStatus?.focusDnsAvgMs != null ? `${ms(focusStatus.focusDnsAvgMs)}ms` : "—"}`
+                        : focusStatus?.activeUpstream || "—"}
+                    </strong>
+                  </div>
                 </div>
-                <div className="links-metric-cell">
-                  <span>{isEn ? "Background Deferred" : "后台进程延后"}</span>
-                  <strong className="mono num">
-                    {focusStatus?.deferredHits ?? 0}
-                  </strong>
-                </div>
-                <div className="links-metric-cell">
-                  <span>{isEn ? "Active Upstream" : "当前加速上游"}</span>
-                  <strong className="mono">
-                    {focusStatus?.activeUpstream || "—"}
-                  </strong>
-                </div>
-              </div>
+                <small style={{ display: "block", marginTop: 6 }}>
+                  以上四阶段严格区分「规则命中 / 发起 IP 探测 / 成功优选 / 实际改序」；延迟仅统计本机 DNS 解析耗时，游戏或语音服务器真实网络延迟需使用 WinMTR 或游戏内延迟单独测量。
+                </small>
+              </>
             )}
           </div>
 
-          {/* Curated One-Click Presets */}
+          {/* Curated One-Click Presets (6 dedicated v4.7.0 profiles + Custom) */}
           <div className="links-preset-row">
             {focusPresets.map((p) => {
               const selected = cfg.presetId === p.id;
@@ -784,7 +1156,11 @@ export function Links({
                   onClick={() => applyFocusPreset(p)}
                 >
                   <div className="links-preset-head">
-                    {p.id === "meeting" ? (
+                    {p.id === "discord" ? (
+                      <Headphones size={15} />
+                    ) : p.id === "streaming" ? (
+                      <Radio size={15} />
+                    ) : p.id === "tencent_meeting" || p.id === "zoom" || p.id === "meeting" ? (
                       <Video size={15} />
                     ) : (
                       <Gamepad2 size={15} />
@@ -830,8 +1206,8 @@ export function Links({
                 </strong>
                 <small>
                   {isEn
-                    ? `Fast local block for ${split(cfg.suppressedDomains).length} updater/telemetry hosts while focused (intranet & game whitelist are always immune).`
-                    : `专注期间即时屏蔽 ${split(cfg.suppressedDomains).length} 个系统更新/遥测域名（游戏白名单与内网域名永久豁免）。`}
+                    ? `Fast local block for ${splitDomains(cfg.suppressedDomains).length} updater/telemetry hosts while focused (intranet & game whitelist are always immune).`
+                    : `专注期间即时屏蔽 ${splitDomains(cfg.suppressedDomains).length} 个系统更新/遥测域名（游戏白名单与内网域名永久豁免）。`}
                 </small>
               </div>
               <input
@@ -881,8 +1257,8 @@ export function Links({
                   ? "Hide Process & Domain Lists"
                   : "收起进程与域名明细"
                 : isEn
-                  ? `Edit Process & Domain Lists (${split(cfg.apps).length} apps · ${split(cfg.domains).length} domains)`
-                  : `展开编辑触发进程与域名规则（${split(cfg.apps).length} 进程 · ${split(cfg.domains).length} 加速域 · ${split(cfg.suppressedDomains).length} 压制域）`}
+                  ? `Edit Process & Domain Lists (${splitApps(cfg.apps).length} apps · ${splitDomains(cfg.domains).length} domains)`
+                  : `展开编辑触发进程与域名规则（${splitApps(cfg.apps).length} 进程 · ${splitDomains(cfg.domains).length} 加速域 · ${splitDomains(cfg.suppressedDomains).length} 压制域）`}
             </span>
           </button>
 
@@ -948,39 +1324,203 @@ export function Links({
               ? "Polls every 2 seconds only while enabled. Ephemeral overlay never rewrites your saved proxy settings — exiting the target app or RustDNS instantly restores defaults."
               : "开启监听后每 2 秒检查一次目标进程；运行期策略完全驻留无锁内存（ArcSwapOption），不修改持久化配置，进程退出或软件崩溃后自动彻底还原。"}
           </small>
+
+          {/* Focus Session End Report & History */}
+          {focusReports.length > 0 && (() => {
+            const latest = focusReports[0];
+            const reasonLabel = (r: string) =>
+              r === "process_exited"
+                ? "目标进程退出"
+                : r === "shutdown"
+                  ? "程序退出保存"
+                  : "手动停止";
+            return (
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: 12,
+                  borderRadius: 8,
+                  border: "1px solid var(--border-subtle)",
+                  background: "var(--surface-2)",
+                }}
+              >
+                <div className="line" style={{ marginBottom: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>最近一次专注结束报告 · {latest.presetName}</strong>
+                    <span className="pill pill-accent mono">{latest.matchedProcess}</span>
+                    <span className="pill pill-neutral">{reasonLabel(latest.endReason)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      void invoke("netdiag_focus_reports_clear")
+                        .then(() => setFocusReports([]))
+                        .catch((e) => setError(String(e)));
+                    }}
+                  >
+                    <Trash2 size={12} />
+                    <span>清空历史报告</span>
+                  </button>
+                </div>
+
+                <div className="links-metric-strip">
+                  <div className="links-metric-cell">
+                    <span>专注持续时间</span>
+                    <strong className="mono num">{formatDurationZh(latest.durationSecs)}</strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>匹配 / 探测 / 优选 / 改序</span>
+                    <strong className="mono num">
+                      {latest.matchedHits} / {latest.probeStartedHits} / {latest.pickSucceededHits} / {latest.orderChangedHits}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>后台延后 / 遥测压制</span>
+                    <strong className="mono num">
+                      {latest.deferredHits} / {latest.suppressedHits}
+                    </strong>
+                  </div>
+                  <div className="links-metric-cell">
+                    <span>本机 DNS 延迟变化</span>
+                    <strong className="mono num">
+                      {latest.baselineDnsAvgMs != null ? `${ms(latest.baselineDnsAvgMs)}ms` : "—"} →{" "}
+                      {latest.focusDnsAvgMs != null ? `${ms(latest.focusDnsAvgMs)}ms` : "—"}
+                    </strong>
+                  </div>
+                </div>
+                <small style={{ display: "block", marginTop: 6 }}>{latest.honestNote}</small>
+
+                {focusReports.length > 1 && (
+                  <details style={{ marginTop: 8 }}>
+                    <summary style={{ cursor: "pointer", fontSize: 12 }}>
+                      查看更早的历史专注报告（共 {focusReports.length} 条）
+                    </summary>
+                    <div className="scroll" style={{ marginTop: 6 }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>结束时间</th>
+                            <th>场景档案</th>
+                            <th>进程</th>
+                            <th className="num-col">持续</th>
+                            <th className="num-col">匹配/探测/优选/改序</th>
+                            <th className="num-col">延后/压制</th>
+                            <th className="num-col">本机 DNS 变化</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {focusReports.slice(1, 10).map((rep) => (
+                            <tr key={rep.id}>
+                              <td className="mono">{formatClock(rep.endedAt)}</td>
+                              <td>{rep.presetName}</td>
+                              <td className="mono">{rep.matchedProcess}</td>
+                              <td className="mono num">{formatDurationZh(rep.durationSecs)}</td>
+                              <td className="mono num">
+                                {rep.matchedHits}/{rep.probeStartedHits}/{rep.pickSucceededHits}/{rep.orderChangedHits}
+                              </td>
+                              <td className="mono num">
+                                {rep.deferredHits}/{rep.suppressedHits}
+                              </td>
+                              <td className="mono num">
+                                {rep.baselineDnsAvgMs != null ? `${ms(rep.baselineDnsAvgMs)}` : "—"}→
+                                {rep.focusDnsAvgMs != null ? `${ms(rep.focusDnsAvgMs)}ms` : "—"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 
-      {/* TAB 1: Pure Rust Driverless WinMTR */}
+      {/* TAB 1: Pure Rust Driverless WinMTR Pro (v4.6.0) */}
       {tab === 1 && (
         <section className="panel">
           <div className="line">
             <div className="links-title-wrap">
               <Route size={18} />
               <div>
-                <h2>{isEn ? "Driverless Continuous Traceroute (MTR)" : "纯 Rust 无驱动实时路由追踪 (WinMTR)"}</h2>
+                <h2>
+                  {isEn
+                    ? "Driverless WinMTR Pro (IPv4 / IPv6 Dual-Stack)"
+                    : "纯 Rust 无驱动路由追踪 Pro (WinMTR IPv4 / IPv6)"}
+                </h2>
                 <small>
                   {isEn
-                    ? "Win32 IcmpSendEcho2 incrementing TTL · Zero Npcap · Shared lazy offline ASN lookup"
-                    : "基于 Win32 IcmpSendEcho2 循环递增 TTL，免 Npcap 零驱动；支持在「本地代理」实时日志右键慢域名一键跳转追踪。"}
+                    ? "Win32 IcmpSendEcho2 + Icmp6SendEcho2 · Zero Npcap · Intermediate ICMP rate-limit awareness · Route diff & export"
+                    : "原生 Win32 IcmpSendEcho2 & Icmp6SendEcho2 零驱动免 Npcap · 支持双栈对比、中间跳 ICMP 限速识别、逐跳折线与历史路由对比"}
                 </small>
               </div>
             </div>
-            {hops.length > 0 && (
+            <div className="links-inline-actions" style={{ flexWrap: "wrap" }}>
+              {hops.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={savingSnap}
+                    onClick={() => void saveCurrentMtrSnapshot()}
+                  >
+                    <Save size={13} />
+                    <span>{savingSnap ? "保存中…" : "保存快照"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={copyMtrReport}
+                  >
+                    {copiedMtr ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                    <span>{copiedMtr ? "已复制" : "Markdown"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => exportMtrReport("csv")}
+                  >
+                    <Download size={13} />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => exportMtrReport("json")}
+                  >
+                    <span>JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => exportMtrReport("html")}
+                  >
+                    <span>HTML</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={copyMtrReport}
+                onClick={() => {
+                  const next = !showHistoryCompare;
+                  setShowHistoryCompare(next);
+                  if (next) void loadMtrHistoryForHost();
+                }}
               >
-                {copiedMtr ? <CheckCircle2 size={13} /> : <Copy size={13} />}
-                <span>{copiedMtr ? "已复制 Markdown" : "复制追踪报告"}</span>
+                <History size={13} />
+                <span>{showHistoryCompare ? "收起历史对比" : "历史路由对比"}</span>
               </button>
-            )}
+            </div>
           </div>
 
-          <div className="line">
+          <div className="line" style={{ flexWrap: "wrap", gap: 8 }}>
             <input
               className="mono"
+              style={{ flex: 1, minWidth: 220 }}
               value={host}
               disabled={running}
               onChange={(e) => {
@@ -992,9 +1532,35 @@ export function Links({
                   void trace(host);
                 }
               }}
-              placeholder={isEn ? "Domain or IPv4 (e.g. 1.1.1.1)" : "输入域名或 IPv4（例如 1.1.1.1 / github.com）"}
+              placeholder={
+                isEn
+                  ? "1 to 3 targets separated by commas (e.g. 1.1.1.1, 223.5.5.5)"
+                  : "输入目标域名/IP（支持逗号分隔最多 3 个多目标，例如 1.1.1.1, 223.5.5.5）"
+              }
               aria-label="路由目标"
             />
+            <select
+              value={mtrMode}
+              disabled={running}
+              onChange={(e) => setMtrMode(e.target.value as "ipv4" | "ipv6" | "dual")}
+              aria-label="协议栈模式"
+            >
+              <option value="ipv4">IPv4 (IcmpSendEcho2)</option>
+              <option value="ipv6">IPv6 (Icmp6SendEcho2)</option>
+              <option value="dual">IPv4 + IPv6 双栈对比</option>
+            </select>
+            <select
+              value={mtrLimit}
+              disabled={running}
+              onChange={(e) => setMtrLimit(Number(e.target.value))}
+              aria-label="轮次与时长限制"
+            >
+              <option value={0}>持续追踪</option>
+              <option value={5}>限定 5 轮</option>
+              <option value={10}>限定 10 轮</option>
+              <option value={20}>限定 20 轮</option>
+              <option value={-30}>限时 30 秒</option>
+            </select>
             <button
               type="button"
               className={running ? "btn btn-danger" : "btn btn-primary"}
@@ -1007,7 +1573,13 @@ export function Links({
           </div>
 
           <div className="links-quick-chips">
-            {["1.1.1.1", "223.5.5.5", "119.29.29.29", "github.com"].map((t) => (
+            {[
+              "1.1.1.1",
+              "223.5.5.5",
+              "2400:3200::1",
+              "github.com",
+              "1.1.1.1, 223.5.5.5",
+            ].map((t) => (
               <button
                 key={t}
                 type="button"
@@ -1016,12 +1588,103 @@ export function Links({
                 onClick={() => {
                   setHost(t);
                   setPmtuReport(null);
+                  if (t.includes(":")) setMtrMode("ipv6");
                 }}
               >
                 {t}
               </button>
             ))}
           </div>
+
+          {/* Multi-target & Dual-stack selector strip */}
+          {Object.keys(tracks).length > 1 && (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${Math.min(3, Object.keys(tracks).length)}, minmax(0, 1fr))`,
+                gap: 8,
+                marginTop: 10,
+              }}
+            >
+              {Object.values(tracks).map((tr) => {
+                const dest = [...tr.hops].reverse().find((h) => h.ok > 0);
+                const destAvg = dest ? dest.sum / dest.ok : null;
+                const destLoss = dest && dest.n > 0 ? (100 * (dest.n - dest.ok)) / dest.n : null;
+                const selected = tr.key === activeTrackKey;
+                return (
+                  <button
+                    key={tr.key}
+                    type="button"
+                    className={`links-preset-card${selected ? " selected" : ""}`}
+                    onClick={() => setActiveTrackKey(tr.key)}
+                    style={{ textAlign: "left" }}
+                  >
+                    <div className="links-preset-head">
+                      <span className="pill pill-accent mono">{tr.family.toUpperCase()}</span>
+                      <strong className="mono">{tr.host}</strong>
+                      <span className="panel-sub mono" style={{ marginLeft: "auto" }}>
+                        {tr.hops.length} 跳
+                      </span>
+                    </div>
+                    <small className="mono">
+                      {tr.error
+                        ? tr.error
+                        : destAvg !== null
+                          ? `终点 ${ms(destAvg)} ms · 丢包 ${ms(destLoss ?? 0)}% · 第 ${tr.round} 轮`
+                          : `探测中 (${tr.resolved || "解析中"})`}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Live Route Anomaly & Intermediate ICMP Rate-Limit Diagnostic Banner */}
+          {activeTrack?.analysis && hops.length > 0 && (
+            <div
+              className={`band${
+                activeTrack.analysis.realDestLoss
+                  ? " is-danger"
+                  : activeTrack.analysis.hasIcmpRateLimitHint
+                    ? " is-armed"
+                    : ""
+              }`}
+              style={{ marginTop: 10 }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {activeTrack.analysis.realDestLoss ? (
+                  <AlertTriangle size={15} />
+                ) : (
+                  <Info size={15} />
+                )}
+                <strong>路由智能分析：{activeTrack.analysis.summary}</strong>
+                {activeTrack.analysis.hasIcmpRateLimitHint && (
+                  <span className="pill pill-accent">中间节点 ICMP 限速提示</span>
+                )}
+                {activeTrack.analysis.routeChangedHops.length > 0 && (
+                  <span className="pill pill-warning">
+                    路由路径跳变 #{activeTrack.analysis.routeChangedHops.join(", #")}
+                  </span>
+                )}
+              </div>
+              {activeTrack.analysis.hints.length > 0 && (
+                <div style={{ marginTop: 6, fontSize: 12.5, lineHeight: 1.55 }}>
+                  {activeTrack.analysis.hints.map((hint, idx) => (
+                    <div key={idx}>• {hint}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTrack?.error && (
+            <div className="links-alert" role="alert" style={{ marginTop: 8 }}>
+              <AlertTriangle size={15} />
+              <span>
+                {activeTrack.host} ({activeTrack.family.toUpperCase()}): {activeTrack.error}
+              </span>
+            </div>
+          )}
 
           <div className="band links-mtr-kpi">
             <span>
@@ -1038,7 +1701,9 @@ export function Links({
             <span className="mono num">
               最大单跳丢包 <strong>{ms(mtrSummary.worstLoss)}%</strong>
             </span>
-            <span className="pill pill-neutral">Win32 IcmpSendEcho2</span>
+            <span className="pill pill-neutral">
+              {activeTrack?.family === "ipv6" ? "Win32 Icmp6SendEcho2" : "Win32 IcmpSendEcho2"}
+            </span>
           </div>
 
           <div className="scroll">
@@ -1053,13 +1718,14 @@ export function Links({
                   <th className="num-col">平均</th>
                   <th className="num-col">最差</th>
                   <th className="num-col">抖动</th>
+                  <th>延迟趋势</th>
                 </tr>
               </thead>
               <tbody>
                 {hops.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="links-empty-cell">
-                      点击「开始追踪」，或在「本地代理 → 实时查询日志」右键任意慢查询域名一键发起路由追踪。
+                    <td colSpan={9} className="links-empty-cell">
+                      点击「开始追踪」（支持 IPv4 / IPv6 / 双栈对比与多目标），或在「本地代理 → 实时查询日志」右键慢域名一键跳转追踪。
                     </td>
                   </tr>
                 ) : (
@@ -1070,8 +1736,11 @@ export function Links({
                       avgVal !== null
                         ? Math.max(4, Math.min(100, (avgVal / mtrSummary.maxAvg) * 100))
                         : 0;
-                    const lossCls =
-                      !h.ip
+                    const isRateLimited =
+                      activeTrack?.analysis?.icmpRateLimitedHops.includes(h.ttl) ?? false;
+                    const lossCls = isRateLimited
+                      ? "muted"
+                      : !h.ip
                         ? "muted"
                         : lossPct >= 15
                           ? "bad"
@@ -1086,6 +1755,24 @@ export function Links({
                             <span className="mono">{h.ip || "*（请求超时）"}</span>
                             {h.country && (
                               <span className="links-country-pill">{h.country}</span>
+                            )}
+                            {isRateLimited && (
+                              <span
+                                className="pill pill-accent"
+                                style={{ fontSize: 10 }}
+                                title="下游节点与终点正常，此跳丢包通常源于控制平面 ICMP 限速"
+                              >
+                                ICMP限速
+                              </span>
+                            )}
+                            {h.routeChanges > 0 && (
+                              <span
+                                className="pill pill-warning"
+                                style={{ fontSize: 10 }}
+                                title={`历史路由节点：${h.prevIps.join(" → ")}`}
+                              >
+                                路径变更×{h.routeChanges}
+                              </span>
                             )}
                           </div>
                           {h.org && <small className="links-hop-org">{h.org}</small>}
@@ -1111,6 +1798,9 @@ export function Links({
                         <td className="mono num">
                           {h.ok > 1 ? ms(h.diff / (h.ok - 1)) : "—"}
                         </td>
+                        <td>
+                          <HopSparkline values={h.historyMs} />
+                        </td>
                       </tr>
                     );
                   })
@@ -1118,8 +1808,105 @@ export function Links({
               </tbody>
             </table>
           </div>
-          <small>
-            单位 ms，抖动取相邻回包延迟差均值。中间路由可能限速 ICMP，单跳星号或丢包不代表端到端丢包（以末跳为准）。离开此页面自动停止探测，共享的离线 GeoIP/ASN 内存可在资源监控中一键释放。
+
+          {/* Historical Route Snapshot Comparison Drawer */}
+          {showHistoryCompare && (
+            <div
+              style={{
+                marginTop: 14,
+                padding: 12,
+                borderRadius: 8,
+                border: "1px solid var(--border-subtle)",
+                background: "var(--surface-2)",
+              }}
+            >
+              <div className="line" style={{ marginBottom: 8 }}>
+                <strong>历史路由快照对比（SQLite 本地持久化）</strong>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  {mtrHistory.length > 0 && (
+                    <select
+                      value={compareSnapId}
+                      onChange={(e) => setCompareSnapId(e.target.value)}
+                    >
+                      {mtrHistory.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {formatClock(s.timestamp)} · {s.host} ({s.family.toUpperCase()}) · {s.hops.length} 跳
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void loadMtrHistoryForHost()}
+                  >
+                    刷新快照
+                  </button>
+                </div>
+              </div>
+              {mtrHistory.length === 0 ? (
+                <small>暂无已保存的路由快照。追踪完成后点击右上角「保存快照」即可进行历史对比。</small>
+              ) : (() => {
+                const base = mtrHistory.find((s) => s.id === compareSnapId) ?? mtrHistory[0];
+                const curByTtl = new Map(hops.map((h) => [h.ttl, h]));
+                const baseByTtl = new Map(base.hops.map((h) => [h.ttl, h]));
+                const maxTtl = Math.max(
+                  ...hops.map((h) => h.ttl),
+                  ...base.hops.map((h) => h.ttl),
+                  0
+                );
+                return (
+                  <div className="scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>跳</th>
+                          <th>历史快照 IP ({base.family.toUpperCase()})</th>
+                          <th>当前 IP</th>
+                          <th>路径变化</th>
+                          <th className="num-col">均值延迟差</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.from({ length: maxTtl }, (_, idx) => idx + 1).map((ttl) => {
+                          const b = baseByTtl.get(ttl);
+                          const c = curByTtl.get(ttl);
+                          const bIp = b?.ip || "*";
+                          const cIp = c?.ip || "*";
+                          const changed = bIp !== cIp;
+                          const cAvg = c && c.ok > 0 ? c.sum / c.ok : null;
+                          const bAvg = b?.avgMs ?? null;
+                          const delta = cAvg !== null && bAvg !== null ? cAvg - bAvg : null;
+                          return (
+                            <tr key={ttl}>
+                              <td className="mono num">{ttl}</td>
+                              <td className="mono">{bIp}</td>
+                              <td className="mono">{cIp}</td>
+                              <td>
+                                {changed ? (
+                                  <span className="pill pill-warning">节点变化</span>
+                                ) : (
+                                  <span className="panel-sub">一致</span>
+                                )}
+                              </td>
+                              <td className="mono num">
+                                {delta !== null
+                                  ? `${delta >= 0 ? "+" : ""}${delta.toFixed(1)} ms`
+                                  : "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          <small style={{ display: "block", marginTop: 8 }}>
+            单位 ms，抖动取相邻回包延迟差均值。中间路由若限制 ICMP 应答且终点保持正常，系统会自动标注「ICMP限速」以避免误判业务丢包；离开此页面自动停止探测。
           </small>
         </section>
       )}

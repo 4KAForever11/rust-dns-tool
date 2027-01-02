@@ -45,6 +45,8 @@ enum Commands {
 
     /// 并发测速 DNS 解析器（支持场景包、防缓存与 CDN 443 调度质量探测）
     Bench {
+        #[arg(long,default_value="balanced",value_parser=["balanced","gaming","video","dev","privacy"])]
+        mode:String,
         /// 场景或预设过滤：cn / dev / game / stream / anti_pollution / all / 或预设 ID/别名（如 alidns）
         #[arg(short, long, default_value = "cn")]
         preset: String,
@@ -395,6 +397,7 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
         }
 
         Commands::Bench {
+            mode,
             preset,
             domain,
             rounds,
@@ -441,28 +444,40 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
                 .cloned()
                 .unwrap_or_else(|| "www.baidu.com".to_string());
 
+            let effective_rounds = rounds.clamp(1, 100) as u8;
+            let precision_mode = match effective_rounds {
+                1..=5 => "fast",
+                6..=15 => "standard",
+                16..=50 => "precise",
+                _ => "deep",
+            }
+            .to_string();
+
             let cfg = BenchmarkConfig {
                 test_domain: domain.unwrap_or(default_domain),
                 scenario,
                 anti_cache,
                 check_cdn_tcp443: cdn,
-                rounds: rounds.clamp(1, 10) as u8,
+                rounds: effective_rounds,
                 timeout_ms: timeout.clamp(300, 10_000),
                 concurrency: 24,
                 query_type: RecordType::A,
+                precision_mode,
+                continuous_interval_secs: 60,
             };
 
             let cancel = Arc::new(AtomicBool::new(false));
             let mut results: Vec<BenchmarkResult> =
                 run_benchmark_batch(targets.clone(), cfg.clone(), cancel, |_, _, _| {}).await;
 
-            results.sort_by(|a, b| match (a.avg_ms, b.avg_ms) {
-                (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => a.preset_id.cmp(&b.preset_id),
-            });
-
+            let mode=serde_json::from_value(serde_json::Value::String(mode)).map_err(|e|e.to_string())?;
+            let by_id=results.iter().map(|r|(r.preset_id.clone(),r.clone())).collect();
+            let ranking=rustdns_core::scoring::rank_presets(&targets,&by_id,&store.load_stability_history(),mode);
+            results.sort_by_key(|r|ranking.iter().position(|s|s.preset_id==r.preset_id));
+            if !as_json {
+                if let Some(s)=ranking.iter().find(|s|s.eligible){println!("综合最佳 · {} · {} 分 · {}",s.preset_id,s.total_score,s.summary)}
+                if let Some(r)=results.iter().filter(|r|r.avg_ms.is_some()).min_by(|a,b|a.avg_ms.partial_cmp(&b.avg_ms).unwrap_or(std::cmp::Ordering::Equal)){println!("最低延迟 · {} · {} ms",r.preset_id,r.avg_ms.unwrap())}
+            }
             if top > 0 && results.len() > top {
                 results.truncate(top);
             }
@@ -470,6 +485,7 @@ async fn run(cli: Cli, store: AppStore) -> Result<(), String> {
             if as_json {
                 print_json(&serde_json::json!({
                     "config": cfg,
+                    "ranking": ranking,
                     "results": results,
                 }));
             } else {

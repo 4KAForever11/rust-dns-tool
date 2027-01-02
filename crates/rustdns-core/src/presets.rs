@@ -761,6 +761,268 @@ impl AppStore {
         self.base_dir.join("benchmark_stability.json")
     }
 
+    fn network_profiles_dir(&self) -> PathBuf {
+        self.base_dir.join("network_profiles")
+    }
+
+    fn network_profile_path(&self, profile_id: &str) -> PathBuf {
+        let safe: String = profile_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect();
+        self.network_profiles_dir().join(format!("{safe}.json"))
+    }
+
+    /// Computes a deterministic per-network profile fingerprint combining adapter identity,
+    /// Wi-Fi SSID, gateway IP/MAC, DNS suffix, and proxy/TUN state.
+    pub fn compute_network_profile_id(
+        adapter_guid: &str,
+        wifi_ssid: Option<&str>,
+        gateway_ip: Option<&str>,
+        gateway_mac: Option<&str>,
+        dns_suffix: Option<&str>,
+        proxy_state: &str,
+    ) -> String {
+        use sha2::{Digest, Sha256};
+        let raw = format!(
+            "{}|{}|{}|{}|{}|{}",
+            adapter_guid.trim().to_ascii_lowercase(),
+            wifi_ssid.unwrap_or("").trim(),
+            gateway_ip.unwrap_or("").trim(),
+            gateway_mac.unwrap_or("").trim().to_ascii_uppercase(),
+            dns_suffix.unwrap_or("").trim().to_ascii_lowercase(),
+            proxy_state.trim().to_ascii_lowercase(),
+        );
+        let digest = Sha256::digest(raw.as_bytes());
+        digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Computes a compact hash of benchmark config parameters so mismatched scenarios/modes are traceable.
+    pub fn compute_benchmark_config_hash(cfg: &crate::models::BenchmarkConfig) -> String {
+        use sha2::{Digest, Sha256};
+        let raw = format!(
+            "{}|{}|{:?}|{}|{}|{}",
+            cfg.scenario,
+            cfg.test_domain,
+            cfg.query_type,
+            cfg.anti_cache,
+            cfg.check_cdn_tcp443,
+            cfg.precision_mode
+        );
+        let digest = Sha256::digest(raw.as_bytes());
+        digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Returns true if an RFC3339 timestamp is older than 24 hours relative to `now_ts`.
+    pub fn is_timestamp_stale_24h(iso: Option<&str>, now_ts: i64) -> bool {
+        let Some(raw) = iso else { return false };
+        let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) else {
+            return true;
+        };
+        now_ts.saturating_sub(dt.timestamp()) > 24 * 3600
+    }
+
+    /// Loads a saved network profile by ID, dynamically refreshing its `stale` (>24h) flag.
+    pub fn load_network_profile(
+        &self,
+        profile_id: &str,
+    ) -> Option<crate::models::NetworkBenchmarkProfile> {
+        let path = self.network_profile_path(profile_id);
+        let text = fs::read_to_string(path).ok()?;
+        let mut prof: crate::models::NetworkBenchmarkProfile = serde_json::from_str(&text).ok()?;
+        let now = chrono::Utc::now().timestamp();
+        prof.stale = Self::is_timestamp_stale_24h(prof.last_benchmarked_at.as_deref(), now);
+        Some(prof)
+    }
+
+    /// Atomically persists a network profile (`.tmp` + rename) to avoid corruption on crash/power loss.
+    pub fn save_network_profile(
+        &self,
+        profile: &crate::models::NetworkBenchmarkProfile,
+    ) -> Result<(), String> {
+        let dir = self.network_profiles_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("无法创建网络档案目录: {e}"))?;
+        let path = self.network_profile_path(&profile.profile_id);
+        let tmp = path.with_extension("tmp");
+        let data = serde_json::to_string_pretty(profile)
+            .map_err(|e| format!("序列化网络档案失败: {e}"))?;
+        fs::write(&tmp, data).map_err(|e| format!("写入网络档案临时文件失败: {e}"))?;
+        fs::rename(&tmp, &path).map_err(|e| format!("保存网络档案失败: {e}"))
+    }
+
+    /// Records benchmark results + EMA stability strictly into the specified network profile,
+    /// computing best recommendation summary and refreshing timestamps.
+    pub fn record_network_benchmark(
+        &self,
+        mut base: crate::models::NetworkBenchmarkProfile,
+        results: &[BenchmarkResult],
+        config: &crate::models::BenchmarkConfig,
+        presets: &[DnsPreset],
+    ) -> Result<crate::models::NetworkBenchmarkProfile, String> {
+        if let Some(existing) = self.load_network_profile(&base.profile_id) {
+            base.results = existing.results;
+            base.stability = existing.stability;
+        }
+        let now_iso = chrono::Utc::now().to_rfc3339();
+        for res in results {
+            let mut stamped = res.clone();
+            stamped.network_profile_id = Some(base.profile_id.clone());
+            stamped.route_label = Some(base.route_label.clone());
+            base.results.insert(res.preset_id.clone(), stamped);
+            let updated = crate::scoring::update_stability_record(
+                base.stability.get(&res.preset_id),
+                res,
+                &now_iso,
+            );
+            base.stability.insert(res.preset_id.clone(), updated);
+        }
+
+        base.last_benchmarked_at = Some(now_iso);
+        base.scenario = Some(config.scenario.clone());
+        base.query_type = Some(config.query_type);
+        base.precision_mode = Some(config.precision_mode.clone());
+        base.config_hash = Some(Self::compute_benchmark_config_hash(config));
+        base.stale = false;
+        base.is_legacy = false;
+
+        let ranked = crate::scoring::rank_presets(
+            presets,
+            &base.results,
+            &base.stability,
+            crate::models::RecommendMode::Balanced,
+        );
+        if let Some(best) = ranked.into_iter().find(|s| s.eligible) {
+            base.best_preset_id = Some(best.preset_id.clone());
+            base.best_preset_name = presets
+                .iter()
+                .find(|p| p.id == best.preset_id)
+                .map(|p| p.name.clone());
+            base.best_avg_ms = base.results.get(&best.preset_id).and_then(|r| r.avg_ms);
+            base.best_score = Some(best.total_score);
+        }
+
+        self.save_network_profile(&base)?;
+        Ok(base)
+    }
+
+    /// Returns a read-only view of pre-v4.4.0 unscoped cache (`benchmark_cache.json`), if present.
+    /// Never merged automatically into a real network profile so old results cannot pollute a new network.
+    pub fn load_legacy_unscoped_profile(&self) -> Option<crate::models::NetworkBenchmarkProfile> {
+        let results = self.load_cache();
+        if results.is_empty() {
+            return None;
+        }
+        let stability = self.load_stability_history();
+        let last_at = results
+            .values()
+            .map(|r| r.tested_at.as_str())
+            .max()
+            .map(str::to_string);
+        let now = chrono::Utc::now().timestamp();
+        Some(crate::models::NetworkBenchmarkProfile {
+            profile_id: "legacy-unscoped".to_string(),
+            label: "历史未分网记录（仅供查看）".to_string(),
+            adapter_name: "未知网卡".to_string(),
+            adapter_guid: String::new(),
+            wifi_ssid: None,
+            gateway_ip: None,
+            proxy_state: "unknown".to_string(),
+            route_label: "历史无来源记录".to_string(),
+            ipv4_available: true,
+            ipv6_available: false,
+            stale: Self::is_timestamp_stale_24h(last_at.as_deref(), now),
+            last_benchmarked_at: last_at,
+            scenario: None,
+            query_type: None,
+            precision_mode: None,
+            config_hash: None,
+            is_legacy: true,
+            best_preset_id: None,
+            best_preset_name: None,
+            best_avg_ms: None,
+            best_score: None,
+            results,
+            stability,
+        })
+    }
+
+    /// Lists all saved per-network profiles (plus legacy read-only profile if present),
+    /// ordered most recently benchmarked first.
+    pub fn list_network_profiles(&self) -> Vec<crate::models::NetworkProfileSummary> {
+        let mut out = Vec::new();
+        let now = chrono::Utc::now().timestamp();
+        if let Ok(entries) = fs::read_dir(self.network_profiles_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(&path) {
+                    if let Ok(prof) =
+                        serde_json::from_str::<crate::models::NetworkBenchmarkProfile>(&text)
+                    {
+                        let stale =
+                            Self::is_timestamp_stale_24h(prof.last_benchmarked_at.as_deref(), now);
+                        out.push(crate::models::NetworkProfileSummary {
+                            profile_id: prof.profile_id,
+                            label: prof.label,
+                            adapter_name: prof.adapter_name,
+                            wifi_ssid: prof.wifi_ssid,
+                            proxy_state: prof.proxy_state,
+                            route_label: prof.route_label,
+                            ipv4_available: prof.ipv4_available,
+                            ipv6_available: prof.ipv6_available,
+                            last_benchmarked_at: prof.last_benchmarked_at,
+                            stale,
+                            is_legacy: prof.is_legacy,
+                            tested_count: prof.results.len(),
+                            best_preset_id: prof.best_preset_id,
+                            best_preset_name: prof.best_preset_name,
+                            best_avg_ms: prof.best_avg_ms,
+                            best_score: prof.best_score,
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| b.last_benchmarked_at.cmp(&a.last_benchmarked_at));
+        if let Some(leg) = self.load_legacy_unscoped_profile() {
+            out.push(crate::models::NetworkProfileSummary {
+                profile_id: leg.profile_id,
+                label: leg.label,
+                adapter_name: leg.adapter_name,
+                wifi_ssid: None,
+                proxy_state: leg.proxy_state,
+                route_label: leg.route_label,
+                ipv4_available: leg.ipv4_available,
+                ipv6_available: leg.ipv6_available,
+                last_benchmarked_at: leg.last_benchmarked_at,
+                stale: leg.stale,
+                is_legacy: true,
+                tested_count: leg.results.len(),
+                best_preset_id: None,
+                best_preset_name: None,
+                best_avg_ms: None,
+                best_score: None,
+            });
+        }
+        out
+    }
+
+    pub fn delete_network_profile(&self, profile_id: &str) -> Result<(), String> {
+        if profile_id == "legacy-unscoped" {
+            self.clear_cache()?;
+            let _ = fs::remove_file(self.stability_path());
+            return Ok(());
+        }
+        let path = self.network_profile_path(profile_id);
+        if path.exists() {
+            fs::remove_file(path).map_err(|e| format!("删除网络档案失败: {e}"))?;
+        }
+        Ok(())
+    }
+
     pub fn load_stability_history(
         &self,
     ) -> HashMap<String, crate::models::PresetStabilityRecord> {
@@ -1158,6 +1420,115 @@ mod tests {
         let remaining = store.delete_snapshot("snap-34").unwrap();
         assert_eq!(remaining.len(), 29);
 
+        let _ = std::fs::remove_dir_all(&store.base_dir);
+    }
+
+    #[test]
+    fn network_profiles_are_isolated_support_staleness_and_legacy_view() {
+        let store = temp_store("network_profiles_v440");
+        let presets = builtin_presets();
+        let cfg = crate::models::BenchmarkConfig::default();
+
+        let home_id = AppStore::compute_network_profile_id(
+            "{NIC-1}",
+            Some("Home-WiFi-5G"),
+            Some("192.168.1.1"),
+            Some("AA-BB-CC-DD-EE-01"),
+            Some("lan"),
+            "direct",
+        );
+        let hotspot_id = AppStore::compute_network_profile_id(
+            "{NIC-1}",
+            Some("iPhone-Hotspot"),
+            Some("172.20.10.1"),
+            Some("11-22-33-44-55-66"),
+            None,
+            "direct",
+        );
+        assert_ne!(home_id, hotspot_id);
+
+        let sample_res = BenchmarkResult {
+            preset_id: presets[0].id.clone(),
+            target: presets[0].primary.clone(),
+            protocol: presets[0].protocol,
+            avg_ms: Some(11.5),
+            min_ms: Some(9.0),
+            max_ms: Some(15.0),
+            jitter_ms: Some(1.8),
+            p50_ms: Some(11.0),
+            p95_ms: Some(14.5),
+            outlier_count: 0,
+            first_ms: Some(15.0),
+            warm_avg_ms: Some(10.5),
+            cdn_tcp_ms: Some(22.0),
+            cdn_probes: vec![],
+            domain_probes: vec![],
+            suspected_pollution: false,
+            success_count: 10,
+            total_count: 10,
+            loss_percent: 0.0,
+            resolved_ips: vec!["223.5.5.5".to_string()],
+            rcode: Some("NOERROR".to_string()),
+            error: None,
+            tested_at: chrono::Utc::now().to_rfc3339(),
+            network_profile_id: None,
+            route_label: None,
+            scenario: Some("domestic".to_string()),
+            query_type: Some(crate::models::RecordType::A),
+            precision_mode: Some("standard".to_string()),
+        };
+
+        let home_base = crate::models::NetworkBenchmarkProfile {
+            profile_id: home_id.clone(),
+            label: "Home-WiFi-5G · Wi-Fi".to_string(),
+            adapter_name: "Wi-Fi".to_string(),
+            adapter_guid: "{NIC-1}".to_string(),
+            wifi_ssid: Some("Home-WiFi-5G".to_string()),
+            gateway_ip: Some("192.168.1.1".to_string()),
+            proxy_state: "direct".to_string(),
+            route_label: "系统默认路由".to_string(),
+            ipv4_available: true,
+            ipv6_available: false,
+            ..Default::default()
+        };
+
+        let saved_home = store
+            .record_network_benchmark(home_base, &[sample_res.clone()], &cfg, &presets)
+            .unwrap();
+        assert_eq!(saved_home.results.len(), 1);
+        assert!(!saved_home.stale);
+        assert_eq!(
+            saved_home.results[&presets[0].id]
+                .network_profile_id
+                .as_deref(),
+            Some(home_id.as_str())
+        );
+
+        // Switching to mobile hotspot sees NO Home-WiFi results
+        assert!(store.load_network_profile(&hotspot_id).is_none());
+
+        // Legacy cache remains read-only and separate
+        let mut legacy = HashMap::new();
+        legacy.insert(presets[1].id.clone(), sample_res);
+        store.save_cache(&legacy).unwrap();
+        let legacy_view = store.load_legacy_unscoped_profile().expect("legacy view");
+        assert!(legacy_view.is_legacy);
+        assert_eq!(legacy_view.profile_id, "legacy-unscoped");
+
+        let list = store.list_network_profiles();
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|p| p.profile_id == home_id && !p.is_legacy));
+        assert!(list.iter().any(|p| p.is_legacy));
+
+        // >24h staleness check
+        let now = chrono::Utc::now().timestamp();
+        let old_iso = (chrono::Utc::now() - chrono::Duration::hours(26)).to_rfc3339();
+        let fresh_iso = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+        assert!(AppStore::is_timestamp_stale_24h(Some(&old_iso), now));
+        assert!(!AppStore::is_timestamp_stale_24h(Some(&fresh_iso), now));
+
+        store.delete_network_profile(&home_id).unwrap();
+        assert!(store.load_network_profile(&home_id).is_none());
         let _ = std::fs::remove_dir_all(&store.base_dir);
     }
 }

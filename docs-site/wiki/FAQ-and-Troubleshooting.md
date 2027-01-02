@@ -7,51 +7,60 @@
 ## 🌐 English
 
 ### Quick Fixes for the Most Common Issues
-1. **Port 53 Occupied**: Check the conflicting PID/process shown by RustDNS (often Clash/Mihomo DNS listener, AdGuard, or Windows ICS `SharedAccess`), stop the conflicting DNS listener, or let RustDNS auto-yield in TUN mode.
-2. **No Internet After Switching DNS / Crash**: Click **Home → One-Click Restore** (or the crash-recovery banner at the top of the app) to roll back the pre-switch snapshot; Safe Apply also auto-rolls back after 15 seconds if connectivity probes fail.
-3. **WFP Firewall Rules After Exit/Crash**: Every WFP rule uses `FWPM_SESSION_FLAG_DYNAMIC`; Windows automatically removes all temporary filters the moment RustDNS exits or crashes.
-4. **Windows SmartScreen Warning**: Official releases include SHA-256 checksums (`SHA256SUMS.txt`) and verifiable GitHub Actions SLSA Build Provenance (`gh attestation verify`). See [Code Signing & Trust](https://github.com/4KAForever11/rust-dns-tool/blob/main/docs/CODE_SIGNING_AND_TRUST.md).
-5. **Switching Language**: Click **`中 | EN`** at the bottom-left of the sidebar or change **Settings → Appearance & Language**.
+1. **Local Proxy Self-Test Failed on Apply (`网络超时` / Timeout)**: Fixed systematically in **v4.7.0** (4500ms concurrent multi-domain probe, concurrent DoH bootstrap with hot-swap loop prevention, System Proxy fallback for overseas DoH primaries, and Windows `0.0.0.0:53` wildcard port-stealer detection). If it still fails, read the exact upstream error shown — check whether your ISP/campus network blocks UDP/TCP `853` (DoQ/DoT) or overseas DoH, or whether Clash/AdGuard/Windows Mobile Hotspot is occupying port `53`.
+2. **Port 53 Occupied**: Check the conflicting PID/process reported by RustDNS (including wildcard `0.0.0.0:53` listeners like Clash/Mihomo DNS, AdGuard, or Windows ICS `SharedAccess`), stop the conflicting DNS listener, or let RustDNS auto-yield in TUN mode.
+3. **No Internet After Switching DNS / Crash**: Click **Home → One-Click Restore** (or the crash-recovery banner at the top of the app) to roll back the pre-switch snapshot; Safe Apply also auto-rolls back after 15 seconds if 3-tier probes fail.
+4. **WFP Firewall Rules After Exit/Crash**: Every WFP rule uses `FWPM_SESSION_FLAG_DYNAMIC`; Windows automatically removes all temporary filters the moment RustDNS exits or crashes.
+5. **Windows SmartScreen Warning**: Official releases include SHA-256 checksums (`SHA256SUMS.txt`) and verifiable GitHub Actions SLSA Build Provenance (`gh attestation verify`).
+6. **Need to Report a Bug?** Use our structured bilingual **[Bug Report Issue Form](https://github.com/4KAForever11/rust-dns-tool/issues/new?template=bug_report.yml)** (and attach a redacted report exported from **Fault Timeline → Redacted Export**).
 
 ---
 
 ## 🇨🇳 简体中文
 
-以下整理了在真实 Windows 环境下使用 RustDNS 时最常遇到的问题与一步到位的解决方案。
+以下整理了在真实 Windows 环境下使用 RustDNS 时最常遇到的问题与一步到位的解决方案。如果仍未解决，欢迎使用仓库内置的结构化 **[软件使用 Bug 反馈模板](https://github.com/4KAForever11/rust-dns-tool/issues/new?template=bug_report.yml)** 提交详情。
 
 ---
 
-## 1. 启动本地代理时提示「53 端口被占用」怎么办？
+## 1. 点「应用 DNS」提示「本地代理自检失败（未修改网卡）：网络超时」怎么办？
 
-本地 DNS 代理必须监听 `127.0.0.1:53`（UDP/TCP）。在「本地代理」页点击 **「检测 53 端口」**（或运行 `rustdns proxy check`）可精确看到占用进程与 PID，按进程类型处理：
+当你在测速页应用 **DoQ / DoT / TCP** 或在 Windows 10 上应用 **DoH** 时，RustDNS 会自动启动本地 `127.0.0.1:53` 代理并在切换网卡前执行自检以防断网。
+
+> **v4.7.0 已彻底修复旧版多项诱因**：将自检客户端超时由 `2500ms` 提升至 `4500ms`（严格大于 `3000ms` 上游超时）、改为并发多域名探活（不再被 `cloudflare.com` 单点覆盖真实报错）、新增 DoH 并发预引导与热切换防 `127.0.0.1` 自环、为海外 DoH 主上游自动接入系统代理回退、补齐 Windows `0.0.0.0:53` 通配符端口占用检测，并跳过本进程同步 `WinVerifyTrust` 签名阻塞。
+
+若在 **v4.7.0+** 中依然触发自检中止，报错文本已直接给出**真实上游名称与具体原因**，请按提示对症处理：
+
+| 报错特征 / 选择的协议 | 常见原因 | 一步解决 |
+| --- | --- | --- |
+| **选择了 DoQ (`UDP 853`) 或 DoT (`TCP 853`)** | 部分运营商、校园网或企业防火墙会拦截 853 端口的 UDP/TCP 流量 | 改选国内 **DoH（`HTTPS 443`）** 或 **UDP/53**（如阿里 `223.5.5.5` / 腾讯 `119.29.29.29`） |
+| **选择了海外 DoH（如 Cloudflare / Google / Quad9）** | 国内直连海外 DoH 易被限速或阻断 | 开启 Clash Verge / v2rayN 系统代理让 RustDNS 自动走代理回退，或改选国内 DoH（阿里 / 腾讯 / 360） |
+| **提示 `53 端口被占用`（含 `0.0.0.0:53`）** | Clash/Mihomo DNS、AdGuard、Windows 移动热点（`SharedAccess`）静默占用了通配符 53 端口 | 关闭冲突软件的 53 端口 DNS 监听，或开启「TUN 模式自动退让」 |
+| **任何协议均提示回环超时** | 本机第三方安全软件（火绒 / 360 / 卡巴斯基等）拦截了 `127.0.0.1:53` 回环通信 | 将 `RustDNS.exe` 加入安全软件防火墙信任白名单 |
+
+---
+
+## 2. 启动本地代理时提示「53 端口被占用」怎么办？
+
+本地 DNS 代理必须监听 `127.0.0.1:53`（UDP/TCP）。在「本地代理」页点击 **「检测 53 端口」**（或运行 `rustdns proxy check`）可精确看到占用进程与 PID（v4.7.0 起同时覆盖 `0.0.0.0:53` 通配符监听）：
 
 - **Clash / Mihomo / Clash Verge / Sing-box / NekoBox / v2rayN**
-  - 这些代理软件开启了 TUN 模式或 `dns.listen: 0.0.0.0:53`。
-  - **解决方法（v3.4.0+ 已自动适配）**：
-    - **TUN 模式**：RustDNS v3.4.0 默认开启 **「TUN 模式自动退让」**，检测到 TUN 虚拟网卡开启时会自动安全暂停 53 端口代理并暂停受管 Hosts，关闭 TUN 后自动恢复，详见 [代理共存与国内外分流指南](Proxy-Coexistence-and-Split)。
-    - **系统代理模式**：只需关闭代理软件自身的 53 端口 DNS 监听，即可与 RustDNS `127.0.0.1:53` 本地代理共存——RustDNS 会自动启用国内外 DNS 分流（国内直连低延迟 + 海外 DoH 经由你的系统代理防污染转发）并自动暂停受管 Hosts！
-- **AdGuard for Windows / SmartDNS / MosDNS / Acrylic**
-  - 关闭对应软件的本地 DNS 监听服务后再启动 RustDNS 代理。
-- **`svchost.exe`（Windows Internet 连接共享 ICS / `SharedAccess`）**
-  - 开启 Windows 移动热点或网卡共享时，系统 `SharedAccess` 服务会占用 53 端口。
-  - **解决方法**：关闭 Windows 移动热点，或在管理员 PowerShell 中运行 `Stop-Service SharedAccess` 后重新检测。
+  - **TUN 模式**：保持开启 **「TUN 模式自动退让」**，检测到 TUN 虚拟网卡开启时 RustDNS 会自动安全暂停 53 端口代理与受管 Hosts，关闭 TUN 后自动恢复，详见 [代理共存与国内外分流指南](Proxy-Coexistence-and-Split)。
+  - **系统代理模式**：只需关闭代理软件自身的 53 端口 DNS 监听，即可与 RustDNS `127.0.0.1:53` 共存（国内直连 + 海外 DoH 经系统代理防污染分流）。
+- **AdGuard for Windows / SmartDNS / MosDNS / Acrylic**：关闭对应软件的本地 53 端口监听服务后重试。
+- **`svchost.exe`（Windows Internet 连接共享 ICS / `SharedAccess`）**：关闭 Windows 移动热点，或在管理员 PowerShell 运行 `Stop-Service SharedAccess` 后重新检测。
 
 ---
 
-## 2. 切换 DoH 后断网或网页打不开怎么办？
+## 3. 切换 DoH 后断网或网页打不开怎么办？
 
-常见原因：部分校园网、公司内网防火墙会拦截外部 `443` 端口的非 HTTP 流量或特定海外 DoH 域名（如 `1.1.1.1` / `dns.google`），且开启了 **DoH 严格加密（禁止回退明文）**。
+常见原因：部分校园网、公司内网防火墙会拦截外部 `443` 端口的非 HTTP 流量或特定海外 DoH 域名，且开启了 **DoH 严格加密（禁止回退明文）**。
 
 - **预防方案**：
-  1. 在「偏好设置」中保持开启 **「Safe Apply 安全切换（15 秒探活自动回滚）」**；切换后如果探活失败，系统会自动回滚到切换前配置。
-  2. 保持开启 **「DoH 允许回退明文 (`udpfallback=yes`)」**，网络环境受限时可自动平滑降级。
+  1. 保持开启 **「Safe Apply 安全切换（15 秒三级探活自动回滚）」**。
+  2. 保持开启 **「DoH 允许回退明文 (`udpfallback=yes`)」**。
 - **应急恢复**：
   - 按 `Ctrl + R` 一键恢复 DHCP，或在 **「预设与快照」** 中点击最近一次快照的 **「一键回滚」**。
-  - 若软件无法打开，在管理员 PowerShell 中执行：
-    ```powershell
-    rustdns reset
-    ```
-    或使用 Windows 原生命令：
+  - 若软件无法打开，在管理员 PowerShell 中执行 `rustdns reset` 或：
     ```powershell
     netsh interface ipv4 set dnsservers name="以太网" source=dhcp
     ipconfig /flushdns
@@ -59,84 +68,57 @@
 
 ---
 
-## 3. 本地代理运行期间断电或被强杀进程，重启电脑后无法上网怎么办？
+## 4. 本地代理运行期间断电或被强杀进程，重启后无法上网怎么办？
 
-本地代理运行时会将当前网卡 DNS 指向 `127.0.0.1` 并创建锁文件 `%APPDATA%\RustDNS\proxy_active.lock`。正常停止、托盘退出或 Windows 关机都会自动还原；但如果遭遇直接断电或任务管理器强杀：
+本地代理运行时会将当前网卡 DNS 指向 `127.0.0.1` 并写入 `%APPDATA%\RustDNS\proxy_active.lock`。正常停止、托盘退出或 Windows 关机均会自动还原；若遭遇强杀或断电：
 
-- **方法 1（推荐）**：重新打开 RustDNS，主界面顶部会自动出现红色自愈横幅 **「检测到上次本地代理异常退出」**，点击 **「一键恢复原网卡 DNS」** 即可秒速恢复原配置。
-- **方法 2（命令行）**：在管理员终端运行：
-  ```powershell
-  rustdns proxy recover
-  ```
+- **方法 1（推荐）**：重新打开 RustDNS，主界面顶部会自动出现红色自愈横幅 **「检测到上次本地代理异常退出」**，点击 **「一键恢复原网卡 DNS」** 秒速还原。
+- **方法 2（命令行）**：管理员终端运行 `rustdns proxy recover`。
 - **方法 3（手动）**：按 `Ctrl + R` 或在 Windows 网络设置中将网卡 IPv4 DNS 改回「自动 (DHCP)」。
 
 ---
 
-## 4. 开启防泄漏严格锁后，代理工具断网或防火墙规则残留怎么办？
+## 5. 开启防泄漏严格锁或 WFP 防火墙后断网/规则残留怎么办？
 
-- **问题 A：开启防泄漏严格锁后，Clash Verge / Mihomo / v2rayN / Sing-box / WSL 无法联网**
-  - 原因：防泄漏锁拦截了除白名单外所有进程对外部 `53` / `853` 端口的直连。
-  - **解决**：v3.4.0+ 已默认开启 **「防泄漏严格锁自动放行代理客户端」**，会自动为正在运行的 Clash Verge / Mihomo / v2rayN / Xray / Sing-box 加入 `RustDNS_AntiLeak_Allow_App_*` 白名单。若你在开启严格锁**之后**才启动代理客户端，或在用自定义冷门内核，可重新开关一次严格锁，或在「应用画像」中手动勾选该进程的 **「允许防泄漏锁直连白名单 (`allowDirectBypass`)」**。
-- **问题 B：异常退出导致怀疑防火墙规则残留**
-  - 所有防泄漏规则都带有唯一前缀 `RustDNS_AntiLeak_`，绝不会误伤你自己的其他防火墙策略。
-  - **一键清理**：在「安防引擎」关闭严格锁，或在管理员 PowerShell 中运行：
-    ```powershell
-    rustdns security lock off
-    ```
-    或者使用 Windows 原生 PowerShell 彻底清除：
-    ```powershell
-    Get-NetFirewallRule -DisplayName "RustDNS_AntiLeak_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    ```
+- **WFP 进程防火墙 2.0 规则**：全部基于 `FWPM_SESSION_FLAG_DYNAMIC` 动态会话，关闭 RustDNS 或强制结束进程后 Windows 内核自动秒清所有规则，**零残留**；误拦应用可在「进程防火墙」点击 **「撤销最近修改」** 或使用「临时禁网 5/30/60 分钟」先行试探。
+- **防泄漏严格锁（Windows Defender 防火墙）**：已默认自动放行 Clash Verge / Mihomo / v2rayN / Xray / Sing-box；若需应急手动清理全部防泄漏规则，管理员 PowerShell 运行：
+  ```powershell
+  rustdns security lock off
+  # 或原生命令：
+  Get-NetFirewallRule -DisplayName "RustDNS_AntiLeak_*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  ```
 
 ---
 
-## 5. ETW 进程归因没数据、只显示 `svchost.exe`，或浏览器请求未出现在代理日志里？
+## 6. ETW 进程归因没数据，或浏览器请求未出现在代理日志里？
 
-1. **ETW 未激活（需管理员权限）**：Windows 订阅 `Microsoft-Windows-DNS-Client` ETW 会话必须拥有管理员权限。请确认顶部标题栏显示绿色 **「管理员」** 徽章后再启动本地代理。
-2. **浏览器内置“安全 DNS (DoH)”绕过了系统 53 端口**：
-   - Chrome / Edge / Firefox 默认可能开启了自带的“使用安全 DNS”，会直接向 `8.8.8.8:443` 或 `1.1.1.1:443` 发请求，不走 `127.0.0.1:53`（你可以在「安防引擎 → 绕过审计」里看到类似 `chrome.exe -> DoH:443` 的提示）。
-   - **解决**：在浏览器设置中搜索 **「安全 DNS」**，将其改为 **「使用当前服务提供商 / 系统默认」**（或关闭内置自定义 DoH），浏览器流量就会全部进入 RustDNS 本地代理并统一享受 DoQ/DoT、最速优选与广告过滤。
-3. **少量请求仍显示为 `svchost.exe` 或 `Socket` 归因**：部分系统服务本身由 `svchost.exe` 发起（如 Windows Update / 时间同步），属于正常现象。
+1. **ETW 需要管理员权限**：确认顶部标题栏显示绿色 **「管理员」** 徽章后再启动本地代理。
+2. **浏览器内置“安全 DNS (DoH)”绕过了本地 53 端口**：在 Chrome / Edge / Firefox 设置中搜索 **「安全 DNS」**，改为 **「使用当前服务提供商 / 系统默认」**，浏览器请求就会全部进入 RustDNS 本地代理。
+3. **WFP 防火墙里看到「缺少 DNS 证据」**：这仅表示当前活动 TCP 连接未匹配到最近本地代理 DNS 记录（例如本地代理未启动、浏览器直连 DoH 或连接建立早于代理启动），**并不等同于确认绕过**。
 
 ---
 
-## 6. 为什么修改网卡或 Hosts 会提示「需要管理员权限」？
+## 7. Windows Defender SmartScreen 拦截，或写入 Hosts 提示文件被占用？
 
-修改 Windows 网卡 DNS（`SetInterfaceDnsSettings`）、写入 `C:\Windows\System32\drivers\etc\hosts`、监听特权端口 `53`、开启系统 ETW 追踪以及添加 Windows Defender 防火墙规则均属于 Windows 内核/系统级受保护操作。
-
-为了减少日常打扰，RustDNS 默认以普通权限启动（测速、诊断、查历史、刷缓存均可免费自由使用），仅在你点击写入/启动类操作或点击顶部 **「只读 · 提权」** 徽章时通过标准 UAC 提权。
-
----
-
-## 7. Windows Defender SmartScreen 蓝屏拦截，或写入 Hosts 提示文件被占用？
-
-- **SmartScreen「Windows 已保护你的电脑」**：开源个人便携版 EXE 目前未购买昂贵的商业 EV 代码签名证书，首次运行可能出现 SmartScreen 提示。可在确认 [Releases](https://github.com/4KAForever11/rust-dns-tool/releases) 页面的 `SHA256SUMS.txt` 哈希完全一致后，点击 **「更多信息 → 仍要运行」**，或选择自行从源码编译。
-- **写入 Hosts 提示拒绝访问 / 文件占用**：
-  - 360 安全卫士、火绒、腾讯电脑管家等安全软件常会开启 **「Hosts 文件防篡改保护」**。
-  - RustDNS 已内置自动解除只读属性与重试机制；若仍报错，请在安全软件的“系统防护 / 文件保护”中将 `RustDNS.exe` 加入信任白名单或临时放行 `hosts` 修改。
+- **SmartScreen 蓝屏提示**：开源便携版正在申请 SignPath Foundation 免费代码签名；首次运行前请先核对 GitHub Releases 页面的 `SHA256SUMS.txt` 或 SLSA Build Provenance，确认无误后点击 **「更多信息 → 仍要运行」**。
+- **Hosts 写入被安全软件拦截**：360 / 火绒 / 腾讯电脑管家常开启 Hosts 防篡改，请将 `RustDNS.exe` 加入信任白名单或临时放行。
 
 ---
 
 ## 8. 软件内自动更新慢、连不上 GitHub，或想更换加速站怎么办？
 
 打开左侧 **「关于与更新」** 页面：
-- **自动检测弹窗（v4.3.0 新增）**：打开软件 **6 秒后**自动静默检查新版本；有更新时直接弹窗展示更新日志、智能线路与一键 **「下载更新并重启」** 按钮（可在「关于与更新」随时开关或跳过特定版本）。
-- **Stable / Beta 双通道**：默认订阅 **Stable 正式版**；核心用户可在「关于与更新」切换为 **Beta 预览通道** 提前体验测试版。
-- **自动选择模式（默认推荐）**：
-  1. 检测到系统代理（如 `127.0.0.1:7897`）或 TUN 虚拟网卡时，自动走代理直连 GitHub 下载。
-  2. 无代理且出口 IP 识别为中国大陆（`CN`）时，自动经由内置加速站 [gh-proxy-next](https://gh-proxy.gdpicp.top/) 拉取更新包。
-  3. 无论走哪条线路，下载完成后与原位替换重启前**均会核对 GitHub 官方发布的 SHA-256**，防止镜像篡改。
-- **自定义加速站**：你也可以在「关于与更新」中手动填入任意兼容 `gh-proxy` 协议的 HTTPS 加速站地址并切换为 **「指定加速站」** 模式。
+- **启动 6 秒自动弹窗**：打开软件 6 秒后自动静默检测（Stable 通道直读静态 `latest.json`，零 API 配额消耗）；发现新版弹窗提供一键 **「下载更新并重启」**，并支持随时开关或跳过该版本。
+- **Stable / Beta 双通道**：默认订阅正式版，可在「关于与更新」自由切换预览通道。
+- **自动智能选路**：有系统代理/TUN 时自动经代理直连 GitHub；无代理且识别为中国大陆 IP 时自动走 [gh-proxy-next](https://gh-proxy.gdpicp.top/) 加速站，下载后强制核对 GitHub 官方 SHA-256 防篡改；也支持手动填入自定义加速站地址。
 
-![关于与智能在线更新中心 v4.3.0：6 秒自动弹窗开关、Stable/Beta 双通道与智能代理/加速站识别](images/about.png)
+![关于与智能在线更新中心 v4.7.0：6 秒自动弹窗开关、Stable/Beta 双通道与智能代理/加速站识别](images/about.png)
 
 ---
 
 ## 9. 如何彻底卸载并清理全部数据？
 
-RustDNS 为绿色便携版，未写入安装目录或开机注册表：
-
-1. 若本地代理正在运行，先点击 **「停止代理」**（或恢复网卡为 DHCP，关闭防泄漏严格锁）。
-2. 如需还原系统原始 Hosts，在「Hosts 管理」中点击 **「还原原始 Hosts」**（或运行 `rustdns hosts restore`）。
-3. 退出 RustDNS，删除 `RustDNS-*.exe` / `rustdns-*.exe`。
-4. 删除配置与观测数据目录 `%APPDATA%\RustDNS\` 即可完全清除，无任何残留。
+RustDNS 为绿色便携版，不写入安装目录或开机注册表：
+1. 若本地代理或防泄漏锁正在运行，先停止代理并关闭防泄漏锁；如需还原原始系统 Hosts，在「Hosts 管理」点击 **「还原原始 Hosts」**（或运行 `rustdns hosts restore`）。
+2. 退出 RustDNS，删除 `RustDNS-*.exe` / `rustdns-*.exe`。
+3. 删除数据目录 `%APPDATA%\RustDNS\` 即可完全清除，无任何残留。

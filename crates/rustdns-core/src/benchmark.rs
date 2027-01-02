@@ -3,9 +3,10 @@ use crate::dns_protocol::{
 };
 use crate::models::{
     BenchmarkConfig, BenchmarkResult, ConnectivityCheckResult, ConnectivityProbeItem, DnsPreset,
-    DnsProtocol, RecordType,
+    DnsProtocol, DomainProbeStat, RecordType,
 };
 use chrono::Utc;
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -19,6 +20,9 @@ pub struct LatencyStats {
     pub min_ms: Option<f64>,
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
+    pub p50_ms: Option<f64>,
+    pub p95_ms: Option<f64>,
+    pub outlier_count: u8,
     pub first_ms: Option<f64>,
     pub warm_avg_ms: Option<f64>,
     pub success_count: u8,
@@ -28,6 +32,27 @@ pub struct LatencyStats {
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = (((sorted.len() - 1) as f64) * p).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+/// Maps precision mode name to its canonical round count (`fast=3`, `standard=10`,
+/// `precise=30`, `deep=100`, `continuous=10`).
+pub fn precision_rounds(mode: &str, fallback: u8) -> u8 {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "fast" => 3,
+        "standard" => 10,
+        "precise" => 30,
+        "deep" => 100,
+        "continuous" => fallback.clamp(3, 10),
+        _ => fallback.clamp(1, 100),
+    }
 }
 
 pub fn scenario_domains(scenario: &str, custom_domain: &str) -> Vec<String> {
@@ -82,6 +107,9 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
             min_ms: None,
             max_ms: None,
             jitter_ms: None,
+            p50_ms: None,
+            p95_ms: None,
+            outlier_count: 0,
             first_ms: None,
             warm_avg_ms: None,
             success_count: 0,
@@ -103,6 +131,19 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
     let min = samples_ms.iter().copied().fold(f64::INFINITY, f64::min);
     let max = samples_ms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
+    let mut sorted = samples_ms.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let p50 = percentile_sorted(&sorted, 0.50);
+    // Gate P95 & outlier count on >= 5 samples so small 3-round runs never display misleading tail percentiles.
+    let (p95_ms, outlier_count) = if sorted.len() >= 5 {
+        let p95 = percentile_sorted(&sorted, 0.95);
+        let threshold = (p50 * 2.5).max(p50 + 40.0);
+        let outliers = sorted.iter().filter(|&&v| v > threshold).count().min(u8::MAX as usize) as u8;
+        (Some(round1(p95)), outliers)
+    } else {
+        (None, 0)
+    };
+
     let jitter = if samples_ms.len() < 2 {
         0.0
     } else {
@@ -114,7 +155,10 @@ pub fn compute_stats(samples_ms: &[f64], total_rounds: u8) -> LatencyStats {
         avg_ms: Some(round1(avg)),
         min_ms: Some(round1(min)),
         max_ms: Some(round1(max)),
-        jitter_ms: Some(round1(jitter)),
+        jitter_ms: (success >= 2).then(|| round1(jitter)),
+        p50_ms: Some(round1(p50)),
+        p95_ms,
+        outlier_count,
         first_ms,
         warm_avg_ms,
         success_count: success,
@@ -130,11 +174,26 @@ pub fn build_doh_http_client(timeout_ms: u64) -> reqwest::Client {
 /// Builds a direct (`no_proxy`) HTTP/2 DoH client so domestic DNS queries never accidentally
 /// route through a local Clash Verge / v2rayN system proxy.
 pub fn build_doh_http_client_direct(timeout_ms: u64) -> reqwest::Client {
-    reqwest::Client::builder()
+    build_doh_http_client_with_resolves(timeout_ms, &[])
+}
+
+/// Builds a direct (`no_proxy`) HTTP/2 DoH client with pre-bootstrapped DNS address overrides
+/// so DoH upstreams never suffer a `127.0.0.1` self-loop or broken-IPv6 stall.
+pub fn build_doh_http_client_with_resolves(
+    timeout_ms: u64,
+    resolves: &[(String, Vec<SocketAddr>)],
+) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_millis(timeout_ms.max(500)))
         .pool_max_idle_per_host(8)
-        .user_agent("RustDNS/3.4")
+        .user_agent("RustDNS/4.7");
+    for (host, addrs) in resolves {
+        if !host.is_empty() && !addrs.is_empty() {
+            builder = builder.resolve_to_addrs(host, addrs);
+        }
+    }
+    builder
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
@@ -152,14 +211,15 @@ pub fn build_doh_http_client_with_proxy(timeout_ms: u64, proxy_url: &str) -> Opt
         .ok()
 }
 
-async fn probe_cdn_tcp443(ip_str: &str, timeout: Duration) -> Option<f64> {
-    let ip: IpAddr = ip_str.trim().parse().ok()?;
-    let target = SocketAddr::new(ip, 443);
-    let started = Instant::now();
-    match tokio::time::timeout(timeout, TcpStream::connect(target)).await {
-        Ok(Ok(_stream)) => Some(round1(started.elapsed().as_secs_f64() * 1000.0)),
-        _ => None,
-    }
+async fn probe_cdn_tcp443(ip:IpAddr) -> crate::models::CdnProbe {
+    let started=Instant::now();
+    let error=match tokio::time::timeout(Duration::from_millis(1500),TcpStream::connect(SocketAddr::new(ip,443))).await{
+       Ok(Ok(_))=>None,
+       Ok(Err(e)) if e.kind()==std::io::ErrorKind::TimedOut=>Some("超时".into()),
+       Ok(Err(e))=>Some(e.to_string()),
+       Err(_)=>Some("超时".into())
+    };
+    crate::models::CdnProbe{ip:ip.to_string(),ms:error.is_none().then(||round1(started.elapsed().as_secs_f64()*1000.)),error}
 }
 
 pub async fn probe_preset(
@@ -167,20 +227,31 @@ pub async fn probe_preset(
     config: &BenchmarkConfig,
     http_client: &reqwest::Client,
 ) -> BenchmarkResult {
-    let rounds = config.rounds.clamp(1, 10);
+    let never_cancel = Arc::new(AtomicBool::new(false));
+    probe_preset_cancellable(preset, config, http_client, &never_cancel).await
+}
+
+pub async fn probe_preset_cancellable(
+    preset: &DnsPreset,
+    config: &BenchmarkConfig,
+    http_client: &reqwest::Client,
+    cancel: &Arc<AtomicBool>,
+) -> BenchmarkResult {
+    let rounds = config.rounds.clamp(1, 100);
     let base_timeout = Duration::from_millis(config.timeout_ms.clamp(300, 10_000));
     let fast_first_timeout = Duration::from_millis(config.timeout_ms.clamp(300, 1400));
 
     let base_domains = scenario_domains(&config.scenario, &config.test_domain);
-    let round_domains: Vec<String> = (0..rounds as usize)
+    let round_pairs: Vec<(String, String)> = (0..rounds as usize)
         .map(|i| {
             let base = &base_domains[i % base_domains.len()];
-            if config.anti_cache && i > 0 {
+            let query_domain = if config.anti_cache && i > 0 {
                 // Keep Round 0 clean so we still capture real resolved CDN IPs!
                 make_anti_cache_domain(base)
             } else {
                 base.clone()
-            }
+            };
+            (base.clone(), query_domain)
         })
         .collect();
 
@@ -201,62 +272,95 @@ pub async fn probe_preset(
     let mut resolved_ips: Vec<String> = Vec::new();
     let mut last_rcode: Option<String> = None;
     let mut last_err: Option<String> = None;
+    let mut domain_acc: HashMap<String, (u8, u8, f64)> = HashMap::new();
+    let mut attempted_rounds: u8 = 0;
 
     match preset.protocol {
         DnsProtocol::Dot | DnsProtocol::Doq => match preset.primary.trim().parse::<IpAddr>() {
             Ok(ip) => {
                 let sni = preset.tls_server_name.as_deref();
-                let res = if preset.protocol == DnsProtocol::Dot {
-                    query_dot_rounds(
-                        ip,
-                        853,
-                        sni,
-                        &round_domains,
-                        config.query_type,
-                        None,
-                        base_timeout,
-                    )
-                    .await
-                } else {
-                    query_doq_rounds(
-                        ip,
-                        853,
-                        sni,
-                        &round_domains,
-                        config.query_type,
-                        None,
-                        base_timeout,
-                    )
-                    .await
-                };
-                match res {
-                    Ok(pairs) => {
-                        for (idx, (parsed, ms)) in pairs.into_iter().enumerate() {
-                            last_rcode = Some(parsed.rcode_name);
-                            let valid_rcode = parsed.rcode == 0
-                                || (config.anti_cache && idx > 0 && parsed.rcode == 3);
-                            if valid_rcode {
-                                samples.push(ms);
-                                if resolved_ips.is_empty() {
-                                    resolved_ips = parsed
-                                        .records
-                                        .into_iter()
-                                        .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
-                                        .map(|r| r.value)
-                                        .take(4)
-                                        .collect();
+                // Chunk high-round runs into batches of 10 so cancellation is responsive and sockets stay healthy.
+                let mut offset = 0usize;
+                while offset < round_pairs.len() {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let chunk_end = (offset + 10).min(round_pairs.len());
+                    let chunk_domains: Vec<String> = round_pairs[offset..chunk_end]
+                        .iter()
+                        .map(|(_, q)| q.clone())
+                        .collect();
+                    let res = if preset.protocol == DnsProtocol::Dot {
+                        query_dot_rounds(
+                            ip,
+                            853,
+                            sni,
+                            &chunk_domains,
+                            config.query_type,
+                            None,
+                            base_timeout,
+                        )
+                        .await
+                    } else {
+                        query_doq_rounds(
+                            ip,
+                            853,
+                            sni,
+                            &chunk_domains,
+                            config.query_type,
+                            None,
+                            base_timeout,
+                        )
+                        .await
+                    };
+                    match res {
+                        Ok(pairs) => {
+                            for (local_idx, (parsed, ms)) in pairs.into_iter().enumerate() {
+                                let global_idx = offset + local_idx;
+                                attempted_rounds = attempted_rounds.saturating_add(1);
+                                let base_dom = &round_pairs[global_idx].0;
+                                let entry = domain_acc.entry(base_dom.clone()).or_insert((0, 0, 0.0));
+                                entry.1 = entry.1.saturating_add(1);
+
+                                last_rcode = Some(parsed.rcode_name);
+                                let valid_rcode = parsed.rcode == 0
+                                    || (config.anti_cache && global_idx > 0 && parsed.rcode == 3);
+                                if valid_rcode {
+                                    samples.push(ms);
+                                    entry.0 = entry.0.saturating_add(1);
+                                    entry.2 += ms;
+                                    if resolved_ips.len() < 4 {
+                                        for r in parsed
+                                            .records
+                                            .into_iter()
+                                            .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
+                                        {
+                                            if !resolved_ips.contains(&r.value) && resolved_ips.len() < 4 {
+                                                resolved_ips.push(r.value);
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    last_err = Some(format!(
+                                        "DNS RCODE: {}",
+                                        last_rcode.as_deref().unwrap_or("ERR")
+                                    ));
                                 }
-                            } else {
-                                last_err = Some(format!(
-                                    "DNS RCODE: {}",
-                                    last_rcode.as_deref().unwrap_or("ERR")
-                                ));
+                            }
+                        }
+                        Err(e) => {
+                            last_err = Some(e.to_string());
+                            for (base_dom, _) in &round_pairs[offset..chunk_end] {
+                                attempted_rounds = attempted_rounds.saturating_add(1);
+                                let entry = domain_acc.entry(base_dom.clone()).or_insert((0, 0, 0.0));
+                                entry.1 = entry.1.saturating_add(1);
+                            }
+                            if samples.is_empty() {
+                                break;
                             }
                         }
                     }
-                    Err(e) => {
-                        last_err = Some(e.to_string());
-                    }
+                    offset = chunk_end;
                 }
             }
             Err(_) => {
@@ -264,8 +368,6 @@ pub async fn probe_preset(
             }
         },
         _ => {
-            // For DoH, build a fresh client per preset only if we want accurate cold-start measurement
-            // on Round 0 while reusing HTTP/2 on Rounds 1..N!
             let doh_client = if preset.protocol == DnsProtocol::Doh {
                 Some(build_doh_http_client(config.timeout_ms))
             } else {
@@ -273,7 +375,14 @@ pub async fn probe_preset(
             };
             let active_http = doh_client.as_ref().unwrap_or(http_client);
 
-            for (round_idx, domain) in round_domains.iter().enumerate() {
+            for (round_idx, (base_dom, domain)) in round_pairs.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                attempted_rounds = attempted_rounds.saturating_add(1);
+                let entry = domain_acc.entry(base_dom.clone()).or_insert((0, 0, 0.0));
+                entry.1 = entry.1.saturating_add(1);
+
                 let timeout = if round_idx == 0 {
                     fast_first_timeout
                 } else {
@@ -323,14 +432,18 @@ pub async fn probe_preset(
                             || (config.anti_cache && round_idx > 0 && parsed.rcode == 3);
                         if valid_rcode {
                             samples.push(ms);
-                            if resolved_ips.is_empty() {
-                                resolved_ips = parsed
+                            entry.0 = entry.0.saturating_add(1);
+                            entry.2 += ms;
+                            if resolved_ips.len() < 4 {
+                                for r in parsed
                                     .records
                                     .into_iter()
                                     .filter(|r| r.record_type == "A" || r.record_type == "AAAA")
-                                    .map(|r| r.value)
-                                    .take(4)
-                                    .collect();
+                                {
+                                    if !resolved_ips.contains(&r.value) && resolved_ips.len() < 4 {
+                                        resolved_ips.push(r.value);
+                                    }
+                                }
                             }
                         } else {
                             last_err = Some(format!(
@@ -352,18 +465,58 @@ pub async fn probe_preset(
 
     let suspected_pollution = resolved_ips.iter().any(|ip| is_polluted_or_bogon_ip(ip));
 
-    // Optional CDN scheduling quality check: real TCP:443 connect time to the first clean resolved IP
-    let cdn_tcp_ms = if config.check_cdn_tcp443 && !suspected_pollution {
-        if let Some(first_ip) = resolved_ips.first() {
-            probe_cdn_tcp443(first_ip, Duration::from_millis(1500)).await
-        } else {
-            None
+    let mut cdn_probes = Vec::new();
+    if config.check_cdn_tcp443 && !suspected_pollution && !cancel.load(Ordering::Relaxed) {
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut seen = std::collections::HashSet::new();
+        for ip in resolved_ips
+            .iter()
+            .filter_map(|s| s.parse::<IpAddr>().ok())
+            .filter(|ip| seen.insert(*ip))
+            .take(4)
+        {
+            tasks.spawn(probe_cdn_tcp443(ip));
         }
-    } else {
-        None
-    };
+        while let Some(Ok(row)) = tasks.join_next().await {
+            cdn_probes.push(row);
+        }
+        cdn_probes.sort_by(|a, b| {
+            a.ms.unwrap_or(f64::INFINITY)
+                .total_cmp(&b.ms.unwrap_or(f64::INFINITY))
+        });
+    }
+    let n = cdn_probes.iter().filter(|p| p.ms.is_some()).count();
+    let cdn_tcp_ms = (n > 0).then(|| {
+        round1((cdn_probes[(n - 1) / 2].ms.unwrap() + cdn_probes[n / 2].ms.unwrap()) / 2.0)
+    });
 
-    let stats = compute_stats(&samples, rounds);
+    let mut domain_probes: Vec<DomainProbeStat> = base_domains
+        .iter()
+        .filter_map(|d| {
+            let (ok, tot, sum) = domain_acc.get(d)?;
+            Some(DomainProbeStat {
+                domain: d.clone(),
+                ok_count: *ok,
+                total_count: *tot,
+                avg_ms: (*ok > 0).then(|| round1(*sum / (*ok as f64))),
+            })
+        })
+        .collect();
+    if domain_probes.is_empty() && !base_domains.is_empty() {
+        domain_probes.push(DomainProbeStat {
+            domain: base_domains[0].clone(),
+            ok_count: 0,
+            total_count: attempted_rounds.max(1),
+            avg_ms: None,
+        });
+    }
+
+    let effective_total = if cancel.load(Ordering::Relaxed) {
+        attempted_rounds.max(1)
+    } else {
+        rounds
+    };
+    let stats = compute_stats(&samples, effective_total);
     BenchmarkResult {
         preset_id: preset.id.clone(),
         target,
@@ -372,9 +525,14 @@ pub async fn probe_preset(
         min_ms: stats.min_ms,
         max_ms: stats.max_ms,
         jitter_ms: stats.jitter_ms,
+        p50_ms: stats.p50_ms,
+        p95_ms: stats.p95_ms,
+        outlier_count: stats.outlier_count,
         first_ms: stats.first_ms,
         warm_avg_ms: stats.warm_avg_ms,
         cdn_tcp_ms,
+        cdn_probes,
+        domain_probes,
         suspected_pollution,
         success_count: stats.success_count,
         total_count: stats.total_count,
@@ -387,6 +545,11 @@ pub async fn probe_preset(
             None
         },
         tested_at: Utc::now().to_rfc3339(),
+        network_profile_id: None,
+        route_label: None,
+        scenario: Some(config.scenario.clone()),
+        query_type: Some(config.query_type),
+        precision_mode: Some(config.precision_mode.clone()),
     }
 }
 
@@ -404,7 +567,16 @@ where
         return Vec::new();
     }
 
-    let concurrency = config.concurrency.clamp(1, 64);
+    // Automatically cap batch concurrency during 30-round precise / 100-round deep tests
+    // so we avoid flooding home routers or triggering upstream rate-limits.
+    let rounds = config.rounds.clamp(1, 100);
+    let concurrency = if rounds >= 80 {
+        config.concurrency.clamp(1, 4)
+    } else if rounds >= 25 {
+        config.concurrency.clamp(1, 8)
+    } else {
+        config.concurrency.clamp(1, 64)
+    };
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let done_counter = Arc::new(AtomicUsize::new(0));
     let callback = Arc::new(on_progress);
@@ -432,7 +604,7 @@ where
             if cancel_cl.load(Ordering::Relaxed) {
                 return None;
             }
-            let res = probe_preset(&preset, &cfg_cl, &client_cl).await;
+            let res = probe_preset_cancellable(&preset, &cfg_cl, &client_cl, &cancel_cl).await;
             if cancel_cl.load(Ordering::Relaxed) {
                 return None;
             }
@@ -704,11 +876,31 @@ mod tests {
     }
 
     #[test]
+    fn computes_percentiles_outliers_and_gates_small_sample_p95() {
+        // 3 samples (< 5): P50 available, P95 must be None to avoid misleading tail claims
+        let small = compute_stats(&[10.0, 12.0, 14.0], 3);
+        assert_eq!(small.p50_ms, Some(12.0));
+        assert_eq!(small.p95_ms, None);
+        assert_eq!(small.outlier_count, 0);
+
+        // 10 samples (>= 5) with 2 spikes -> P95 populated & outliers counted accurately
+        let ten = compute_stats(&[10.0, 11.0, 11.5, 12.0, 12.5, 13.0, 13.0, 14.0, 95.0, 120.0], 10);
+        assert!(ten.p50_ms.is_some());
+        assert!(ten.p95_ms.unwrap() >= 95.0);
+        assert_eq!(ten.outlier_count, 2);
+
+        assert_eq!(precision_rounds("fast", 3), 3);
+        assert_eq!(precision_rounds("standard", 3), 10);
+        assert_eq!(precision_rounds("precise", 3), 30);
+        assert_eq!(precision_rounds("deep", 3), 100);
+    }
+
+    #[test]
     fn computes_partial_loss_and_zero_samples() {
         let partial = compute_stats(&[12.5], 4);
         assert_eq!(partial.success_count, 1);
         assert!((partial.loss_percent - 75.0).abs() < 0.001);
-        assert_eq!(partial.jitter_ms, Some(0.0));
+        assert_eq!(partial.jitter_ms, None);
         assert_eq!(partial.warm_avg_ms, None);
 
         let empty = compute_stats(&[], 3);

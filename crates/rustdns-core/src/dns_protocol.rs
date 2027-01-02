@@ -526,7 +526,7 @@ pub fn parse_dns_response(
 }
 
 #[allow(deprecated)]
-fn build_tls_client_config(alpn: Option<&[u8]>) -> Result<ClientConfig, DnsProtoError> {
+pub fn build_tls_client_config(alpn: Option<&[u8]>) -> Result<ClientConfig, DnsProtoError> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let provider = Arc::new(rustls::crypto::ring::default_provider());

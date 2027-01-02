@@ -527,6 +527,7 @@ NX /^abc",
             Arc::new(AlertDispatcher::new()),
             None,
             false,
+            &[],
         );
         rt.local = c.attach(&store).unwrap();
         assert!(rt.local.load().is_none());

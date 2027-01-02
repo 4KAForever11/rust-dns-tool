@@ -1,4 +1,4 @@
-# Benchmark Workbench, Safe Apply & Snapshot Rollback / 测速工作台、安全切换与快照回滚
+# Precision Benchmark, Isolated Network Profiles & Safe Rollback / 精准测速、独立网络档案与安全回滚
 
 [English](#-english) · [简体中文](#-简体中文)
 
@@ -6,80 +6,82 @@
 
 ## 🌐 English
 
-- **Real Protocol Benchmarking**: Sends authentic DNS wire queries over **UDP/53, TCP/53, DoH (RFC 8484), DoT (TLS:853), and DoQ (QUIC:853)** across scenario packs (Domestic CN, GitHub/Dev, Steam/Gaming, Streaming, Anti-Pollution), with optional anti-cache random subdomains and real `TCP:443` CDN edge reachability checks.
-- **5-Factor Scoring & 5 Recommendation Modes**: Ranks resolvers on a 0–100 scale combining DNS latency (25%), reachability (30%), CDN quality (25%), jitter (10%), and historical EMA stability (10%) across **Balanced, Gaming, Video, Developer, and Privacy** modes.
-- **Unified Smart Apply (`apply_preset_smart`)**: Writes UDP directly to Windows, registers Windows 11 native DoH templates when supported, and seamlessly bridges DoT / DoQ / TCP through the local `127.0.0.1:53` proxy so applied protocols always match benchmarked ones.
-- **Rust-Owned Safe Apply & Crash Recovery**: Automatically snapshots adapter DNS (including native Win32 `DNS_INTERFACE_SETTINGS3` backup) before switching, runs 3-tier connectivity verification during a 15-second confirmation countdown, and auto-rolls back on failure, timeout, exit, or crash recovery (`safe_apply_pending.json`).
+- **Strictly Isolated Per-Network Profiles (v4.4.0)**: Every distinct network environment (hashed by adapter GUID, Wi-Fi SSID, gateway IP/MAC, DNS suffix, and active System Proxy / TUN status) stores its own benchmark history under `%APPDATA%\RustDNS\network_profiles\<id>.json`. Displays honest active probe egress (`System Default Route` / `System Proxy Active` / `TUN Active`), warns when results are older than 24h, lets you inspect/delete legacy or other saved profiles read-only, and routes late in-flight results back to the starting network so switching networks mid-test never causes cross-network contamination.
+- **5 Benchmark Precision Tiers & Tail Latency Statistics (v4.4.0)**: Choose between **Quick (3 rounds)**, **Standard (10 rounds)**, **Precision (30 rounds, concurrency ≤ 8)**, **Deep (100 rounds, concurrency ≤ 4, cancellable)**, and **Continuous Monitor (`30s / 60s / 3m / 5m`)**. Reports both **Overall Best** and **Lowest Latency**, **P50 / P95 tail latency** (strictly gated on `>= 5` valid samples to prevent misleading small-sample P95s), outlier spike counts, **Recommendation Confidence (`High / Medium / Low`)**, and **multi-IP CDN `TCP:443` verification** (up to 4 resolved IPs concurrently).
+- **5-Factor Scoring & 5 Recommendation Modes**: Ranks resolvers on a 0–100 scale combining DNS latency, reachability, CDN quality, jitter, and historical EMA stability across **Balanced, Gaming, Video, Developer (with per-domain GitHub/npm/Docker reachability checks), and Privacy** modes. Unmeasured CDN fields are never falsely rewarded, and failed probes explicitly penalize score.
+- **Unified Smart Apply & Rust-Owned 15s Safe Apply**: Writes UDP directly to Windows, registers Windows 11 native DoH templates when supported, and bridges DoT/DoQ/TCP via the local `127.0.0.1:53` proxy (with v4.7.0 concurrent DoH bootstrap and `4500ms` multi-domain self-test hardening). Snapshots adapter DNS before switching and auto-rolls back on 3-tier probe failure, 15-second timeout, exit, or crash recovery (`safe_apply_pending.json`).
+
+![RustDNS v4.7.0 Benchmark Workbench — Isolated network profile bar, 5 precision tiers & Top 8 real latency comparison](images/benchmark.png)
 
 ---
 
 ## 🇨🇳 简体中文
 
-## 1. 全协议真实 DNS 测速引擎
+## 1. 五协议真实 DNS 测速引擎
 
-RustDNS 测速**不是简单的 ICMP Ping**，而是使用纯 Rust 异步引擎直接构造并发送真实的 DNS 报文，测量完整的查询解析往返耗时（RTT）：
+RustDNS 测速**不是简单的 ICMP Ping**，而是使用纯 Rust 异步引擎直接构造并发送真实 DNS 报文，测量完整查询往返耗时（RTT）：
 
 | 协议 | 端口 / 方式 | 适用说明 |
 | --- | --- | --- |
-| **UDP** | `53` (RFC 1035 + EDNS0) | 传统低延迟明文解析；收到 `TC=1` 截断标志时自动切 TCP 重试 |
-| **TCP** | `53` | 适合排查 UDP 丢包或长 TXT/HTTPS 记录 |
+| **UDP** | `53` (RFC 1035 + EDNS0) | 传统低延迟明文解析；收到 `TC=1` 截断标志自动切 TCP 重试 |
+| **TCP** | `53` | 排查 UDP 丢包或长 TXT/HTTPS 响应 |
 | **DoH** | `HTTPS` (RFC 8484) | 加密解析防劫持；自动拆分 **首包建连耗时（TCP+TLS）** 与 **HTTP/2 复用稳态耗时** |
-| **DoT** | `853` (RFC 7858 / TLS) | TLS 加密传输，测速与诊断原生支持；系统级应用需配合 [本地代理](Local-Proxy-and-SpeedPick) |
-| **DoQ** | `853` (RFC 9250 / QUIC) | 基于 QUIC 的零队头阻塞加密 DNS；系统级应用需配合 [本地代理](Local-Proxy-and-SpeedPick) |
+| **DoT** | `853` (RFC 7858 / TLS) | TLS 加密传输；点击应用自动桥接 [本地代理](Local-Proxy-and-SpeedPick) |
+| **DoQ** | `853` (RFC 9250 / QUIC) | 基于 QUIC 的零队头阻塞加密 DNS；点击应用自动桥接 [本地代理](Local-Proxy-and-SpeedPick) |
 
 ---
 
-## 2. 场景化测速与防“假快”技巧
+## 2. 网络环境独立测速档案（v4.4.0 新增）
 
-在测速页顶部可按实际使用场景切换测速配置：
+家庭宽带、公司内网、手机热点与开启 TUN/系统代理后的网络环境差异极大。RustDNS v4.4.0 起彻底取消全局混存，改为按网络指纹严格隔离：
 
-### 2.1 内置多场景域名包
-
-- **日常国内 (`cn`)**：面向微信、B 站、百度、电商等国内主流站点 CDN 调度
-- **GitHub 与开发者 (`dev`)**：针对 GitHub、npm、PyPI、Docker Hub 等研发域名
-- **Steam 与游戏 (`gaming`)**：针对 Steam 商店、下载节点与游戏联机平台
-- **流媒体 (`streaming`)**：针对视频与流媒体平台解析节点
-- **防污染探测 (`pollution`)**：检测是否存在内网/保留/典型污染 IP 返回（异常结果会被标注疑似污染警告）
-- **自定义域名 (`custom`)**：输入你关心的任意业务域名（支持中文 IDN 域名）
-
-### 2.2 两个强烈推荐的高阶开关
-
-1. **随机子域防缓存（冷测模式）**
-   - 勾选后会自动附加随机子域前缀发起探测，避免只测到递归服务器本地内存缓存，更真实地反映上游的递归解析能力。
-2. **CDN 调度质量校验（TCP:443 真实建连）**
-   - 很多公共 DNS 虽然回复 DNS 报文只要 3ms，但把你调度到了跨省或海外慢节点。
-   - 开启该选项后，RustDNS 会对解析出来的目标 IP 并发做一次真实的 `TCP:443` 握手测速，并直观展示 **DNS 耗时 + CDN 建连耗时**，帮你挑出“**解析快且调度准**”的真正好 DNS。
+- **独立指纹维度**：网卡 GUID + Wi-Fi SSID + 网关 IP/MAC + DNS 后缀 + 系统代理/TUN 运行态，单独落盘于 `%APPDATA%\RustDNS\network_profiles\<id>.json`。
+- **测速页顶部网络档案条**：
+  - 展示当前网络名称（如 `以太网 (系统代理)`）、诚实的**实际探测出口**（`系统默认路由` / `系统代理活跃（按系统路由探测）` / `TUN 隧道活跃`）、IPv4/IPv6 双栈状态与最近测速时间。
+  - 若当前档案超过 **24 小时** 未更新，会主动提示 **「超过 24 小时 · 建议复测」**。
+  - 右上角下拉框支持**只读浏览或清理**其他已保存网络档案以及旧版本历史数据（`legacy-unscoped`）。
+- **严格防跨网污染**：若测速进行途中切换了 Wi-Fi 或开关了代理，迟到结果仅归档回发起测速时的原网络档案，绝不污染当前新网络；[专注模式 2.0](Platform-Firewall-Links-and-Risk) 的自动选优上游也只采信当前网络 24 小时内的新鲜档案。
 
 ---
 
-## 3. 读懂测速工作台微可视化
+## 3. 五档测速精度、分位数与多 IP CDN 校验（v4.4.0 升级）
 
-- **等宽对齐与悬停冻结**：所有延迟、抖动与可用性数字启用 `tabular-nums` 防跳动；测速进行中或鼠标悬停列表时冻结重排，防止点击某一行时突然跳走。
-- **当前最优 DNS 胶囊**：页面顶部实时钉住当前最快节点，按 `Ctrl + B` 即可一键应用。
-- **区间哑铃图（Min – Avg – Max）**：一条微缩水平线段标示最小到最大波动区间，圆点位置代表平均值——线段越短代表线路越稳、抖动越小。
-- **Top 8–12 交互对比柱状图**：显示协议标签（UDP / DoH / DoT / DoQ），悬停展示详细统计与解析 IP，点击任意柱子可直接定位或应用该预设。
-- **使用中标识**：当前选中网卡正在生效的 DNS 会在列表中以左侧高亮竖条与 **「使用中」** 徽章标记。
+![DNS 测速工作台 v4.7.0：网络独立档案条、五档精度按钮、Top 8 实测延迟柱状图与区间哑铃图](images/benchmark.png)
 
-![DNS 测速工作台：当前最优胶囊、交互对比柱状图与区间哑铃图](images/benchmark.png)
+### 3.1 五档测速精度选择
+
+| 精度档位 | 采样轮数 | 并发与防过载控制 | 适用场景 |
+| --- | --- | --- | --- |
+| **快速 · 3 轮** | 3 轮/节点 | 默认高并发 | 日常快速初筛可用 DNS |
+| **标准 · 10 轮** | 10 轮/节点 | 标准并发，自动解锁 P95 长尾分位 | 推荐默认深度对比 |
+| **精准 · 30 轮** | 30 轮/节点 | 自动限流并发 `≤ 8` 防止路由器/运营商限速 | 排查晚高峰抖动与长尾毛刺 |
+| **深度 · 100 轮** | 100 轮/节点 | 自动限流并发 `≤ 4`，支持随时取消 | 专业压测稳定性与异常峰值 |
+| **持续监测** | 按 `30s / 60s / 3m / 5m` 定时轮询 | 轻量低频采样 | 观察连续数十分钟的线路波动 |
+
+### 3.2 统计诚实度与防“假快”机制
+
+1. **区分「综合最佳」与「最低延迟」**：顶部摘要明确区分 5 维综合评分最高者与纯延迟最低者，避免把高丢包或 CDN 调度极差的“假快 DNS”错推为第一名。
+2. **P50 / P95 长尾分位数门控与异常峰值**：严格限定仅当有效样本 **`≥ 5` 轮** 时才展示 P95（不足 5 轮明确标注「样本不足」），同时统计延迟突发异常峰值次数。
+3. **推荐可信度分级**：结合有效样本轮数、是否勾选多 IP CDN 校验与波动程度，对推荐结果标注 **高可信 / 中可信 / 低可信** 及具体原因。
+4. **多 IP CDN 真实建连校验（`TCP:443`）**：开启后对上游返回的最多 **4 个候选 IP** 并发执行真实 `TCP:443` 握手测试，未检测的 CDN 项不计入权重，探测失败会扣减得分；点击任意行打开右侧详情抽屉即可查看可达 IP 数、中位耗时与逐 IP 明细。
+5. **五档推荐模式联动场景域名包**：
+   - **综合最佳 / 游戏模式 / 视频模式 / 开发模式 / 隐私模式**（隐私模式自动过滤明文 UDP 节点；开发模式采用独立权重并校验 GitHub / npm / Docker 等开发服务分域名可达性）。
+   - 配合 **「防缓存冷测」**（自动附加随机子域前缀），测出上游递归服务器的真实解析能力而非内存缓存。
 
 ---
 
-## 4. Safe Apply 防断网安全切换
+## 4. Safe Apply 防断网安全切换与代理自检加固
 
-在「偏好设置」中默认开启 **Safe Apply 安全确认模式**：
+在「偏好设置」中默认开启 **Safe Apply 安全确认模式**（由 Rust 后端 `SafeApplyManager` 托管，并落盘 `safe_apply_pending.json` 防止崩溃断网）：
 
-1. 点击应用任意 DNS 预设或自定义 DNS 前，RustDNS 自动为当前网卡创建完整快照（记录 IPv4 模式/地址、IPv6 模式/地址、Windows 11 DoH 开关与模板 URL）。
-2. 写入新 DNS 并自动刷新系统缓存。
-3. **立刻触发基准连通性探活**（并发探测多个基准域名），同时页面底部弹出 **15 秒确认倒计时条**：
-   - 若探活全部失败（例如校园网/企业网拦截 443 导致严格 DoH 断网），**自动立即回滚**到切换前快照。
-   - 若探活成功，点击 **「保留当前配置」** 结束确认；若 15 秒内未操作，也会自动回滚确保不会锁死远程桌面或断网。
-
-### Windows 11 DoH 严格加密 vs 允许回退明文
-
-- **允许回退明文（默认推荐）**：注册 DoH 模板时使用 `udpfallback=yes`，当网络临时屏蔽 443 端口时自动降级明文解析不断网。
-- **严格加密**：使用 `udpfallback=no`，强制仅允许加密通信。建议在开启 Safe Apply 的前提下测试启用；如遇断网问题可参考 [FAQ：切换 DoH 后断网怎么办](FAQ-and-Troubleshooting#2-切换-doh-后断网或网页打不开怎么办)。
-
-> 应用纯 IPv4 预设时，如果该网卡之前遗留了静态 IPv6 DNS，RustDNS 会自动将 IPv6 清理回 DHCP，防止 AAAA 记录继续走旧上游造成解析不一致。
+1. **统一智能应用 (`apply_preset_smart`)**：
+   - `UDP` 直写 Windows 网卡 DNS（若此前残留静态 IPv6 DNS 而新预设为纯 IPv4，自动清理 IPv6 回 DHCP 防止 AAAA 走旧上游）。
+   - `DoH` 在 Windows 11 上优先注册系统原生 DoH 模板（支持「允许回退明文 `udpfallback=yes`」或「严格加密 `udpfallback=no`」），Windows 10 自动走本地代理桥接。
+   - `DoT / DoQ / TCP` 自动通过本地 `127.0.0.1:53` 代理桥接或热切换生效，保证实际生效协议与测速结果一致。
+   - **v4.7.0 代理自检与引导加固**：应用 DoH/DoT/DoQ 触发本地代理前，并发预解析 DoH 域名 IP（IPv4 优先，无系统 DNS 依赖且热切换不自环），海外 DoH 主上游自动适配系统代理回退；本地代理自检采用 `4500ms` 并发多域名竞速探活（严格大于 `3000ms` 上游超时），并在失败时直出真实上游报错与协议排障建议，绝不盲改网卡。
+2. **三级连通性校验 + 15 秒倒计时自动回滚**：
+   - 写入新 DNS 并执行合并式静默延迟清缓存（`flush_dns_cache_with_settle`，消除 Windows `Dnscache` 切换过渡期负缓存）后，立刻执行 Tier 1 目标 DNS 直连 + Tier 2 Windows 系统实际解析 + Tier 3 `TCP:443` 建连校验。
+   - 校验通过后进入 **15 秒确认倒计时**（托盘同步提供「保留 / 撤销」）；校验失败、15 秒未确认或程序意外崩溃强杀，系统 100% 自动按绑定快照还原原网卡配置（如原为本地代理则热备保持直至确认后再释放）。
 
 ---
 
@@ -89,46 +91,14 @@ RustDNS 测速**不是简单的 ICMP Ping**，而是使用纯 Rust 异步引擎�
 
 ![自定义 DNS 预设与配置快照 Diff 回滚界面](images/presets.png)
 
-### 5.1 自定义预设 JSON 导入示例
+- **JSON 批量导入导出**：支持自定义 UDP / TCP / DoH / DoT / DoQ 预设批量导入，详情抽屉可完整查看 IPv6 地址、DoH 模板与备注。
+- **快照 Diff 时间线**：每次通过 GUI、托盘、自动规则或 CLI 修改 DNS 前自动保留最近 **30 条**快照（完整记录 IPv4 模式/地址、IPv6 模式/地址与 Windows 11 DoH 状态），以 `变更前 → 变更后` Diff 样式清晰呈现，支持精确还原「IPv4 静态 + IPv6 DHCP」混合模式。
 
-你可以点击 **「导入 JSON」** 批量导入团队或个人维护的 DNS 列表：
+---
 
-```json
-[
-  {
-    "id": "custom-office-dns",
-    "group": "自定义",
-    "name": "公司研发内网 DNS",
-    "primary": "10.10.0.53",
-    "secondary": "223.5.5.5",
-    "ipv6Primary": null,
-    "ipv6Secondary": null,
-    "dohUrl": null,
-    "tlsServerName": null,
-    "protocol": "udp",
-    "note": "优先解析内部 Git 与测试服",
-    "isBuiltin": false,
-    "tags": ["内网", "办公"]
-  },
-  {
-    "id": "custom-nextdns-doq",
-    "group": "自定义",
-    "name": "我的 NextDNS (DoQ)",
-    "primary": "45.90.28.0",
-    "secondary": "45.90.30.0",
-    "ipv6Primary": null,
-    "ipv6Secondary": null,
-    "dohUrl": "https://dns.nextdns.io/abcdef",
-    "tlsServerName": "abcdef.dns.nextdns.io",
-    "protocol": "doq",
-    "note": "个人 NextDNS 配置",
-    "isBuiltin": false,
-    "tags": ["DoQ", "隐私"]
-  }
-]
-```
+## 相关文档
 
-### 5.2 快照 Diff 时间线与一键还原
-
-- 每次通过 GUI、托盘、自动规则或 CLI 修改 DNS 前，系统最多保留最近 **30 条**配置快照（亦支持手动点击「立即备份当前网卡」）。
-- 快照列表以 **变更前后 Diff 样式** 清晰展示（例如 `DHCP → 223.5.5.5, 223.6.6.6`）与相对时间，点击 **「一键回滚」** 可精确还原包含 **IPv4 静态 + IPv6 DHCP 混合模式** 及 **DoH 状态** 在内的完整配置。
+- [一键体检、解析追踪与长期质量分析 2.0](Health-Doctor-and-Insights)
+- [网络故障分析中心、网站诊断 2.0 与脱敏日报](Fault-Center-and-Monitoring)
+- [本地代理、精细化缓存与 Acrylic 本地覆写](Local-Proxy-and-SpeedPick)
+- [常见问题：应用 DNS 提示本地代理自检失败怎么办](FAQ-and-Troubleshooting)

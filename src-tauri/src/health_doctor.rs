@@ -8,7 +8,8 @@
 
 use chrono::Utc;
 use rustdns_core::benchmark::build_doh_http_client_direct;
-use rustdns_core::diagnostics;
+#[path = "site_probe.rs"]
+mod site_probe;
 use rustdns_core::dns_protocol::{is_polluted_or_bogon_ip, query_udp};
 use rustdns_core::models::{ApplyDnsRequest, RecordType};
 use rustdns_core::presets::AppStore;
@@ -99,7 +100,43 @@ pub struct SiteDoctorAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IpProbeDetail {
+    pub ip: String,
+    pub family: String,
+    pub ok: bool,
+    pub ms: f64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TlsCertInfo {
+    pub verified: bool,
+    pub protocol_version: String,
+    pub cipher_suite: String,
+    pub cert_chain_len: usize,
+    pub leaf_subject: Option<String>,
+    pub target_ip: String,
+    pub handshake_ms: f64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathCompareResult {
+    pub path: String,
+    pub label: String,
+    pub ok: bool,
+    pub http_status: Option<u16>,
+    pub ttfb_ms: Option<f64>,
+    pub final_url: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SiteDoctorReport {
+    pub resolvers: Vec<site_probe::Row>,
     pub domain: String,
     pub checked_at: String,
     /// "ok" | "warn" | "error"
@@ -112,6 +149,16 @@ pub struct SiteDoctorReport {
     pub ipv4_reachable: bool,
     pub ipv6_reachable: bool,
     pub http_status: Option<u16>,
+    #[serde(default)]
+    pub ttfb_ms: Option<f64>,
+    #[serde(default)]
+    pub redirects: Vec<String>,
+    #[serde(default)]
+    pub ip_probes: Vec<IpProbeDetail>,
+    #[serde(default)]
+    pub tls_info: Option<TlsCertInfo>,
+    #[serde(default)]
+    pub path_comparison: Vec<PathCompareResult>,
     pub steps: Vec<SiteDoctorStep>,
     pub actions: Vec<SiteDoctorAction>,
 }
@@ -252,7 +299,10 @@ pub async fn run_network_health_check(
             id: "switch_fast_dns".into(),
             title: "安全切换至高速公共 DNS (阿里 223.5.5.5)".into(),
             description: "当前系统 DNS 解析异常，建议切换至稳定公共 DNS".into(),
-            preview: format!("先为「{}」创建配置快照，再切换至 223.5.5.5 / 223.6.6.6（支持一键撤销）", adapter_name),
+            preview: format!(
+                "先为「{}」创建配置快照，再切换至 223.5.5.5 / 223.6.6.6（支持一键撤销）",
+                adapter_name
+            ),
             requires_admin: true,
             reversible: true,
             default_selected: true,
@@ -274,10 +324,16 @@ pub async fn run_network_health_check(
         .and_then(|a| a.ipv4_dns.first())
         .and_then(|s| s.parse::<IpAddr>().ok());
     let speed_ms = if let Some(ip) = probe_dns_ip {
-        query_udp(ip, 53, "www.qq.com", RecordType::A, Duration::from_millis(1800))
-            .await
-            .ok()
-            .map(|(_, ms)| round1(ms))
+        query_udp(
+            ip,
+            53,
+            "www.qq.com",
+            RecordType::A,
+            Duration::from_millis(1800),
+        )
+        .await
+        .ok()
+        .map(|(_, ms)| round1(ms))
     } else {
         Some(dns_ms)
     };
@@ -297,8 +353,14 @@ pub async fn run_network_health_check(
                 fixes.push(HealthFixAction {
                     id: "switch_fast_dns".into(),
                     title: "切换至低延迟公共 DNS (阿里 223.5.5.5)".into(),
-                    description: format!("当前 DNS 响应偏慢 ({:.1} ms)，切换可显著加快网页首包打开", ms),
-                    preview: format!("为「{}」创建快照并切换至 223.5.5.5 / 223.6.6.6（支持撤销）", adapter_name),
+                    description: format!(
+                        "当前 DNS 响应偏慢 ({:.1} ms)，切换可显著加快网页首包打开",
+                        ms
+                    ),
+                    preview: format!(
+                        "为「{}」创建快照并切换至 223.5.5.5 / 223.6.6.6（支持撤销）",
+                        adapter_name
+                    ),
                     requires_admin: true,
                     reversible: true,
                     default_selected: false,
@@ -320,7 +382,10 @@ pub async fn run_network_health_check(
                     id: "switch_fast_dns".into(),
                     title: "切换至高速公共 DNS (阿里 223.5.5.5)".into(),
                     description: "当前 DNS 响应超时或延迟过高".into(),
-                    preview: format!("为「{}」创建快照并切换至 223.5.5.5 / 223.6.6.6", adapter_name),
+                    preview: format!(
+                        "为「{}」创建快照并切换至 223.5.5.5 / 223.6.6.6",
+                        adapter_name
+                    ),
                     requires_admin: true,
                     reversible: true,
                     default_selected: true,
@@ -341,7 +406,11 @@ pub async fn run_network_health_check(
     // 4. IPv6 连通性
     let has_local_v6 = adapter
         .as_ref()
-        .map(|a| a.ipv6_addresses.iter().any(|ip| !ip.to_ascii_lowercase().starts_with("fe80:")))
+        .map(|a| {
+            a.ipv6_addresses
+                .iter()
+                .any(|ip| !ip.to_ascii_lowercase().starts_with("fe80:"))
+        })
         .unwrap_or(false);
     let v6_ok = if let Some(ip6) = resolved_v6 {
         tokio::time::timeout(
@@ -433,9 +502,10 @@ pub async fn run_network_health_check(
 
     // 6. Hosts 文件
     let store_h = store.clone();
-    let hosts_wb = tokio::task::spawn_blocking(move || hosts_manager::get_workbench_state(&store_h))
-        .await
-        .ok();
+    let hosts_wb =
+        tokio::task::spawn_blocking(move || hosts_manager::get_workbench_state(&store_h))
+            .await
+            .ok();
     let conflict_cnt = hosts_wb.as_ref().map(|w| w.conflicts.len()).unwrap_or(0);
     items.push(if conflict_cnt == 0 {
         HealthCheckItem {
@@ -468,7 +538,8 @@ pub async fn run_network_health_check(
             fixes.push(HealthFixAction {
                 id: "sync_proxy_coexistence".into(),
                 title: "同步代理共存策略".into(),
-                description: "检测到系统代理/TUN 已开启，同步暂停受管 Hosts 与激活国内外分流".into(),
+                description: "检测到系统代理/TUN 已开启，同步暂停受管 Hosts 与激活国内外分流"
+                    .into(),
                 preview: "执行 sync_coexistence() 暂停冲突 Hosts 并刷新本地分流状态".into(),
                 requires_admin: true,
                 reversible: true,
@@ -479,10 +550,19 @@ pub async fn run_network_health_check(
             id: "system_proxy".into(),
             name: "系统代理".into(),
             status: if needs_hosts_sync { "warn" } else { "ok" }.into(),
-            status_label: if needs_hosts_sync { "待同步" } else { "正常" }.into(),
+            status_label: if needs_hosts_sync {
+                "待同步"
+            } else {
+                "正常"
+            }
+            .into(),
             summary: format!(
                 "已识别 {} ({})",
-                if coexist.tun_active { "TUN 模式" } else { "系统代理" },
+                if coexist.tun_active {
+                    "TUN 模式"
+                } else {
+                    "系统代理"
+                },
                 coexist.system_proxy.as_deref().unwrap_or("虚拟网卡")
             ),
             detail: Some(coexist.recommended_summary),
@@ -528,9 +608,7 @@ pub async fn run_network_health_check(
             status: "ok".into(),
             status_label: "正常".into(),
             summary: format!("127.0.0.1:{} 运行中", p_status.config.listen_port),
-            detail: p_status
-                .bound_adapter
-                .map(|a| format!("已接管网卡: {}", a)),
+            detail: p_status.bound_adapter.map(|a| format!("已接管网卡: {}", a)),
             latency_ms: None,
         }
     } else if stale_lock.is_some() {
@@ -732,14 +810,24 @@ pub async fn apply_health_fixes(
     }
 }
 
-/// Runs the 7-step Website Unreachable Diagnostic Assistant for a target domain/URL.
+/// Runs the 7-step Website Unreachable Diagnostic Assistant 2.0 for a target domain/URL.
 pub async fn diagnose_website(
     store: &AppStore,
     local_proxy: &Arc<LocalProxyManager>,
     raw_input: &str,
+    adapter: Option<String>,
+    compare_proxy_direct: bool,
 ) -> Result<SiteDoctorReport, String> {
     let domain = normalize_domain_input(raw_input);
-    if domain.is_empty() || !domain.contains('.') {
+    if domain.len() > 253
+        || domain.split('.').any(|l| {
+            l.is_empty()
+                || l.len() > 63
+                || !l
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        })
+    {
         return Err("请输入有效的网站域名，例如 github.com 或 store.steampowered.com".to_string());
     }
 
@@ -750,16 +838,32 @@ pub async fn diagnose_website(
     let t1 = Instant::now();
     let store_h = store.clone();
     let dom_h = domain.clone();
-    let hosts_hit = tokio::task::spawn_blocking(move || {
-        hosts_manager::lookup_hosts_takeover(&store_h, &dom_h)
-    })
-    .await
-    .ok()
-    .flatten();
+    let hosts_hit =
+        tokio::task::spawn_blocking(move || hosts_manager::lookup_hosts_takeover(&store_h, &dom_h))
+            .await
+            .ok()
+            .flatten();
 
-    let proxy_cfg = rustdns_proxy::load_proxy_config(store);
-    let compiled_rules = rustdns_proxy::compile_combined_rule_engine(store, &proxy_cfg);
-    let blocked_by_rule = compiled_rules.is_blocked(&domain);
+    let status = local_proxy.get_status();
+    let bound = adapter
+        .as_ref()
+        .is_some_and(|name| local_proxy.is_bound_to_adapter(name));
+    let blocked_by_rule = bound
+        && !rustdns_proxy::filtering_paused()
+        && rustdns_proxy::compile_combined_rule_engine(store, &status.config).is_blocked(&domain);
+    let overrides = if bound {
+        [false, true]
+            .into_iter()
+            .filter_map(|v6| {
+                local_proxy
+                    .preview_override(&domain, v6, false)
+                    .ok()
+                    .flatten()
+            })
+            .collect::<Vec<_>>()
+    } else {
+        vec![]
+    };
     let s1_ms = round1(t1.elapsed().as_secs_f64() * 1000.0);
 
     steps.push(if blocked_by_rule {
@@ -778,6 +882,15 @@ pub async fn diagnose_website(
             detail: Some("如为误拦截，请在「安防引擎」或「本地代理」中将其加入白名单".into()),
             latency_ms: Some(s1_ms),
         }
+    } else if !overrides.is_empty() {
+        site_probe::step(
+            "hosts_rules",
+            "1. 检查 Hosts 与本地规则",
+            "info",
+            "匹配本地覆写".into(),
+            Some(overrides.join(" / ")),
+            Some(s1_ms),
+        )
     } else if let Some(ref hit) = hosts_hit {
         actions.push(SiteDoctorAction {
             id: "open_hosts".into(),
@@ -805,252 +918,123 @@ pub async fn diagnose_website(
         }
     });
 
-    // Step 2: 对比系统 DNS 和多个上游 (阿里 / 腾讯 / Cloudflare DoH)
-    let t2 = Instant::now();
-    let cmp_results = diagnostics::compare_resolvers(&domain, RecordType::A, None, None, 2200).await;
-    let s2_ms = round1(t2.elapsed().as_secs_f64() * 1000.0);
-
-    let local_res = cmp_results.first();
-    let local_ips: Vec<String> = local_res
-        .map(|r| {
-            r.records
-                .iter()
-                .filter(|rec| rec.record_type == "A" || rec.record_type == "AAAA")
-                .map(|rec| rec.value.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    let upstream_ok_cnt = cmp_results
-        .iter()
-        .skip(1)
-        .filter(|r| r.error.is_none() && !r.records.is_empty())
-        .count();
-    let local_polluted = local_ips.iter().any(|ip| is_polluted_or_bogon_ip(ip));
-    let local_dns_failed = local_ips.is_empty();
-
-    steps.push(if local_polluted {
-        SiteDoctorStep {
-            id: "dns_compare".into(),
-            title: "2. 对比系统 DNS 和多个上游".into(),
-            status: "error".into(),
-            summary: format!("本机 DNS 返回疑似污染/保留 IP ({})", local_ips.join(", ")),
-            detail: Some(format!("加密公共上游可达 {}/{} 组", upstream_ok_cnt, cmp_results.len().saturating_sub(1))),
-            latency_ms: Some(s2_ms),
-        }
-    } else if local_dns_failed && upstream_ok_cnt > 0 {
-        SiteDoctorStep {
-            id: "dns_compare".into(),
-            title: "2. 对比系统 DNS 和多个上游".into(),
-            status: "error".into(),
-            summary: "本机 DNS 解析失败，但公共加密上游解析正常".into(),
-            detail: Some("说明当前网卡 DNS 异常或被干扰，建议切换公共加密 DNS".into()),
-            latency_ms: Some(s2_ms),
-        }
-    } else if local_dns_failed {
-        SiteDoctorStep {
-            id: "dns_compare".into(),
-            title: "2. 对比系统 DNS 和多个上游".into(),
-            status: "error".into(),
-            summary: "本机 DNS 与公共上游均未能解析该域名".into(),
-            detail: Some("请检查域名拼写是否正确，或当前网络是否断开".into()),
-            latency_ms: Some(s2_ms),
-        }
-    } else {
-        SiteDoctorStep {
-            id: "dns_compare".into(),
-            title: "2. 对比系统 DNS 和多个上游".into(),
-            status: "ok".into(),
-            summary: format!("本机 DNS 解析正常（返回 {} 个 IP，公共上游 {}/{} 可达）", local_ips.len(), upstream_ok_cnt, cmp_results.len().saturating_sub(1)),
-            detail: Some(local_ips.iter().take(3).cloned().collect::<Vec<_>>().join(", ")),
-            latency_ms: Some(s2_ms),
-        }
-    });
-
-    // Step 3: 检查 IPv4 与 IPv6 连接
-    let t3 = Instant::now();
-    let mut ipv4_ips: Vec<String> = Vec::new();
-    let mut ipv6_ips: Vec<String> = Vec::new();
-    if let Ok(Ok(addrs)) = tokio::time::timeout(
-        Duration::from_millis(2000),
-        tokio::net::lookup_host((domain.as_str(), 443)),
+    let start = Instant::now();
+    let (resolvers, local) = site_probe::resolve(
+        &domain,
+        adapter,
+        status.running.then_some(status.config.listen_port),
     )
-    .await
-    {
-        for sa in addrs {
-            let s = sa.ip().to_string();
-            match sa.ip() {
-                IpAddr::V4(_) if !ipv4_ips.contains(&s) => ipv4_ips.push(s),
-                IpAddr::V6(_) if !ipv6_ips.contains(&s) => ipv6_ips.push(s),
-                _ => {}
-            }
-        }
-    }
-
-    let v4_probe = async {
-        let Some(ip) = ipv4_ips.first().and_then(|s| s.parse::<IpAddr>().ok()) else {
-            return (false, None);
-        };
-        let t = Instant::now();
-        let ok = tokio::time::timeout(
-            Duration::from_millis(2000),
-            TcpStream::connect(SocketAddr::new(ip, 443)),
-        )
-        .await
-        .map(|r| r.is_ok())
-        .unwrap_or(false);
-        (ok, Some(round1(t.elapsed().as_secs_f64() * 1000.0)))
-    };
-
-    let v6_probe = async {
-        let Some(ip) = ipv6_ips.first().and_then(|s| s.parse::<IpAddr>().ok()) else {
-            return (false, None);
-        };
-        let t = Instant::now();
-        let ok = tokio::time::timeout(
-            Duration::from_millis(2000),
-            TcpStream::connect(SocketAddr::new(ip, 443)),
-        )
-        .await
-        .map(|r| r.is_ok())
-        .unwrap_or(false);
-        (ok, Some(round1(t.elapsed().as_secs_f64() * 1000.0)))
-    };
-
-    let ((ipv4_reachable, v4_ms), (ipv6_reachable, v6_ms)) = tokio::join!(v4_probe, v6_probe);
-    let s3_ms = round1(t3.elapsed().as_secs_f64() * 1000.0);
-
-    let ipv6_broken_while_v4_ok = !ipv6_ips.is_empty() && !ipv6_reachable && ipv4_reachable;
-    steps.push(if ipv6_broken_while_v4_ok {
-        SiteDoctorStep {
-            id: "v4_v6_connect".into(),
-            title: "3. 检查 IPv4 与 IPv6 连接".into(),
-            status: "error".into(),
-            summary: format!(
-                "IPv4 连接正常 ({:.0}ms)，但 IPv6 连接连续超时",
-                v4_ms.unwrap_or(0.0)
-            ),
-            detail: Some(format!(
-                "IPv4: {} | IPv6: {}",
-                ipv4_ips.first().cloned().unwrap_or_default(),
-                ipv6_ips.first().cloned().unwrap_or_default()
-            )),
-            latency_ms: Some(s3_ms),
-        }
-    } else if ipv4_reachable || ipv6_reachable {
-        SiteDoctorStep {
-            id: "v4_v6_connect".into(),
-            title: "3. 检查 IPv4 与 IPv6 连接".into(),
-            status: "ok".into(),
-            summary: format!(
-                "IPv4: {} | IPv6: {}",
-                if ipv4_reachable {
-                    format!("正常 ({:.0}ms)", v4_ms.unwrap_or(0.0))
-                } else if ipv4_ips.is_empty() {
-                    "无记录".into()
-                } else {
-                    "超时".into()
-                },
-                if ipv6_reachable {
-                    format!("正常 ({:.0}ms)", v6_ms.unwrap_or(0.0))
-                } else if ipv6_ips.is_empty() {
-                    "无记录".into()
-                } else {
-                    "超时".into()
-                }
-            ),
-            detail: None,
-            latency_ms: Some(s3_ms),
-        }
-    } else {
-        SiteDoctorStep {
-            id: "v4_v6_connect".into(),
-            title: "3. 检查 IPv4 与 IPv6 连接".into(),
-            status: "error".into(),
-            summary: "IPv4 与 IPv6 均无法连通目标 443 端口".into(),
-            detail: Some("目标站点可能被网络阻断、需要代理或服务器宕机".into()),
-            latency_ms: Some(s3_ms),
-        }
-    });
-
-    // Step 4 & 5: 检查 TCP 与 TLS 握手 + HTTP 响应
-    let t_http = Instant::now();
-    let http_client = build_doh_http_client_direct(3500);
-    let url = format!("https://{}/", domain);
-    let http_res = http_client.head(&url).send().await;
-    let http_ms = round1(t_http.elapsed().as_secs_f64() * 1000.0);
-
-    let (tls_ok, http_status, http_err) = match http_res {
-        Ok(resp) => (true, Some(resp.status().as_u16()), None),
-        Err(e) => (false, None, Some(e.to_string())),
-    };
-
-    steps.push(if tls_ok {
-        SiteDoctorStep {
-            id: "tcp_tls".into(),
-            title: "4. 检查 TCP 与 TLS 握手".into(),
-            status: "ok".into(),
-            summary: format!("HTTPS TLS 握手成功 ({:.0} ms)", http_ms),
-            detail: None,
-            latency_ms: Some(http_ms),
-        }
-    } else {
-        SiteDoctorStep {
-            id: "tcp_tls".into(),
-            title: "4. 检查 TCP 与 TLS 握手".into(),
-            status: "error".into(),
-            summary: "TLS 握手失败或连接被重置".into(),
-            detail: http_err.clone(),
-            latency_ms: Some(http_ms),
-        }
-    });
-
-    steps.push(match http_status {
-        Some(code) if code < 400 => SiteDoctorStep {
-            id: "http_resp".into(),
-            title: "5. 检查 HTTP 响应".into(),
-            status: "ok".into(),
-            summary: format!("HTTP {} 响应正常", code),
-            detail: None,
-            latency_ms: Some(http_ms),
-        },
-        Some(code) => SiteDoctorStep {
-            id: "http_resp".into(),
-            title: "5. 检查 HTTP 响应".into(),
-            status: "warn".into(),
-            summary: format!("站点可达但返回 HTTP {}", code),
-            detail: Some("网络链路本身通畅，该状态码通常由目标网站策略或鉴权返回".into()),
-            latency_ms: Some(http_ms),
-        },
-        None => SiteDoctorStep {
-            id: "http_resp".into(),
-            title: "5. 检查 HTTP 响应".into(),
-            status: "error".into(),
-            summary: "未收到有效 HTTP 响应".into(),
-            detail: http_err,
-            latency_ms: Some(http_ms),
-        },
-    });
-
-    // Step 6: 分析代理与分流状态
+    .await;
+    let (summary, dns_issue) = site_probe::summary(&resolvers, local);
+    let ips: Vec<_> = resolvers
+        .iter()
+        .filter(|r| r.source == site_probe::Source::Windows)
+        .flat_map(|r| r.ips.iter().copied())
+        .collect();
+    let ipv4_ips: Vec<String> = ips
+        .iter()
+        .filter(|i| i.is_ipv4())
+        .map(ToString::to_string)
+        .collect();
+    let ipv6_ips: Vec<String> = ips
+        .iter()
+        .filter(|i| i.is_ipv6())
+        .map(ToString::to_string)
+        .collect();
     let coexist = local_proxy.get_coexist_status();
+    let reserved = !local
+        && hosts_hit.is_none()
+        && overrides.is_empty()
+        && !coexist.tun_active
+        && ips
+            .iter()
+            .any(|ip| is_polluted_or_bogon_ip(&ip.to_string()));
+    steps.push(site_probe::step(
+        "dns_compare",
+        "2. 分来源对比 A 与 AAAA",
+        if dns_issue || reserved { "warn" } else { "ok" },
+        summary.clone(),
+        Some(
+            if local {
+                "内网域名，已跳过公共对照"
+            } else {
+                "网卡 DNS 按所选配置读取，探测出口使用系统路由"
+            }
+            .into(),
+        ),
+        Some(round1(start.elapsed().as_secs_f64() * 1000.)),
+    ));
+    let transport_out = site_probe::transport(&domain, &ips, &mut steps).await;
+    let ipv4_reachable = transport_out.ipv4_reachable;
+    let ipv6_reachable = transport_out.ipv6_reachable;
+    let tls_ok = transport_out.tls_ok;
+    let http_status = transport_out.http_status;
+
+    let path_comparison = if compare_proxy_direct {
+        site_probe::compare_paths(
+            &domain,
+            coexist.system_proxy.as_deref(),
+            coexist.tun_active,
+        )
+        .await
+    } else {
+        vec![]
+    };
+
+    // Step 6: 分析代理与分流状态（含可选直连/代理对比）
     let is_cn = rustdns_core::proxy_router::is_domestic_cn_domain(&domain);
+    let path_note = if !path_comparison.is_empty() {
+        let parts: Vec<String> = path_comparison
+            .iter()
+            .map(|p| {
+                if p.ok {
+                    format!(
+                        "{}: 可达 (HTTP {} · {} ms)",
+                        if p.path == "direct" { "直连" } else { "代理" },
+                        p.http_status.unwrap_or(200),
+                        p.ttfb_ms.unwrap_or(0.0)
+                    )
+                } else {
+                    format!(
+                        "{}: {}",
+                        if p.path == "direct" { "直连" } else { "代理" },
+                        p.error.as_deref().unwrap_or("失败")
+                    )
+                }
+            })
+            .collect();
+        format!(" · 路径对照：{}", parts.join(" / "))
+    } else {
+        String::new()
+    };
+
     steps.push(SiteDoctorStep {
         id: "proxy_split".into(),
         title: "6. 分析代理与分流状态".into(),
         status: "info".into(),
         summary: if coexist.proxy_active {
             format!(
-                "当前处于{}模式 · {} 为{}域名（分流：{}）",
-                if coexist.tun_active { "TUN " } else { "系统代理" },
+                "当前处于{}模式 · {} 为{}域名（分流：{}）{}",
+                if coexist.tun_active {
+                    "TUN "
+                } else {
+                    "系统代理"
+                },
                 domain,
                 if is_cn { "国内直连" } else { "海外" },
-                if coexist.effective_geo_split { "已激活" } else { "未激活" }
+                if coexist.effective_geo_split {
+                    "已激活"
+                } else {
+                    "未激活"
+                },
+                path_note
             )
         } else {
             format!(
-                "当前为直连模式（未开启系统代理）· {} 归类为{}域名",
+                "当前为直连模式（未开启系统代理）· {} 归类为{}域名{}",
                 domain,
-                if is_cn { "国内" } else { "海外" }
+                if is_cn { "国内" } else { "海外" },
+                path_note
             )
         },
         detail: Some(coexist.recommended_summary),
@@ -1058,68 +1042,70 @@ pub async fn diagnose_website(
     });
 
     // Step 7: 生成诊断结论和修复建议
-    let (severity, verdict_title, verdict_detail, suggestion) = if blocked_by_rule {
-        (
-            "error",
-            "发现域名被本地规则拦截",
-            format!("{} 命中了 RustDNS 本地屏蔽规则，因此浏览器无法访问。", domain),
-            "建议将其加入白名单放行后重新测试。",
-        )
-    } else if ipv6_broken_while_v4_ok {
-        actions.push(SiteDoctorAction {
-            id: "fix_dual_stack".into(),
-            label: "一键启用智能双栈优选".into(),
-            description: "自动抑制超时 IPv6 并清理 HTTPS ipv6hint，立即改善打开速度".into(),
-            fix_id: Some("enable_smart_dual_stack".into()),
-            nav_tab: None,
-        });
-        (
-            "error",
-            "发现 IPv6 连接异常",
-            "DNS 解析正常，IPv4 可以正常连接目标网站，但 IPv6 连接连续超时。".to_string(),
-            "建议启用智能双栈优选，并重新测试。",
-        )
-    } else if local_polluted || (local_dns_failed && upstream_ok_cnt > 0) {
-        actions.push(SiteDoctorAction {
-            id: "fix_switch_dns".into(),
-            label: "前往测速页切换加密 DNS".into(),
-            description: "切换到 DoH / DoT / DoQ 加密节点以绕过本机 DNS 污染".into(),
-            fix_id: None,
-            nav_tab: Some("benchmark".into()),
-        });
-        (
-            "error",
-            "发现本机 DNS 解析异常或疑似污染",
-            "本机当前 DNS 未能正确解析目标网站，而加密公共 DNS 可以正常解析。".to_string(),
-            "建议切换至 DoH / DoT / DoQ 加密 DNS 并刷新系统缓存。",
-        )
-    } else if !ipv4_reachable && !ipv6_reachable && !is_cn && !coexist.proxy_active {
-        (
-            "error",
-            "目标海外站点直连不可达",
-            format!("DNS 解析已完成，但直连 {} 的 443 端口超时或被阻断。", domain),
-            "该站点为海外域名且当前未开启代理，请检查网络出口或启用代理共存分流。",
-        )
-    } else if !tls_ok {
+    let (severity, verdict_title, suggestion) = if blocked_by_rule {
         (
             "warn",
-            "TCP 可达但 TLS 握手异常",
-            format!("能够连上 {} 的 IP，但在 HTTPS TLS 握手阶段失败或被重置。", domain),
-            "可能是 SNI 干扰、Hosts 映射过期或代理节点异常，建议检查 Hosts 与代理状态。",
+            "匹配本地过滤规则",
+            "若为误拦截，请检查白名单和应用策略。",
+        )
+    } else if !overrides.is_empty() || hosts_hit.is_some() {
+        (
+            "warn",
+            "检测到本地映射或覆写",
+            "请核对映射和下方实际连接结果。",
+        )
+    } else if dns_issue || ips.is_empty() {
+        (
+            "error",
+            "部分 DNS 路径未解析",
+            "请按来源检查网卡配置、解析器和域名拼写。",
+        )
+    } else if reserved {
+        (
+            "warn",
+            "解析到内网或保留地址",
+            "可能存在内部映射、代理或 DNS 干扰，请核对来源。",
+        )
+    } else if !ipv4_reachable && !ipv6_reachable {
+        (
+            "error",
+            "目标 TCP 443 未连通",
+            "查看各地址的连接结果，检查直连路径、代理设置或使用 WinMTR 排查链路。",
+        )
+    } else if !tls_ok {
+        ("error", "TLS 握手失败", "检查证书、系统时间和中间代理。")
+    } else if http_status.is_none() {
+        (
+            "warn",
+            "TLS 正常，未收到有效 HTTP 响应",
+            "请检查站点响应或浏览器访问结果。",
+        )
+    } else if http_status.is_some_and(|s| s >= 400) {
+        (
+            "warn",
+            "站点可达，HTTP 返回错误状态",
+            "请核对站点权限或 HEAD 请求限制。",
+        )
+    } else if ips.iter().any(|ip| {
+        if ip.is_ipv6() {
+            !ipv6_reachable
+        } else {
+            !ipv4_reachable
+        }
+    }) {
+        (
+            "warn",
+            "部分地址族连接异常",
+            "请核对 TCP 直连结果和双栈设置。",
         )
     } else {
         (
             "ok",
-            "网站链路检测正常",
-            format!(
-                "{} 的 DNS 解析、IPv4/IPv6 连接、TLS 握手与 HTTP 响应（{}）均正常。",
-                domain,
-                http_status.unwrap_or(200)
-            ),
-            "若浏览器仍打不开，建议点击「刷新系统 DNS 缓存」或清理浏览器缓存后重试。",
+            "网站直连检测通过",
+            "如浏览器仍异常，请检查代理、缓存和浏览器设置。",
         )
     };
-
+    let verdict_detail = format!("{} · {}", summary, steps[4].summary);
     actions.push(SiteDoctorAction {
         id: "fix_flush".into(),
         label: "刷新系统 DNS 缓存".into(),
@@ -1127,8 +1113,31 @@ pub async fn diagnose_website(
         fix_id: Some("flush_dns_cache".into()),
         nav_tab: None,
     });
+    if severity != "ok" {
+        actions.push(SiteDoctorAction {
+            id: "open_mtr".into(),
+            label: "前往 WinMTR 追踪路由".into(),
+            description: format!("在无驱动路由追踪工作台定位 {} 的异常跳数", domain),
+            fix_id: None,
+            nav_tab: Some("links".into()),
+        });
+        crate::fault_center::record_event_async(
+            store.clone(),
+            crate::fault_center::NewFaultEvent {
+                category: "doctor".into(),
+                severity: severity.to_string(),
+                title: format!("网站诊断异常：{} · {}", domain, verdict_title),
+                detail: verdict_detail.clone(),
+                domain: Some(domain.clone()),
+                ip: ipv4_ips.first().or_else(|| ipv6_ips.first()).cloned(),
+                latency_ms: transport_out.ttfb_ms,
+                ..Default::default()
+            },
+        );
+    }
 
     Ok(SiteDoctorReport {
+        resolvers,
         domain,
         checked_at: Utc::now().to_rfc3339(),
         severity: severity.to_string(),
@@ -1140,6 +1149,11 @@ pub async fn diagnose_website(
         ipv4_reachable,
         ipv6_reachable,
         http_status,
+        ttfb_ms: transport_out.ttfb_ms,
+        redirects: transport_out.redirects,
+        ip_probes: transport_out.ip_probes,
+        tls_info: transport_out.tls_info,
+        path_comparison,
         steps,
         actions,
     })
@@ -1151,8 +1165,17 @@ mod tests {
 
     #[test]
     fn normalizes_urls_and_domains_cleanly() {
-        assert_eq!(normalize_domain_input("https://GitHub.com/4KAForever11/rust-dns-tool"), "github.com");
-        assert_eq!(normalize_domain_input("http://example.org:8080/test?a=1"), "example.org");
-        assert_eq!(normalize_domain_input("  store.steampowered.com.  "), "store.steampowered.com");
+        assert_eq!(
+            normalize_domain_input("https://GitHub.com/4KAForever11/rust-dns-tool"),
+            "github.com"
+        );
+        assert_eq!(
+            normalize_domain_input("http://example.org:8080/test?a=1"),
+            "example.org"
+        );
+        assert_eq!(
+            normalize_domain_input("  store.steampowered.com.  "),
+            "store.steampowered.com"
+        );
     }
 }

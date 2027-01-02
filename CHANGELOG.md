@@ -1,5 +1,59 @@
 # Changelog / 更新日志
 
+## [v4.7.0] — 2027-01-02
+
+### 🌐 English Summary — Isolated Network Profiles, 5-Tier Precision Benchmark, Smart Quality 2.0, Granular Cache & Filter Audit 2.0, Fault Analysis Center, WinMTR Pro (IPv6), Focus Mode 2.0, WFP Firewall 2.0 & Proxy Self-Test Hardening
+
+This milestone release consolidates all enhancements developed across the v4.3.1 → v4.7.0 engineering track, strictly verified against the 4-gate discipline (**7 on-demand modules**, `< 30 MB` idle RAM, `< 1%` idle CPU, **160 automated tests**, 100k malformed-packet fuzz resilience, and destructive `taskkill /F` recovery).
+
+- **1. Isolated Per-Network Profiles, 5-Tier Precision Benchmarking & Smart Quality Analysis 2.0** (`crates/rustdns-core/src/{benchmark,scoring,presets}.rs`, `insights.rs`, `BenchmarkView.tsx`, `Insights.tsx`):
+  - Strictly isolates benchmark caches by network fingerprint (adapter GUID, Wi-Fi SSID, gateway IP/MAC, DNS suffix, proxy/TUN state) in `%APPDATA%\RustDNS\network_profiles\<id>.json` with honest active egress labels, 24h staleness alerts, read-only browsing of other/legacy profiles, and zero cross-network contamination when switching networks mid-run.
+  - Added **5 benchmark precision tiers** (`Quick 3`, `Standard 10`, `Precision 30`, `Deep 100`, `Continuous Monitor`), **P50 / P95 tail latency** (strictly gated on `>= 5` valid samples), outlier counters, **recommendation confidence (`High / Medium / Low`)**, multi-IP `TCP:443` CDN checks (up to 4 IPs), and Developer-mode per-domain reachability scoring.
+  - Upgraded **Long-Term Smart Quality Analysis 2.0** to **3–10 candidate DNS resolvers**, `24h / 7d / 30d` windows, 4 time-of-day buckets (`00–06`, `06–12`, `12–18`, `18–24`), evening congestion detection, natural-language advice, and guarded auto-failover with recovery switchback.
+- **2. Granular Cache Manager, Log Right-Click Temp Allow & Filter Health Audit 2.0** (`proxy_cache.rs`, `filters.rs`, `trace.rs`, `CacheManager.tsx`, `FilterPanel.tsx`):
+  - Added **Cache Manager** inside Local Proxy: fresh/stale/background-refresh/upstream hit breakdowns, negative-cache (`NXDOMAIN`/empty) filter & purge, per-entry refresh/delete, suffix+qtype batch purge, Top-12 hot domains, 30-domain warm-up, configurable entry/memory budget (`256–32768` entries / `1–64 MB`), and **selective cache invalidation** (unrelated config saves keep healthy cache intact).
+  - Added **right-click temporary domain allowlist** (`5 / 30 / 60 min` global or `30 min` per-app) with live countdown strip, early revoke, and 1-click re-test in Path Trace.
+  - Added **Filter Health Audit 2.0**: per-subscription duplicates, cross-subscription overlaps, actual block contributions, staleness/failure alerts, in-memory **pre-update impact preview** against 18 common sites, **5-version rollback snapshots**, allow/block conflict detection, 0-network 18-site batch tester, and direct **Edit Rule →** jumps from Path Trace.
+- **3. Network Fault Analysis Center, Site Doctor 2.0 & Driverless WinMTR Pro (IPv6)** (`fault_center.rs`, `site_probe.rs`, `mtr.rs`, `FaultCenterView.tsx`, `HealthDoctorView.tsx`, `Links.tsx`):
+  - Added on-demand **Network Fault Timeline** (short-lived SQLite WAL, `0` background threads, `24h / 7d / 30d`, 8 event categories, time-window incident grouping, honest *"Cause unknown / insufficient evidence"* labeling) + **Common Site Monitor & 24h Quality Daily Report (`A+`–`D`)** + **Pre-Export Sensitive Field Preview & Redaction** (CSV / JSON / standalone offline HTML).
+  - Upgraded **Site Doctor 2.0** with multi-source A/AAAA comparison, multi-IP IPv4/IPv6 `TCP:443` reachability (distinguishing missing AAAA vs. unreachable IPv6), independent TLS handshake/cipher/CN/chain depth, HTTP TTFB & redirect chain, optional System Proxy vs. Direct comparison, automatic **Before/After fix re-verification**, and 1-click WinMTR handoff.
+  - Upgraded **Driverless WinMTR Pro** with native Win32 **`Icmp6SendEcho2` IPv6 & IPv4+IPv6 dual-stack tracing**, multi-target switching (2–3 targets), round/duration limits, per-hop latency sparklines, route-change counters, **intermediate-hop ICMP rate-limit detection**, SQLite snapshot diffing, and Markdown/CSV/JSON/HTML export.
+- **4. Focus Mode 2.0 & WFP App Firewall 2.0** (`focus_mode.rs`, `firewall.rs`, `Links.tsx`, `Firewall.tsx`):
+  - **Focus Mode 2.0**: Fixed space-containing process name parsing (`league of legends.exe`); expanded to **6 curated presets** (Steam Gaming, Tencent Gaming, Discord Voice, Tencent Meeting, Zoom Meeting, Live Streaming) + Custom Scene; split live metrics into **4 honest stages** (`Matched → Probed → Selected → Reordered`); added automatic atomic **Session End Reports** (`focus_reports.json`, up to 30 records) and explicit clarification that latency reflects local DNS lookup time.
+  - **WFP App Firewall 2.0**: Added **timed outbound blocks (`5 / 30 / 60 min`) & auto-release on process exit** (on-demand timer thread, `0` idle threads); **read-only rule impact preview** without admin privileges; **app-grouped outbound rules** with real WFP enforcement status, batch enable/disable/delete, and **1-click Undo Last Change**; **per-app network history timeline** honestly distinguishing *Confirmed Rule Hit*, *Confirmed DNS Evidence*, and *Missing DNS Evidence*.
+- **5. Local Proxy Self-Test, DoH Bootstrap & Wildcard Port-53 Bugfixes** (`crates/rustdns-proxy/src/lib.rs`, `crates/rustdns-core/src/benchmark.rs`, `crates/rustdns-win/src/{port_guard,process_info}.rs`, `src-tauri/src/lib.rs`):
+  - Fixed false `"cloudflare.com -> 网络超时"` local proxy self-test failures by raising self-test timeout to `4500ms` (`> 3000ms` upstream timeout), racing `www.baidu.com` / `www.qq.com` / `example.com` concurrently, and surfacing the exact upstream error + protocol-specific hints.
+  - Added concurrent **DoH bootstrap resolution** (IPv4-first with direct UDP fallback and `ArcSwap<reqwest::Client>` hot-swap refresh) and automatic System Proxy fallback for overseas DoH primaries during coexistence.
+  - Fixed `check_port_availability` to detect Windows `0.0.0.0:53` wildcard listeners (ICS `svchost`, Clash, AdGuard) and added a fast self-PID path in `ProcessCache` skipping synchronous `WinVerifyTrust`/icon extraction on self-test packets.
+  - Added bilingual GitHub **Bug Report Issue Form** (`.github/ISSUE_TEMPLATE/bug_report.yml`).
+
+### 🇨🇳 简体中文说明 — 网络环境独立档案、5 档精准测速与长期质量 2.0、缓存与订阅审计 2.0、网络故障分析中心、WinMTR Pro (IPv6)、专注模式 2.0、WFP 进程防火墙 2.0 与代理自检修复
+
+本次正式版完整合入 `v4.3.1` → `v4.7.0` 全阶段演进，严格通过四道工程门槛验收（**7 大模块按需挂载**、空闲后端内存 `< 30 MB` / CPU `< 1%`、**160 项全量自动化测试**、10 万畸形包压测与实机 `taskkill /F` 断网自愈回归）。
+
+- **1. 网络环境独立测速档案、5 档精准测速与长期智能质量分析 2.0**（`benchmark.rs`、`scoring.rs`、`presets.rs`、`insights.rs`、`BenchmarkView.tsx`、`Insights.tsx`）：
+  - 按网卡 GUID、Wi-Fi SSID、网关 IP/MAC、DNS 后缀与代理/TUN 状态严格隔离网络档案（`%APPDATA%\RustDNS\network_profiles\<id>.json`），诚实标注实际探测出口、超 24 小时过期提示、只读浏览历史/旧档案，切换网络绝不跨网污染。
+  - 新增 **5 档测速精度**（快速 3 轮 / 标准 10 轮 / 精准 30 轮 / 深度 100 轮 / 持续监测）、**P50 / P95 长尾分位数**（严格仅在有效样本 `≥ 5` 轮时计算）、异常峰值统计、**推荐可信度分级（高/中/低）**、最多 4 个 IP 并发 CDN 校验与开发模式分域名可达性评分。
+  - **长期智能质量分析 2.0**：支持 **3–10 个候选 DNS**、24 小时 / 7 天 / 30 天多窗口与四时段（凌晨/早晨/白天/晚高峰）分时段健康排名、周期性晚高峰拥堵识别、自然语言建议及带冷却/每日上限/恢复切回保护的安全自动切换。
+- **2. 本地代理精细化缓存管理、日志右键临时放行与规则订阅审计 2.0**（`proxy_cache.rs`、`filters.rs`、`trace.rs`、`CacheManager.tsx`、`FilterPanel.tsx`）：
+  - 新增 **缓存管理**：细分新鲜命中 / 过期宽限 / 后台主动刷新 / 上游查询，支持仅看与清空负缓存（`NXDOMAIN`/空应答）、单条立即刷新/删除、按后缀+记录类型批量清理、热门 Top 12、30 域名一键预热、条数（`256–32768`）与内存预算（`1–64 MB`）上限及 **选择性缓存失效**（改无关配置零清空健康缓存）。
+  - 新增 **日志右键单域名临时放行**（全局 `5 / 30 / 60 分钟` 或仅对该应用 `30 分钟`），支持顶部倒计时条提前撤销与一键跳转解析追踪复测。
+  - 新增 **规则订阅健康审计 2.0**：展示重复规则、跨订阅重叠、实际拦截贡献与过期/失败预警；提供更新前内存试编译 **18 个常用站点影响预览**、**最近 5 版本历史回滚**、黑白名单冲突检测、零网络 18 站批量测试及解析追踪 **「前往编辑 →」** 一键直达规则源。
+- **3. 网络故障分析中心、网站诊断 2.0 与无驱动 WinMTR Pro (IPv6)**（`fault_center.rs`、`site_probe.rs`、`mtr.rs`、`FaultCenterView.tsx`、`HealthDoctorView.tsx`、`Links.tsx`）：
+  - 新增按需挂载的 **网络故障时间轴**（短连接 SQLite WAL、0 常驻线程、`24h / 7d / 30d`、8 大事件分类、时间窗故障归并、证据不足诚实标注「原因未知 / 现有证据无法进一步区分」）、**常用网站质量监测与 24h 质量日报（A+~D）** 以及 **导出前敏感字段扫描与勾选脱敏**（CSV / JSON / 离线 HTML）。
+  - 升级 **网站打不开诊断助手 2.0**：独立拆分多源 A/AAAA 对照、多地址 IPv4/IPv6 `TCP:443` 探测（严格区分无 AAAA 与 IPv6 不通）、独立 TLS 握手/证书 CN/链长、HTTP 首字节 TTFB 与重定向链、可选系统代理 vs 直连对比、修复前后自动复测对比与一键跳转 WinMTR。
+  - 升级 **无驱动 WinMTR Pro**：原生 Win32 **`Icmp6SendEcho2` 支持 IPv6 与双栈对比**、2–3 目标并发切换、轮次/时长上限、每跳延迟趋势迷你折线图、路由跳变计数、**中间节点 ICMP 应答限速智能提示**、SQLite 快照历史对比与 Markdown / CSV / JSON / 离线 HTML 导出。
+- **4. 专注模式 2.0 与 WFP 进程防火墙 2.0**（`focus_mode.rs`、`firewall.rs`、`Links.tsx`、`Firewall.tsx`）：
+  - **专注模式 2.0**：修复含空格进程名（如 `league of legends.exe`）被误拆分报错；升级为 **6 大一键预设场景**（Steam 游戏、腾讯游戏、Discord 语音、腾讯会议、Zoom 会议、直播推流）+ 自定义场景；实时统计拆分为 **4 个诚实阶段**（域名匹配 → 发起探测 → 成功优选 → 改变 IP 顺序）；退出或停止自动原子保存 **专注结束报告**（`focus_reports.json`，最多 30 条）。
+  - **WFP 进程防火墙 2.0**：新增 **临时禁网 `5 / 30 / 60 分钟` 与进程退出自动解除**（按需轻计时线程，无规则时 0 线程）；普通权限支持 **只读规则影响预览**；出站规则 **按应用分组展示真实 WFP 生效状态**，支持 **批量启用/停用/删除** 与 **一键撤销最近修改**；新增 **应用联网历史时间轴** 并诚实区分「已确认规则命中」「DNS 证据已确认」与「缺少 DNS 证据」。
+- **5. 专项修复「应用 DNS → 本地代理自检失败（cloudflare.com -> 网络超时）」**（`rustdns-proxy`、`rustdns-core`、`rustdns-win`、`src-tauri`）：
+  - 自检客户端超时由 `2500ms` 提升至 `4500ms`（严格大于 `3000ms` 上游超时），改为并发探测 `www.baidu.com` / `www.qq.com` / `example.com`，并在失败时直接展示真实上游报错与按协议分类的排障建议。
+  - 新增 DoH 并发预引导与热切换 `ArcSwap` 防 `127.0.0.1` 自环，海外 DoH 主上游在系统代理共存下支持自动走代理回退。
+  - 修正 53 端口检测漏报 Windows `0.0.0.0:53` 通配符监听（ICS / Clash / AdGuard）的盲区，并为本进程 PID 增加快速通道避免自检首包被同步 `WinVerifyTrust` 阻塞。
+  - 仓库新增中英双语 **软件使用 Bug 反馈模板**（`.github/ISSUE_TEMPLATE/bug_report.yml`）。
+
+---
+
 ## [v4.3.0] — 2027-01-01
 
 ### 🌐 English Summary — Acrylic Local Rules, Independent `rustdns-wfp` & `rustdns-netdiag` Crates, Game/Meeting Focus Mode, 6s Startup Auto-Update Modal & Stable/Beta Channels

@@ -19,6 +19,7 @@ dirs.workspace = true
 idna.workspace = true
 regex-lite.workspace = true
 arc-swap.workspace = true
+sha2.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
 tokio-rustls.workspace = true

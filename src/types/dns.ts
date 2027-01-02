@@ -37,6 +37,13 @@ export interface DnsPreset {
   tags: string[];
 }
 
+export type PrecisionMode =
+  | "fast"
+  | "standard"
+  | "precise"
+  | "deep"
+  | "continuous";
+
 export interface BenchmarkConfig {
   testDomain: string;
   scenario: BenchmarkScenario;
@@ -46,6 +53,15 @@ export interface BenchmarkConfig {
   timeoutMs: number;
   concurrency: number;
   queryType: RecordType;
+  precisionMode?: PrecisionMode;
+  continuousIntervalSecs?: number;
+}
+
+export interface DomainProbeStat {
+  domain: string;
+  okCount: number;
+  totalCount: number;
+  avgMs: number | null;
 }
 
 export interface BenchmarkResult {
@@ -56,9 +72,14 @@ export interface BenchmarkResult {
   minMs: number | null;
   maxMs: number | null;
   jitterMs: number | null;
+  p50Ms?: number | null;
+  p95Ms?: number | null;
+  outlierCount?: number;
   firstMs?: number | null;
   warmAvgMs?: number | null;
+  cdnProbes?: { ip: string; ms: number | null; error: string | null }[];
   cdnTcpMs?: number | null;
+  domainProbes?: DomainProbeStat[];
   suspectedPollution?: boolean;
   successCount: number;
   totalCount: number;
@@ -67,6 +88,11 @@ export interface BenchmarkResult {
   rcode: string | null;
   error: string | null;
   testedAt: string;
+  networkProfileId?: string | null;
+  routeLabel?: string | null;
+  scenario?: string | null;
+  queryType?: RecordType | null;
+  precisionMode?: string | null;
 }
 
 export interface BenchmarkProgressEvent {
@@ -100,6 +126,55 @@ export interface PresetScore {
   disqualifyReason: string | null;
   breakdown: PresetScoreBreakdown;
   summary: string;
+  confidence?: "high" | "medium" | "low" | string;
+  confidenceLabel?: string;
+  confidenceReason?: string;
+  sampleCount?: number;
+}
+
+export interface NetworkBenchmarkProfile {
+  profileId: string;
+  label: string;
+  adapterName: string;
+  adapterGuid: string;
+  wifiSsid: string | null;
+  gatewayIp: string | null;
+  proxyState: string;
+  routeLabel: string;
+  ipv4Available: boolean;
+  ipv6Available: boolean;
+  lastBenchmarkedAt: string | null;
+  scenario: string | null;
+  queryType: RecordType | null;
+  precisionMode: string | null;
+  configHash: string | null;
+  stale: boolean;
+  isLegacy: boolean;
+  bestPresetId: string | null;
+  bestPresetName: string | null;
+  bestAvgMs: number | null;
+  bestScore: number | null;
+  results: Record<string, BenchmarkResult>;
+  stability: Record<string, PresetStabilityRecord>;
+}
+
+export interface NetworkProfileSummary {
+  profileId: string;
+  label: string;
+  adapterName: string;
+  wifiSsid: string | null;
+  proxyState: string;
+  routeLabel: string;
+  ipv4Available: boolean;
+  ipv6Available: boolean;
+  lastBenchmarkedAt: string | null;
+  stale: boolean;
+  isLegacy: boolean;
+  testedCount: number;
+  bestPresetId: string | null;
+  bestPresetName: string | null;
+  bestAvgMs: number | null;
+  bestScore: number | null;
 }
 
 export interface ConnectivityProbeItem {
@@ -643,6 +718,9 @@ export interface LocalProxyConfig {
   hedgedDelayMs: number;
   cacheEnabled: boolean;
   staleGraceSecs: number;
+  cacheMaxEntries?: number;
+  cacheMaxMemoryKb?: number;
+  cacheWarmupDomains?: string[];
   enableHostsOverride: boolean;
   enableIntranetDhcpFallback: boolean;
   enableGeoSplit: boolean;
@@ -701,6 +779,119 @@ export interface ProxyStats {
   httpsRewritten?: number;
   threatsBlocked?: number;
   qpsThrottled?: number;
+  bgRefreshes?: number;
+  upstreamQueries?: number;
+}
+
+export interface CacheEntryView {
+  domain: string;
+  qtype: number;
+  qtypeName: string;
+  rcodeName: string;
+  answers: string[];
+  upstreamLabel: string;
+  originalTtl: number;
+  remainingTtl: number;
+  hitCount: number;
+  isNegative: boolean;
+  isStale: boolean;
+  approxBytes: number;
+}
+
+export interface HotDomainEntry {
+  domain: string;
+  qtypeName: string;
+  hitCount: number;
+  remainingTtl: number;
+  isNegative: boolean;
+}
+
+export interface CacheManagerSnapshot {
+  running: boolean;
+  totalEntries: number;
+  negativeEntries: number;
+  staleEntries: number;
+  estimatedBytes: number;
+  maxEntries: number;
+  maxMemoryBytes: number;
+  freshHits: number;
+  staleHits: number;
+  bgRefreshes: number;
+  upstreamQueries: number;
+  hitRatePercent: number;
+  hotDomains: HotDomainEntry[];
+  entries: CacheEntryView[];
+  warmupDomains: string[];
+}
+
+export interface TempAllowEntry {
+  id: string;
+  domain: string;
+  processKey: string | null;
+  processName: string | null;
+  createdAt: number;
+  expiresAt: number;
+  remainingSecs: number;
+  durationMins: number;
+}
+
+export interface SubscriptionVersionInfo {
+  versionId: string;
+  savedAt: string;
+  ruleCount: number;
+  sizeBytes: number;
+}
+
+export interface SubscriptionAuditItem {
+  subId: string;
+  name: string;
+  enabled: boolean;
+  ruleCount: number;
+  duplicateCount: number;
+  overlapCount: number;
+  hitCount: number;
+  staleWarning: string | null;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  versions: SubscriptionVersionInfo[];
+}
+
+export interface RuleConflictItem {
+  domain: string;
+  blockSource: string;
+  allowSource: string;
+  effective: string;
+}
+
+export interface SubscriptionAuditReport {
+  subscriptions: SubscriptionAuditItem[];
+  conflicts: RuleConflictItem[];
+  totalDuplicates: number;
+  totalOverlaps: number;
+  sampledBlockedQueries: number;
+}
+
+export interface SubscriptionUpdatePreview {
+  subId: string;
+  name: string;
+  added: number;
+  removed: number;
+  newRuleCount: number;
+  newlyBlockedCommonSites: string[];
+  newlyAllowedCommonSites: string[];
+  sampleAdded: string[];
+  sampleRemoved: string[];
+}
+
+export interface BatchSiteTestRow {
+  domain: string;
+  blocked: boolean;
+  stage: string;
+  action: string;
+  source: string;
+  jumpTab: string | null;
+  jumpSubTab: string | null;
+  ms: number;
 }
 
 // ── v3.0 ETW Process Attribution & App Networking Profiles ──
@@ -779,7 +970,37 @@ export interface SiteDoctorAction {
   navTab: string | null;
 }
 
+export interface IpProbeDetail {
+  ip: string;
+  family: "IPv4" | "IPv6" | string;
+  ok: boolean;
+  ms: number;
+  error: string | null;
+}
+
+export interface TlsCertInfo {
+  verified: boolean;
+  protocolVersion: string;
+  cipherSuite: string;
+  certChainLen: number;
+  leafSubject: string | null;
+  targetIp: string;
+  handshakeMs: number;
+  error: string | null;
+}
+
+export interface PathCompareResult {
+  path: "direct" | "system_proxy" | string;
+  label: string;
+  ok: boolean;
+  httpStatus: number | null;
+  ttfbMs: number | null;
+  finalUrl: string | null;
+  error: string | null;
+}
+
 export interface SiteDoctorReport {
+  resolvers?: {source:"Windows"|"Adapter"|"Proxy"|"Public";server:string;protocol:string;family:string;ips:string[];error:string|null;ms:number|null}[];
   domain: string;
   checkedAt: string;
   severity: "ok" | "warn" | "error" | string;
@@ -791,8 +1012,199 @@ export interface SiteDoctorReport {
   ipv4Reachable: boolean;
   ipv6Reachable: boolean;
   httpStatus: number | null;
+  ttfbMs?: number | null;
+  redirects?: string[];
+  ipProbes?: IpProbeDetail[];
+  tlsInfo?: TlsCertInfo | null;
+  pathComparison?: PathCompareResult[];
   steps: SiteDoctorStep[];
   actions: SiteDoctorAction[];
+}
+
+// ── v4.6.0 Network Fault Analysis Center, Site Monitor, Daily Report & WinMTR Pro ──
+
+export interface FaultEvent {
+  id: number;
+  ts: number;
+  timestamp: string;
+  category: "dns" | "adapter" | "proxy" | "gateway" | "fix" | "recovery" | "monitor" | "doctor" | string;
+  severity: "ok" | "info" | "warn" | "error" | string;
+  title: string;
+  detail: string;
+  adapterName: string | null;
+  domain: string | null;
+  ip: string | null;
+  ssid: string | null;
+  processPath: string | null;
+  latencyMs: number | null;
+}
+
+export interface FaultEpisodeSummary {
+  id: string;
+  startedAt: string;
+  endedAt: string;
+  durationSecs: number;
+  recovered: boolean;
+  confidence: "high" | "medium" | "low" | string;
+  confidenceLabel: string;
+  probableCause: string;
+  narrative: string;
+  eventCount: number;
+  categories: string[];
+}
+
+export interface FaultTimelineResponse {
+  hours: number;
+  events: FaultEvent[];
+  episodes: FaultEpisodeSummary[];
+  totalOutageSecs: number;
+  errorCount: number;
+  warnCount: number;
+  summary: string;
+}
+
+export interface SiteMonitorTarget {
+  id: string;
+  name: string;
+  domain: string;
+  enabled: boolean;
+}
+
+export interface SiteMonitorSample {
+  id: number;
+  ts: number;
+  timestamp: string;
+  targetId: string;
+  name: string;
+  domain: string;
+  dnsMs: number | null;
+  ttfbMs: number | null;
+  httpStatus: number | null;
+  ok: boolean;
+  resolvedIp: string | null;
+  error: string | null;
+}
+
+export interface SiteAvailabilitySummary {
+  targetId: string;
+  name: string;
+  domain: string;
+  totalChecks: number;
+  okChecks: number;
+  availabilityPct: number;
+  avgDnsMs: number | null;
+  avgTtfbMs: number | null;
+  lastStatus: number | null;
+  lastOk: boolean | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface DailyQualityReport {
+  generatedAt: string;
+  hours: number;
+  grade: string;
+  headline: string;
+  adapterSummary: string;
+  proxyRunning: boolean;
+  totalQueries: number;
+  cacheHitRatePct: number;
+  blockRatePct: number;
+  avgDnsLatencyMs: number;
+  episodeCount: number;
+  recoveredEpisodes: number;
+  totalOutageSecs: number;
+  errorEvents: number;
+  warnEvents: number;
+  siteAvailabilityPct: number | null;
+  siteSummaries: SiteAvailabilitySummary[];
+  recentEpisodes: FaultEpisodeSummary[];
+}
+
+export interface RedactionOptions {
+  maskDomains: boolean;
+  maskIps: boolean;
+  maskSsids: boolean;
+  maskPaths: boolean;
+  hours: number;
+  includeTimeline: boolean;
+  includeSiteMonitor: boolean;
+  includeMtrHistory: boolean;
+}
+
+export interface SensitiveFieldPreview {
+  domains: string[];
+  ips: string[];
+  ssids: string[];
+  paths: string[];
+  eventCount: number;
+  monitorSampleCount: number;
+  mtrSnapshotCount: number;
+}
+
+export interface ExportedDiagnosticReport {
+  format: string;
+  filename: string;
+  content: string;
+  savedPath: string;
+  redactedDomains: number;
+  redactedIps: number;
+  redactedSsids: number;
+  redactedPaths: number;
+}
+
+export interface DualEchoReply {
+  ttl: number;
+  ip: string | null;
+  family: "ipv4" | "ipv6" | string;
+  ms: number | null;
+  status: number;
+  org: string;
+  asn: number | null;
+  country: string | null;
+}
+
+export interface MtrHopSnapshot {
+  ttl: number;
+  ip: string | null;
+  org: string;
+  sent: number;
+  received: number;
+  lossPercent: number;
+  avgMs: number | null;
+  minMs: number | null;
+  maxMs: number | null;
+  jitterMs: number | null;
+  reachedDestination: boolean;
+  routeChanges: number;
+}
+
+export interface MtrAnalysis {
+  verdict: "healthy" | "rate_limit_only" | "latency_jump" | "real_loss" | "incomplete" | string;
+  summary: string;
+  hasIcmpRateLimitHint: boolean;
+  icmpRateLimitedHops: number[];
+  realDestLoss: boolean;
+  destLossPercent: number | null;
+  onsetLossHop: number | null;
+  biggestJumpHop: number | null;
+  biggestJumpMs: number | null;
+  routeChangedHops: number[];
+  hints: string[];
+}
+
+export interface MtrHistorySnapshot {
+  id: string;
+  ts: number;
+  timestamp: string;
+  host: string;
+  resolvedIp: string;
+  family: "ipv4" | "ipv6" | string;
+  rounds: number;
+  verdict: string;
+  summary: string;
+  hops: MtrHopSnapshot[];
+  analysis: MtrAnalysis | null;
 }
 
 export interface AppDomainStat {

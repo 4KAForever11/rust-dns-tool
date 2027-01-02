@@ -9,16 +9,43 @@ pub struct Boost {
     pub deferred: Vec<String>,
     pub upstream: Option<String>,
 }
+/// Detailed 4-stage Focus Mode telemetry counters (separating rule match from actual IP speed-pick).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BoostCounters {
+    /// Stage 1: Queries matching Focus accelerated domains.
+    pub matched_hits: u64,
+    /// Stage 2: Queries that actually initiated IP latency probing.
+    pub probe_started_hits: u64,
+    /// Stage 3: Queries where a valid fastest-IP pick result was obtained.
+    pub pick_succeeded_hits: u64,
+    /// Stage 4: Queries where the returned IP order was actually changed.
+    pub order_changed_hits: u64,
+    pub suppressed_hits: u64,
+    pub deferred_hits: u64,
+    pub dns_latency_samples: u64,
+    pub focus_dns_avg_ms: Option<f64>,
+}
+
 static BOOST: arc_swap::ArcSwapOption<Boost> = arc_swap::ArcSwapOption::const_empty();
 static BOOST_ACCEL_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_PROBE_STARTED_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_PICK_SUCCEEDED_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_ORDER_CHANGED_HITS: AtomicU64 = AtomicU64::new(0);
 static BOOST_SUPPRESSED_HITS: AtomicU64 = AtomicU64::new(0);
 static BOOST_DEFERRED_HITS: AtomicU64 = AtomicU64::new(0);
+static BOOST_DNS_LATENCY_US_SUM: AtomicU64 = AtomicU64::new(0);
+static BOOST_DNS_LATENCY_SAMPLES: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_boost(config: Option<Boost>) {
     if config.is_none() || BOOST.load().is_none() {
         BOOST_ACCEL_HITS.store(0, Ordering::Relaxed);
+        BOOST_PROBE_STARTED_HITS.store(0, Ordering::Relaxed);
+        BOOST_PICK_SUCCEEDED_HITS.store(0, Ordering::Relaxed);
+        BOOST_ORDER_CHANGED_HITS.store(0, Ordering::Relaxed);
         BOOST_SUPPRESSED_HITS.store(0, Ordering::Relaxed);
         BOOST_DEFERRED_HITS.store(0, Ordering::Relaxed);
+        BOOST_DNS_LATENCY_US_SUM.store(0, Ordering::Relaxed);
+        BOOST_DNS_LATENCY_SAMPLES.store(0, Ordering::Relaxed);
     }
     BOOST.store(config.map(Arc::new));
 }
@@ -33,6 +60,67 @@ pub fn boost_counters() -> (u64, u64, u64) {
         BOOST_SUPPRESSED_HITS.load(Ordering::Relaxed),
         BOOST_DEFERRED_HITS.load(Ordering::Relaxed),
     )
+}
+
+pub fn boost_counters_detailed() -> BoostCounters {
+    let samples = BOOST_DNS_LATENCY_SAMPLES.load(Ordering::Relaxed);
+    let focus_dns_avg_ms = if samples > 0 {
+        let avg_ms =
+            (BOOST_DNS_LATENCY_US_SUM.load(Ordering::Relaxed) as f64 / samples as f64) / 1000.0;
+        Some((avg_ms * 10.0).round() / 10.0)
+    } else {
+        None
+    };
+    BoostCounters {
+        matched_hits: BOOST_ACCEL_HITS.load(Ordering::Relaxed),
+        probe_started_hits: BOOST_PROBE_STARTED_HITS.load(Ordering::Relaxed),
+        pick_succeeded_hits: BOOST_PICK_SUCCEEDED_HITS.load(Ordering::Relaxed),
+        order_changed_hits: BOOST_ORDER_CHANGED_HITS.load(Ordering::Relaxed),
+        suppressed_hits: BOOST_SUPPRESSED_HITS.load(Ordering::Relaxed),
+        deferred_hits: BOOST_DEFERRED_HITS.load(Ordering::Relaxed),
+        dns_latency_samples: samples,
+        focus_dns_avg_ms,
+    }
+}
+
+/// Records real 4-stage Focus speed-pick outcomes independently from domain match hits.
+pub fn record_boost_stage_event(
+    matched: bool,
+    probe_started: bool,
+    pick_succeeded: bool,
+    order_changed: bool,
+) {
+    if matched {
+        BOOST_ACCEL_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+    if probe_started {
+        BOOST_PROBE_STARTED_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+    if pick_succeeded {
+        BOOST_PICK_SUCCEEDED_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+    if order_changed {
+        BOOST_ORDER_CHANGED_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Records observed DNS resolution latency (in microseconds) for Focus queries.
+pub fn record_boost_dns_latency_us(us: u64) {
+    BOOST_DNS_LATENCY_US_SUM.fetch_add(us, Ordering::Relaxed);
+    BOOST_DNS_LATENCY_SAMPLES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Returns true only when IP speed-picking actually reordered the returned answer prefix.
+pub fn did_ip_order_change(
+    original: &[IpAddr],
+    reordered: &[IpAddr],
+    max_keep: Option<usize>,
+) -> bool {
+    let k = max_keep
+        .unwrap_or(reordered.len())
+        .min(original.len())
+        .min(reordered.len());
+    k > 0 && reordered[..k] != original[..k]
 }
 
 impl Boost {
@@ -86,17 +174,21 @@ use router::{
     ResolvedUpstream, RouteDecision,
 };
 use rule_engine::{CompiledRuleEngine, LiveRuleEngine};
-use rustdns_core::benchmark::{build_doh_http_client_direct, build_doh_http_client_with_proxy};
+use rustdns_core::benchmark::{
+    build_doh_http_client_with_proxy, build_doh_http_client_with_resolves,
+};
 use rustdns_core::dns_protocol::query_udp;
-mod filters;
+pub mod filters;
+pub fn filtering_paused()->bool {filters::paused()}
 const FILTER_BLOCK_LABEL: &str = "规则引擎拦截";
 use rustdns_core::models::{
     AlertDispatchRecord, AntiLeakStatus, AppDomainStat, AppProcessPolicy, AppProcessSummary,
-    AppTimelineEvent, ApplyDnsRequest, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol,
-    DnsSnapshot, EtwTelemetry, HistoryQueryFilter, HourlyMetricPoint, LocalProxyConfig,
-    LocalProxyStatus, OperationOutcome, PortCheckResult, ProcessProfile, ProxyActiveLock,
-    ProxyCoexistStatus, ProxyQueryLogEntry, ProxyStats, RecordType, RuleEngineStats, SecurityEvent,
-    SpeedPickMode, TelemetryDbStats, TelemetryPrivacyConfig, UpstreamHealthSummary,
+    AppTimelineEvent, ApplyDnsRequest, CacheEntryView, CacheManagerSnapshot, DnsBypassFinding,
+    DnsMode, DnsPreset, DnsProtocol, DnsSnapshot, EtwTelemetry, HistoryQueryFilter,
+    HourlyMetricPoint, LocalProxyConfig, LocalProxyStatus, OperationOutcome, PortCheckResult,
+    ProcessProfile, ProxyActiveLock, ProxyCoexistStatus, ProxyQueryLogEntry, ProxyStats,
+    RecordType, RuleEngineStats, SecurityEvent, SpeedPickMode, TelemetryDbStats,
+    TelemetryPrivacyConfig, UpstreamHealthSummary,
 };
 use rustdns_core::presets::AppStore;
 use rustdns_win::{hosts_manager, windows_net};
@@ -350,8 +442,9 @@ struct LiveRuntime {
     hot: Arc<ArcSwap<ProxyHotSnapshot>>,
     dhcp_upstream: Mutex<Option<ResolvedUpstream>>,
     hosts_text_cache: Mutex<(String, Instant)>,
-    http_client: reqwest::Client,
+    http_client: arc_swap::ArcSwap<reqwest::Client>,
     proxy_http_cache: Mutex<(Option<String>, Option<reqwest::Client>)>,
+    last_upstream_error: Mutex<Option<String>>,
     cache: Mutex<OptimisticDnsCache>,
     logs: Mutex<VecDeque<ProxyQueryLogEntry>>,
     pending_batch: Mutex<Vec<ProxyQueryLogEntry>>,
@@ -383,6 +476,8 @@ struct LiveRuntime {
     https_rewritten: AtomicU64,
     threats_blocked: AtomicU64,
     qps_throttled: AtomicU64,
+    bg_refreshes: AtomicU64,
+    upstream_queries: AtomicU64,
     latency_sum_x10: AtomicU64,
 }
 
@@ -395,6 +490,7 @@ impl LiveRuntime {
         alerts: Arc<AlertDispatcher>,
         native_notify: Option<NativeNotifyCallback>,
         enable_db_writer: bool,
+        doh_resolves: &[(String, Vec<SocketAddr>)],
     ) -> Self {
         let presets = store.list_all_presets();
         let policies = load_app_policies(&store);
@@ -406,7 +502,14 @@ impl LiveRuntime {
         let hot_snap = build_hot_snapshot(config, presets, coexist_initial);
         let hot_arc = Arc::new(ArcSwap::new(hot_snap));
         let mut initial_cache = OptimisticDnsCache::new();
-        initial_cache.switch_namespace(hot_arc.load().cache_namespace);
+        {
+            let h = hot_arc.load();
+            initial_cache.set_budget(
+                h.config.cache_max_entries,
+                h.config.cache_max_memory_kb.saturating_mul(1024),
+            );
+            initial_cache.switch_namespace(h.cache_namespace);
+        }
 
         let db_tx = if enable_db_writer {
             let sp_ref = Arc::clone(&speed_pick);
@@ -426,8 +529,12 @@ impl LiveRuntime {
             dhcp_upstream: Mutex::new(dhcp_up),
             local: Arc::new(arc_swap::ArcSwapOption::empty()),
             hosts_text_cache: Mutex::new((hosts_raw, Instant::now())),
-            http_client: build_doh_http_client_direct(3000),
+            http_client: arc_swap::ArcSwap::from_pointee(build_doh_http_client_with_resolves(
+                3000,
+                doh_resolves,
+            )),
             proxy_http_cache: Mutex::new((None, None)),
+            last_upstream_error: Mutex::new(None),
             cache: Mutex::new(initial_cache),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             pending_batch: Mutex::new(Vec::with_capacity(64)),
@@ -459,6 +566,8 @@ impl LiveRuntime {
             https_rewritten: AtomicU64::new(0),
             threats_blocked: AtomicU64::new(0),
             qps_throttled: AtomicU64::new(0),
+            bg_refreshes: AtomicU64::new(0),
+            upstream_queries: AtomicU64::new(0),
             latency_sum_x10: AtomicU64::new(0),
         }
     }
@@ -946,6 +1055,8 @@ impl LiveRuntime {
             https_rewritten: self.https_rewritten.load(Ordering::Relaxed),
             threats_blocked: self.threats_blocked.load(Ordering::Relaxed),
             qps_throttled: self.qps_throttled.load(Ordering::Relaxed),
+            bg_refreshes: self.bg_refreshes.load(Ordering::Relaxed),
+            upstream_queries: self.upstream_queries.load(Ordering::Relaxed),
         }
     }
 
@@ -1165,14 +1276,19 @@ impl LiveRuntime {
             }
         }
 
-        // ── Stage 1: 100k+ Reversed-Label Trie Rule Engine (ArcSwap) & Hosts Override (< 0.05ms) ──
+        // ── Stage 1: 100k+ Reversed-Label Trie Rule Engine (ArcSwap) & Temporary Allowlist (< 0.05ms) ──
         trace::mark("域名过滤");
-        let threat = allow_block && !filters::paused() && attr.as_ref().is_some_and(|a| {
+        let temp_allowed = filters::match_temp_allow(
+            &query.qname,
+            attr.as_ref().map(|a| a.profile.process_key.as_str()),
+        )
+        .is_some();
+        let threat = allow_block && !temp_allowed && !filters::paused() && attr.as_ref().is_some_and(|a| {
             !a.profile.signed && a.profile.exe_path.is_some()
                 && !rustdns_win::process_info::is_system_dns_host_process(&a.profile.name)
                 && risk::deny(&query.qname)
         });
-        if focus_suppressed {
+        if focus_suppressed && !temp_allowed {
             BOOST_SUPPRESSED_HITS.fetch_add(1, Ordering::Relaxed);
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
@@ -1190,7 +1306,12 @@ impl LiveRuntime {
             return pkt;
         }
 
-        if threat || (allow_block && !filters::paused() && self.rule_engine.is_blocked(&query.qname)) {
+        if threat
+            || (allow_block
+                && !temp_allowed
+                && !filters::paused()
+                && self.rule_engine.is_blocked(&query.qname))
+        {
             let (pkt, rcode, answers) = build_blocked_response(&query, cfg.block_mode);
             self.blocked_queries.fetch_add(1, Ordering::Relaxed);
             let entry = self.build_log_entry(
@@ -1325,6 +1446,7 @@ impl LiveRuntime {
                 } => {
                     self.cache_hits.fetch_add(1, Ordering::Relaxed);
                     if should_prefetch_bg {
+                        self.bg_refreshes.fetch_add(1, Ordering::Relaxed);
                         let rt_bg = Arc::clone(self);
                         let q_bytes_bg = raw_query.to_vec();
                         let dom_bg = query.qname.clone();
@@ -1341,6 +1463,7 @@ impl LiveRuntime {
                     let mut resp =
                         rewrite_response_txid_and_ttl(&raw_wire, query.txid, elapsed_secs, None);
                     if (accelerated || cfg.speed_pick.enabled) && (query.qtype == 1 || query.qtype == 28) {
+                        let orig_ips = extract_answer_ips(&resp);
                         if let Some(picked) = self.speed_pick.lookup_cached(
                             &query.qname,
                             query.qtype == 28,
@@ -1350,6 +1473,10 @@ impl LiveRuntime {
                             if let Some(reordered) =
                                 rewrite_answer_ips_order(&resp, &query, &picked.ordered_ips, max_keep)
                             {
+                                if accelerated {
+                                    let changed = did_ip_order_change(&orig_ips, &picked.ordered_ips, max_keep);
+                                    record_boost_stage_event(false, false, true, changed);
+                                }
                                 resp = reordered;
                                 answers = picked
                                     .ordered_ips
@@ -1374,6 +1501,9 @@ impl LiveRuntime {
                             resp = rewritten;
                             self.https_rewritten.fetch_add(1, Ordering::Relaxed);
                         }
+                    }
+                    if accelerated {
+                        record_boost_dns_latency_us(started.elapsed().as_micros() as u64);
                     }
                     let entry = self.build_log_entry(
                         query.qname,
@@ -1400,6 +1530,7 @@ impl LiveRuntime {
                     let resp = rewrite_response_txid_and_ttl(&raw_wire, query.txid, 0, Some(30));
 
                     if should_refresh_bg {
+                        self.bg_refreshes.fetch_add(1, Ordering::Relaxed);
                         let rt_bg = Arc::clone(self);
                         let q_bytes_bg = raw_query.to_vec();
                         let dom_bg = query.qname.clone();
@@ -1546,6 +1677,10 @@ impl LiveRuntime {
                                 &picked.ordered_ips,
                                 max_keep,
                             ) {
+                                if accelerated {
+                                    let changed = did_ip_order_change(&ips, &picked.ordered_ips, max_keep);
+                                    record_boost_stage_event(false, false, true, changed);
+                                }
                                 final_resp = reordered;
                                 answers = picked
                                     .ordered_ips
@@ -1559,6 +1694,9 @@ impl LiveRuntime {
                                 );
                             }
                         } else if prefer_strict_race && ips.len() > 1 {
+                            if accelerated {
+                                record_boost_stage_event(false, true, false, false);
+                            }
                             let budget = Duration::from_millis(cfg.speed_pick.strict_budget_ms.clamp(40, 500));
                             if let Some(picked) = self
                                 .speed_pick
@@ -1571,6 +1709,10 @@ impl LiveRuntime {
                                     &picked.ordered_ips,
                                     Some(2),
                                 ) {
+                                    if accelerated {
+                                        let changed = did_ip_order_change(&ips, &picked.ordered_ips, Some(2));
+                                        record_boost_stage_event(false, false, true, changed);
+                                    }
                                     final_resp = reordered;
                                     answers = picked
                                         .ordered_ips
@@ -1584,8 +1726,11 @@ impl LiveRuntime {
                                     );
                                 }
                             }
-                        } else {
+                        } else if ips.len() > 1 {
                             // FastFirst: return immediately with zero首包延迟, probe in background
+                            if accelerated {
+                                record_boost_stage_event(false, true, false, false);
+                            }
                             self.speed_pick.spawn_background_probe(
                                 query.qname.clone(),
                                 is_v6,
@@ -1642,6 +1787,10 @@ impl LiveRuntime {
 
                 if was_merged {
                     upstream_label = format!("{} · 合并", upstream_label);
+                }
+
+                if accelerated {
+                    record_boost_dns_latency_us(started.elapsed().as_micros() as u64);
                 }
 
                 let entry = self.build_log_entry(
@@ -1727,6 +1876,10 @@ impl LiveRuntime {
         };
 
         let timeout = Duration::from_millis(3000);
+        let direct_http_client = self.http_client.load();
+        if !is_bg_refresh {
+            self.upstream_queries.fetch_add(1, Ordering::Relaxed);
+        }
         let req_started = Instant::now();
         let (raw_resp, upstream_label, won_hedge) = match route {
             RouteDecision::GlobalSplit(mut target) => {
@@ -1745,7 +1898,7 @@ impl LiveRuntime {
                     target.protocol = DnsProtocol::Doh;
                     (pc, " · 经代理海外分流")
                 } else {
-                    (&self.http_client, " · 海外分流")
+                    (direct_http_client.as_ref(), " · 海外分流")
                 };
 
                 match forward_to_upstream(client_ref, &target, raw_query, timeout).await {
@@ -1759,7 +1912,7 @@ impl LiveRuntime {
                         // Automatic graceful fallback: if overseas proxied/direct DoH hits a transient
                         // TLS/proxy hiccup, fall back to primary/secondary instead of returning SERVFAIL!
                         match forward_with_hedged_race(
-                            &self.http_client,
+                            direct_http_client.as_ref(),
                             primary,
                             secondary.as_ref(),
                             cfg.hedged_enabled,
@@ -1782,7 +1935,7 @@ impl LiveRuntime {
                 }
             }
             RouteDecision::Single(target) => {
-                match forward_to_upstream(&self.http_client, &target, raw_query, timeout).await {
+                match forward_to_upstream(direct_http_client.as_ref(), &target, raw_query, timeout).await {
                     Ok(bytes) => {
                         self.health
                             .record_success(&target.label, req_started.elapsed().as_secs_f64() * 1000.0);
@@ -1790,6 +1943,9 @@ impl LiveRuntime {
                     }
                     Err(e) => {
                         self.health.record_failure(&target.label);
+                        if let Ok(mut err_slot) = self.last_upstream_error.lock() {
+                            *err_slot = Some(format!("{}: {}", target.label, e));
+                        }
                         return Err(e);
                     }
                 }
@@ -1805,7 +1961,7 @@ impl LiveRuntime {
                 // immediately shift traffic to secondary without waiting!
                 if !primary_allowed && secondary_allowed {
                     if let Some(sec) = secondary.as_ref() {
-                        match forward_to_upstream(&self.http_client, sec, raw_query, timeout).await {
+                        match forward_to_upstream(direct_http_client.as_ref(), sec, raw_query, timeout).await {
                             Ok(bytes) => {
                                 self.health.record_success(
                                     &sec.label,
@@ -1828,7 +1984,7 @@ impl LiveRuntime {
                         None
                     };
                     match forward_with_hedged_race(
-                        &self.http_client,
+                        direct_http_client.as_ref(),
                         primary,
                         effective_sec,
                         cfg.hedged_enabled,
@@ -1844,9 +2000,49 @@ impl LiveRuntime {
                             (bytes, label, won)
                         }
                         Err(e) => {
+                            // If primary is an overseas DoH server and System Proxy coexistence is active,
+                            // gracefully retry through the System Proxy instead of failing with a direct timeout!
+                            if primary.protocol == DnsProtocol::Doh && coexist.proxy_global_doh {
+                                if let Some(url) = primary.doh_url.as_deref() {
+                                    let host = extract_url_host(url).unwrap_or_default();
+                                    if !host.is_empty() && !router::is_domestic_cn_domain(&host) {
+                                        if let Some(pc) = coexist
+                                            .system_proxy
+                                            .as_deref()
+                                            .and_then(|u| self.get_or_build_proxy_http_client(u))
+                                        {
+                                            if let Ok(bytes) =
+                                                forward_to_upstream(&pc, primary, raw_query, timeout).await
+                                            {
+                                                self.health.record_success(
+                                                    &primary.label,
+                                                    req_started.elapsed().as_secs_f64() * 1000.0,
+                                                );
+                                                if let Ok(mut err_slot) = self.last_upstream_error.lock() {
+                                                    *err_slot = None;
+                                                }
+                                                return self.finalize_upstream_answer(
+                                                    bytes,
+                                                    format!("{} · 经系统代理", primary.label),
+                                                    false,
+                                                    is_bg_refresh,
+                                                    is_custom,
+                                                    cfg,
+                                                    query_epoch,
+                                                    domain,
+                                                    qtype,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             self.health.record_failure(&primary.label);
                             if let Some(sec) = effective_sec {
                                 self.health.record_failure(&sec.label);
+                            }
+                            if let Ok(mut err_slot) = self.last_upstream_error.lock() {
+                                *err_slot = Some(format!("{}: {}", primary.label, e));
                             }
                             return Err(e);
                         }
@@ -1855,6 +2051,35 @@ impl LiveRuntime {
             }
         };
 
+        if let Ok(mut err_slot) = self.last_upstream_error.lock() {
+            *err_slot = None;
+        }
+        self.finalize_upstream_answer(
+            raw_resp,
+            upstream_label,
+            won_hedge,
+            is_bg_refresh,
+            is_custom,
+            cfg,
+            query_epoch,
+            domain,
+            qtype,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_upstream_answer(
+        &self,
+        raw_resp: Vec<u8>,
+        upstream_label: String,
+        won_hedge: bool,
+        is_bg_refresh: bool,
+        is_custom: bool,
+        cfg: &LocalProxyConfig,
+        query_epoch: u64,
+        domain: &str,
+        qtype: u16,
+    ) -> Result<UpstreamFlightResult, String> {
         if won_hedge && !is_bg_refresh {
             self.hedged_wins.fetch_add(1, Ordering::Relaxed);
         }
@@ -1882,10 +2107,150 @@ impl LiveRuntime {
 
         Ok((raw_resp, upstream_label, rcode_name, answers))
     }
+
+    fn last_upstream_error(&self) -> Option<String> {
+        self.last_upstream_error.lock().ok().and_then(|g| g.clone())
+    }
 }
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CacheInvalidationPlan {
+    None,
+    Selective {
+        clear_ipv6_https: bool,
+        changed_patterns: Vec<String>,
+    },
+    Full,
+}
+
+fn normalize_pattern_for_selective(raw: &str) -> Option<String> {
+    let mut s = raw.trim();
+    if s.is_empty() || s.starts_with(['!', '#', '[']) {
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix("@@") {
+        s = rest;
+    }
+    if let Some((before, _)) = s.split_once('$') {
+        s = before;
+    }
+    // Regex or mid-label wildcard patterns cannot be safely bounded -> fall back to Full
+    if (s.starts_with('/') && s.ends_with('/')) || s.contains('/') {
+        return None;
+    }
+    let clean = s
+        .trim_start_matches("||")
+        .trim_start_matches("*.")
+        .trim_start_matches('.')
+        .trim_end_matches('^')
+        .trim_end_matches('.');
+    if clean.is_empty() || clean.contains('*') || !clean.contains('.') {
+        return None;
+    }
+    Some(format!("||{}^", clean.to_ascii_lowercase()))
+}
+
+/// Classifies the minimal safe cache invalidation scope for a `LocalProxyConfig` update:
+/// - `None`: only non-resolution metadata changed (alerts, privacy, QPS limit, cache budget/warmup)
+/// - `Selective`: only bounded block/route/drop_aaaa/dual-stack rules changed -> surgically evict
+///   affected domains/qtypes while keeping healthy cache intact (and still bumping epoch)
+/// - `Full`: upstreams, geo-split, hosts toggle, subscriptions, or unbounded regex rules changed
+pub fn plan_config_cache_invalidation(
+    old: &LocalProxyConfig,
+    new: &LocalProxyConfig,
+) -> CacheInvalidationPlan {
+    let subs_changed = old.rule_subscriptions.len() != new.rule_subscriptions.len()
+        || old.rule_subscriptions.iter().zip(&new.rule_subscriptions).any(|(a, b)| {
+            a.id != b.id
+                || a.enabled != b.enabled
+                || a.url != b.url
+                || a.rule_count != b.rule_count
+                || a.last_synced_at != b.last_synced_at
+        });
+
+    if old.primary_preset_id != new.primary_preset_id
+        || old.secondary_preset_id != new.secondary_preset_id
+        || old.global_preset_id != new.global_preset_id
+        || old.hedged_enabled != new.hedged_enabled
+        || old.cache_enabled != new.cache_enabled
+        || old.enable_hosts_override != new.enable_hosts_override
+        || old.enable_intranet_dhcp_fallback != new.enable_intranet_dhcp_fallback
+        || old.enable_geo_split != new.enable_geo_split
+        || old.block_mode != new.block_mode
+        || subs_changed
+    {
+        return CacheInvalidationPlan::Full;
+    }
+
+    let clear_ipv6_https = old.smart_dual_stack_enabled != new.smart_dual_stack_enabled
+        || old.ipv4_advantage_ms != new.ipv4_advantage_ms
+        || old.strip_https_ipv6hint != new.strip_https_ipv6hint
+        || old.strip_https_ech != new.strip_https_ech
+        || old.drop_aaaa_rules != new.drop_aaaa_rules;
+
+    let mut changed_patterns = Vec::new();
+    if old.block_rules != new.block_rules {
+        let old_set: std::collections::HashSet<&str> =
+            old.block_rules.iter().map(String::as_str).collect();
+        let new_set: std::collections::HashSet<&str> =
+            new.block_rules.iter().map(String::as_str).collect();
+        for diff in old_set.symmetric_difference(&new_set) {
+            let trimmed = diff.trim();
+            if trimmed.is_empty() || trimmed.starts_with(['!', '#']) {
+                continue;
+            }
+            let Some(norm) = normalize_pattern_for_selective(trimmed) else {
+                return CacheInvalidationPlan::Full;
+            };
+            changed_patterns.push(norm);
+        }
+    }
+
+    let routes_changed = old.route_rules.len() != new.route_rules.len()
+        || old.route_rules.iter().zip(&new.route_rules).any(|(a, b)| {
+            a.pattern != b.pattern || a.target != b.target || a.enabled != b.enabled
+        });
+    if routes_changed {
+        let old_map: HashMap<&str, (&str, bool)> = old
+            .route_rules
+            .iter()
+            .map(|r| (r.pattern.as_str(), (r.target.as_str(), r.enabled)))
+            .collect();
+        let new_map: HashMap<&str, (&str, bool)> = new
+            .route_rules
+            .iter()
+            .map(|r| (r.pattern.as_str(), (r.target.as_str(), r.enabled)))
+            .collect();
+        for (pat, val) in &old_map {
+            if new_map.get(pat) != Some(val) {
+                let Some(norm) = normalize_pattern_for_selective(pat) else {
+                    return CacheInvalidationPlan::Full;
+                };
+                changed_patterns.push(norm);
+            }
+        }
+        for (pat, val) in &new_map {
+            if old_map.get(pat) != Some(val) {
+                let Some(norm) = normalize_pattern_for_selective(pat) else {
+                    return CacheInvalidationPlan::Full;
+                };
+                changed_patterns.push(norm);
+            }
+        }
+    }
+
+    if clear_ipv6_https || !changed_patterns.is_empty() {
+        CacheInvalidationPlan::Selective {
+            clear_ipv6_https,
+            changed_patterns,
+        }
+    } else {
+        CacheInvalidationPlan::None
+    }
 }
 
 struct RunningSession {
@@ -2386,6 +2751,8 @@ impl LocalProxyManager {
                 https_rewritten: 0,
                 threats_blocked: 0,
                 qps_throttled: 0,
+                bg_refreshes: 0,
+                upstream_queries: 0,
             },
             etw: EtwTelemetry {
                 active: false,
@@ -2408,7 +2775,9 @@ impl LocalProxyManager {
     }
 
     pub fn update_config(&self, next: LocalProxyConfig) -> Result<LocalProxyStatus, String> {
+        let prev = load_proxy_config(&self.store);
         let saved = save_proxy_config(&self.store, &next)?;
+        let inv_plan = plan_config_cache_invalidation(&prev, &saved);
         // Compile new rule trie OFF the hot path, then lock-free ArcSwap into live runtime!
         let compiled = compile_combined_rule_engine(&self.store, &saved);
         if let Ok(guard) = self.session.lock() {
@@ -2416,23 +2785,329 @@ impl LocalProxyManager {
                 sess.runtime.rule_engine.hot_swap(compiled);
                 let cur_coexist = sess.runtime.hot.load().coexist.clone();
                 let new_presets = self.store.list_all_presets();
+                let max_entries = saved.cache_max_entries;
+                let max_mem_bytes = saved.cache_max_memory_kb.saturating_mul(1024);
+                let upstream_changed = prev.primary_preset_id != saved.primary_preset_id
+                    || prev.secondary_preset_id != saved.secondary_preset_id
+                    || prev.global_preset_id != saved.global_preset_id;
+                let cfg_for_boot = saved.clone();
+                let presets_for_boot = new_presets.clone();
                 let swapped = build_hot_snapshot(saved, new_presets, cur_coexist);
                 let new_ns = swapped.cache_namespace;
                 sess.runtime.hot.store(swapped);
-                // Switch namespace & bump epoch so stale pre-switch responses are rejected
-                if let Ok(mut c) = sess.runtime.cache.lock() {
-                    c.clear();
-                    c.switch_namespace(new_ns);
+                if upstream_changed {
+                    let rt_clone = Arc::clone(&sess.runtime);
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            // Adapter DNS is already 127.0.0.1 during live hot-swap, so bypass OS DNS
+                            // and use direct UDP bootstrap resolvers to avoid any 127.0.0.1 self-loop.
+                            let resolves = bootstrap_doh_resolves_for_config(
+                                &cfg_for_boot,
+                                &presets_for_boot,
+                                false,
+                            )
+                            .await;
+                            rt_clone.http_client.store(Arc::new(
+                                build_doh_http_client_with_resolves(3000, &resolves),
+                            ));
+                        });
+                    }
                 }
-                sess.runtime.speed_pick.clear();
-                sess.runtime.health.reset_all();
-                if let Ok(mut hc) = sess.runtime.proxy_http_cache.lock() {
-                    *hc = (None, None);
+
+                match inv_plan {
+                    CacheInvalidationPlan::None => {
+                        // Zero-disruption config update (e.g. alerts/privacy/budget): preserve cache!
+                        if let Ok(mut c) = sess.runtime.cache.lock() {
+                            c.set_budget(max_entries, max_mem_bytes);
+                        }
+                    }
+                    CacheInvalidationPlan::Selective {
+                        clear_ipv6_https,
+                        changed_patterns,
+                    } => {
+                        // Surgically invalidate only affected entries while bumping epoch so
+                        // in-flight stale upstream replies cannot write back.
+                        if let Ok(mut c) = sess.runtime.cache.lock() {
+                            c.set_budget(max_entries, max_mem_bytes);
+                            c.invalidate_where(|dom, qt| {
+                                let v6_hit =
+                                    clear_ipv6_https && matches!(qt, 28 | 64 | 65);
+                                let pat_hit = !changed_patterns.is_empty()
+                                    && is_blocked_domain(dom, &changed_patterns);
+                                v6_hit || pat_hit
+                            });
+                        }
+                        let _ = windows_net::flush_dns_cache_with_settle();
+                    }
+                    CacheInvalidationPlan::Full => {
+                        if let Ok(mut c) = sess.runtime.cache.lock() {
+                            c.set_budget(max_entries, max_mem_bytes);
+                            c.clear();
+                            c.switch_namespace(new_ns);
+                        }
+                        sess.runtime.speed_pick.clear();
+                        sess.runtime.health.reset_all();
+                        if let Ok(mut hc) = sess.runtime.proxy_http_cache.lock() {
+                            *hc = (None, None);
+                        }
+                        let _ = windows_net::flush_dns_cache_with_settle();
+                    }
                 }
-                let _ = windows_net::flush_dns_cache_with_settle();
             }
         }
         Ok(self.get_status())
+    }
+
+    /// Returns granular cache manager telemetry, hot domains, and filtered entry list.
+    pub fn get_cache_snapshot(
+        &self,
+        query: Option<&str>,
+        qtype: Option<&str>,
+        only_negative: bool,
+        limit: usize,
+    ) -> CacheManagerSnapshot {
+        let cfg = load_proxy_config(&self.store);
+        let qt_num = qtype.and_then(cache::parse_qtype_filter);
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                let stats = sess.runtime.snapshot_stats();
+                let view = sess
+                    .runtime
+                    .cache
+                    .lock()
+                    .map(|c| {
+                        c.snapshot_view(
+                            cfg.stale_grace_secs,
+                            query,
+                            qt_num,
+                            only_negative,
+                            limit,
+                        )
+                    })
+                    .unwrap_or(cache::CacheViewSummary {
+                        total_entries: 0,
+                        negative_entries: 0,
+                        stale_entries: 0,
+                        estimated_bytes: 0,
+                        max_entries: cfg.cache_max_entries,
+                        max_memory_bytes: cfg.cache_max_memory_kb.saturating_mul(1024),
+                        hot_domains: Vec::new(),
+                        entries: Vec::new(),
+                    });
+                let fresh_hits = stats.cache_hits.saturating_sub(stats.stale_hits);
+                let denom = stats.cache_hits.saturating_add(stats.upstream_queries);
+                let hit_rate_percent = if denom > 0 {
+                    ((stats.cache_hits as f64 / denom as f64) * 1000.0).round() / 10.0
+                } else {
+                    0.0
+                };
+                return CacheManagerSnapshot {
+                    running: true,
+                    total_entries: view.total_entries,
+                    negative_entries: view.negative_entries,
+                    stale_entries: view.stale_entries,
+                    estimated_bytes: view.estimated_bytes,
+                    max_entries: view.max_entries,
+                    max_memory_bytes: view.max_memory_bytes,
+                    fresh_hits,
+                    stale_hits: stats.stale_hits,
+                    bg_refreshes: stats.bg_refreshes,
+                    upstream_queries: stats.upstream_queries,
+                    hit_rate_percent,
+                    hot_domains: view.hot_domains,
+                    entries: view.entries,
+                    warmup_domains: cfg.cache_warmup_domains,
+                };
+            }
+        }
+        CacheManagerSnapshot {
+            running: false,
+            total_entries: 0,
+            negative_entries: 0,
+            stale_entries: 0,
+            estimated_bytes: 0,
+            max_entries: cfg.cache_max_entries,
+            max_memory_bytes: cfg.cache_max_memory_kb.saturating_mul(1024),
+            fresh_hits: 0,
+            stale_hits: 0,
+            bg_refreshes: 0,
+            upstream_queries: 0,
+            hit_rate_percent: 0.0,
+            hot_domains: Vec::new(),
+            entries: Vec::new(),
+            warmup_domains: cfg.cache_warmup_domains,
+        }
+    }
+
+    pub fn delete_cache_entry(&self, domain: &str, qtype: u16) -> bool {
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                if let Ok(mut c) = sess.runtime.cache.lock() {
+                    return c.remove_entry(domain, qtype);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn purge_cache_filtered(
+        &self,
+        suffix: Option<&str>,
+        qtype: Option<&str>,
+        only_negative: bool,
+    ) -> usize {
+        let qt = qtype.and_then(cache::parse_qtype_filter);
+        if let Ok(guard) = self.session.lock() {
+            if let Some(sess) = guard.as_ref() {
+                if let Ok(mut c) = sess.runtime.cache.lock() {
+                    return c.remove_filtered(suffix, qt, only_negative);
+                }
+            }
+        }
+        0
+    }
+
+    /// Manually re-resolves a single domain+qtype via the live proxy upstream and updates cache.
+    pub async fn refresh_cache_entry(
+        &self,
+        domain: &str,
+        qtype: u16,
+    ) -> Result<CacheEntryView, String> {
+        let dom = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        if dom.is_empty() || !dom.contains('.') {
+            return Err("请输入有效域名".into());
+        }
+        let rt = self
+            .session
+            .lock()
+            .map_err(|_| "内部锁异常".to_string())?
+            .as_ref()
+            .map(|s| Arc::clone(&s.runtime))
+            .ok_or_else(|| "请先启动本地 DNS 代理后再刷新缓存条目".to_string())?;
+
+        let rec_type = match qtype {
+            28 => RecordType::Aaaa,
+            5 => RecordType::Cname,
+            16 => RecordType::Txt,
+            65 => RecordType::Https,
+            _ => RecordType::A,
+        };
+        let packet = rustdns_core::dns_protocol::build_dns_query(
+            rand::random::<u16>(),
+            &dom,
+            rec_type,
+        )
+        .map_err(|e| e.to_string())?;
+
+        // Remove stale entry first so fresh query replaces it cleanly
+        if let Ok(mut c) = rt.cache.lock() {
+            c.remove_entry(&dom, qtype);
+        }
+        let (_raw, upstream_label, rcode_name, answers) = rt
+            .resolve_via_upstream(&packet, &dom, qtype, false, None)
+            .await?;
+
+        let cfg = rt.hot.load().config.clone();
+        if let Ok(c) = rt.cache.lock() {
+            let snap = c.snapshot_view(cfg.stale_grace_secs, Some(&dom), Some(qtype), false, 10);
+            if let Some(found) = snap
+                .entries
+                .into_iter()
+                .find(|e| e.domain == dom && e.qtype == qtype)
+            {
+                return Ok(found);
+            }
+        }
+        Ok(CacheEntryView {
+            domain: dom,
+            qtype,
+            qtype_name: cache::qtype_code_name(qtype),
+            rcode_name: rcode_name.clone(),
+            answers: answers.clone(),
+            upstream_label,
+            original_ttl: 60,
+            remaining_ttl: 60,
+            hit_count: 0,
+            is_negative: rcode_name == "NXDOMAIN" || answers.is_empty(),
+            is_stale: false,
+            approx_bytes: 256,
+        })
+    }
+
+    /// Pre-resolves user-specified domains into the live proxy cache (bounded concurrency 6, max 30).
+    pub async fn warmup_cache(&self, domains: Vec<String>) -> Result<serde_json::Value, String> {
+        let rt = self
+            .session
+            .lock()
+            .map_err(|_| "内部锁异常".to_string())?
+            .as_ref()
+            .map(|s| Arc::clone(&s.runtime))
+            .ok_or_else(|| "请先启动本地 DNS 代理后再执行缓存预热".to_string())?;
+
+        let cleaned: Vec<String> = domains
+            .into_iter()
+            .map(|d| d.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|d| !d.is_empty() && d.contains('.') && d.len() <= 253)
+            .take(30)
+            .collect();
+        if cleaned.is_empty() {
+            return Err("请至少输入 1 个有效预热域名".into());
+        }
+
+        let sem = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut set = tokio::task::JoinSet::new();
+        for dom in cleaned.clone() {
+            let rt_c = Arc::clone(&rt);
+            let sem_c = Arc::clone(&sem);
+            set.spawn(async move {
+                let _permit = sem_c.acquire_owned().await.ok();
+                let started = Instant::now();
+                let Ok(pkt) = rustdns_core::dns_protocol::build_dns_query(
+                    rand::random::<u16>(),
+                    &dom,
+                    RecordType::A,
+                ) else {
+                    return (dom, false, 0.0, "域名格式无效".to_string());
+                };
+                match rt_c
+                    .resolve_via_upstream(&pkt, &dom, 1, true, None)
+                    .await
+                {
+                    Ok((_, _, rcode, answers)) => (
+                        dom,
+                        true,
+                        round2(started.elapsed().as_secs_f64() * 1000.0),
+                        if answers.is_empty() {
+                            rcode
+                        } else {
+                            answers.join(", ")
+                        },
+                    ),
+                    Err(e) => (dom, false, round2(started.elapsed().as_secs_f64() * 1000.0), e),
+                }
+            });
+        }
+
+        let mut items = Vec::new();
+        let mut ok_count = 0usize;
+        while let Some(res) = set.join_next().await {
+            if let Ok((dom, ok, ms, detail)) = res {
+                if ok {
+                    ok_count += 1;
+                }
+                items.push(serde_json::json!({
+                    "domain": dom,
+                    "ok": ok,
+                    "ms": ms,
+                    "detail": detail,
+                }));
+            }
+        }
+        Ok(serde_json::json!({
+            "total": cleaned.len(),
+            "succeeded": ok_count,
+            "items": items,
+        }))
     }
 
     pub fn get_logs(&self) -> Vec<ProxyQueryLogEntry> {
@@ -2594,6 +3269,8 @@ impl LocalProxyManager {
 
         let correlator = Arc::new(DnsProcessCorrelator::new());
         let notify_cb = self.native_notify.lock().ok().and_then(|g| g.clone());
+        let presets_for_boot = self.store.list_all_presets();
+        let doh_resolves = bootstrap_doh_resolves_for_config(&config, &presets_for_boot, true).await;
         let mut runtime = LiveRuntime::new(
             self.store.clone(),
             config.clone(),
@@ -2602,6 +3279,7 @@ impl LocalProxyManager {
             Arc::clone(&self.alerts),
             notify_cb,
             true,
+            &doh_resolves,
         );
         runtime.local = self.local.attach(&self.store)?;
         let runtime = Arc::new(runtime);
@@ -2627,8 +3305,8 @@ impl LocalProxyManager {
 
         // ── Safeguard 2: Mandatory Self-Test against 127.0.0.1:<port> BEFORE touching NIC ──
         tokio::time::sleep(Duration::from_millis(60)).await;
-        let self_test_ok = run_proxy_self_test(port).await;
-        if let Err(reason) = self_test_ok {
+        let self_test_ok = run_proxy_self_test(port, &runtime).await;
+        if let Err((reason, hint)) = self_test_ok {
             let _ = shutdown_tx.send(true);
             correlator.stop_etw();
             return Ok(OperationOutcome {
@@ -2637,7 +3315,7 @@ impl LocalProxyManager {
                     "本地代理自检失败（未修改网卡，已自动中止以防断网）：{}",
                     reason
                 ),
-                detail: Some("请检查所选加密上游（DoH/DoT/DoQ）当前网络是否可达".to_string()),
+                detail: Some(hint),
                 snapshot_id: None,
             });
         }
@@ -2936,25 +3614,235 @@ fn restore_from_snapshot_or_dhcp(
     Ok(out)
 }
 
-async fn run_proxy_self_test(port: u16) -> Result<(), String> {
-    let probe_domains = ["www.baidu.com", "www.qq.com", "cloudflare.com"];
-    let mut last_err = String::new();
-    for dom in probe_domains {
-        match query_udp(
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port,
-            dom,
-            RecordType::A,
-            Duration::from_millis(2500),
-        )
-        .await
-        {
-            Ok((parsed, _)) if parsed.rcode == 0 && !parsed.records.is_empty() => return Ok(()),
-            Ok((parsed, _)) => last_err = format!("{} 返回状态 {}", dom, parsed.rcode_name),
-            Err(e) => last_err = format!("{} -> {}", dom, e),
+pub fn extract_url_host(url: &str) -> Option<String> {
+    let rest = url
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| url.trim().strip_prefix("http://"))?;
+    let authority = rest.split('/').next()?;
+    if authority.starts_with('[') {
+        authority.split(']').next().map(|s| s.trim_start_matches('[').to_string())
+    } else {
+        Some(authority.split(':').next().unwrap_or(authority).to_ascii_lowercase())
+    }
+}
+
+fn extract_url_port(url: &str) -> u16 {
+    let Some(rest) = url
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| url.trim().strip_prefix("http://"))
+    else {
+        return 443;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if let Some(after) = authority.strip_prefix('[') {
+        after
+            .split_once("]:")
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .unwrap_or(443)
+    } else {
+        authority
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .unwrap_or(443)
+    }
+}
+
+/// Pre-resolves DoH hostnames concurrently BEFORE switching the adapter DNS to `127.0.0.1`
+/// (or via direct UDP bootstraps on live hot-swap) so `reqwest` never stalls on broken Windows DNS,
+/// broken IPv6, or a `127.0.0.1` bootstrap self-loop.
+async fn bootstrap_doh_resolves_for_config(
+    cfg: &LocalProxyConfig,
+    presets: &[DnsPreset],
+    allow_os_dns: bool,
+) -> Vec<(String, Vec<SocketAddr>)> {
+    let (primary, secondary, global) = resolve_upstreams_for_snapshot(cfg, presets);
+    let mut targets: Vec<(String, u16)> = Vec::new();
+    for up in [Some(primary), secondary, global].into_iter().flatten() {
+        if let Some(u) = up.doh_url {
+            if let Some(host) = extract_url_host(&u) {
+                if !host.is_empty() && host.parse::<IpAddr>().is_err() {
+                    let port = extract_url_port(&u);
+                    if !targets.iter().any(|(h, _)| h == &host) {
+                        targets.push((host, port));
+                    }
+                }
+            }
         }
     }
-    Err(last_err)
+
+    let mut set = tokio::task::JoinSet::new();
+    for (host, port) in targets {
+        set.spawn(async move {
+            let mut addrs: Vec<SocketAddr> = Vec::new();
+
+            // 1. Prefer live OS resolution first when adapter still has original working DNS
+            if allow_os_dns {
+                if let Ok(Ok(iter)) = tokio::time::timeout(
+                    Duration::from_millis(1000),
+                    tokio::net::lookup_host((host.as_str(), port)),
+                )
+                .await
+                {
+                    for sa in iter {
+                        if !sa.ip().is_loopback()
+                            && !sa.ip().is_unspecified()
+                            && !router::is_fake_ip(sa.ip())
+                            && !addrs.contains(&sa)
+                        {
+                            addrs.push(sa);
+                        }
+                    }
+                }
+            }
+
+            // 2. Direct UDP bootstrap via reliable domestic/global resolvers (zero OS DNS dependency)
+            if addrs.is_empty() {
+                let bootstraps: [IpAddr; 2] = if router::is_domestic_cn_domain(&host) {
+                    [
+                        IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)),
+                        IpAddr::V4(Ipv4Addr::new(119, 29, 29, 29)),
+                    ]
+                } else {
+                    [
+                        IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)),
+                        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+                    ]
+                };
+                for bs in bootstraps {
+                    if let Ok((parsed, _)) =
+                        query_udp(bs, 53, &host, RecordType::A, Duration::from_millis(1000)).await
+                    {
+                        for rec in parsed.records {
+                            if let Ok(ip) = rec.value.parse::<IpAddr>() {
+                                if !ip.is_loopback()
+                                    && !ip.is_unspecified()
+                                    && !rustdns_core::dns_protocol::is_polluted_or_bogon_ip(
+                                        &rec.value,
+                                    )
+                                {
+                                    let sa = SocketAddr::new(ip, port);
+                                    if !addrs.contains(&sa) {
+                                        addrs.push(sa);
+                                    }
+                                }
+                            }
+                        }
+                        if !addrs.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if !addrs.is_empty() {
+                // Prefer IPv4 first so half-broken IPv6 networks never stall TLS handshakes
+                addrs.sort_by_key(|sa| if sa.is_ipv4() { 0u8 } else { 1u8 });
+                Some((host, addrs))
+            } else {
+                None
+            }
+        });
+    }
+
+    let mut out = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(item)) = res {
+            out.push(item);
+        }
+    }
+    out
+}
+
+async fn run_proxy_self_test(port: u16, runtime: &LiveRuntime) -> Result<(), (String, String)> {
+    // Use timeouts strictly longer than LiveRuntime's 3000ms upstream timeout so cold TLS/QUIC
+    // handshakes, secondary failovers, and real SERVFAIL replies are received instead of cutting off early!
+    let probe_domains = ["www.baidu.com", "www.qq.com", "example.com"];
+    let mut probe_errors: Vec<String> = Vec::new();
+
+    let mut set = tokio::task::JoinSet::new();
+    for dom in probe_domains {
+        set.spawn(async move {
+            let res = query_udp(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port,
+                dom,
+                RecordType::A,
+                Duration::from_millis(4500),
+            )
+            .await;
+            (dom, res)
+        });
+    }
+
+    while let Some(joined) = set.join_next().await {
+        if let Ok((dom, res)) = joined {
+            match res {
+                Ok((parsed, _)) if parsed.rcode == 0 && !parsed.records.is_empty() => {
+                    set.abort_all();
+                    return Ok(());
+                }
+                Ok((parsed, _)) => {
+                    probe_errors.push(format!("{} 返回 {}", dom, parsed.rcode_name));
+                }
+                Err(e) => {
+                    probe_errors.push(format!("{} -> {}", dom, e));
+                }
+            }
+        }
+    }
+
+    // One fast retry in case the very first cold QUIC/TLS handshake needed warm-up
+    if let Ok((parsed, _)) = query_udp(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port,
+        "www.baidu.com",
+        RecordType::A,
+        Duration::from_millis(3500),
+    )
+    .await
+    {
+        if parsed.rcode == 0 && !parsed.records.is_empty() {
+            return Ok(());
+        }
+    }
+
+    let hot = runtime.hot.load();
+    let primary_label = hot.primary.label.clone();
+    let proto = hot.primary.protocol;
+    let upstream_err = runtime.last_upstream_error();
+
+    let reason = if let Some(ref up_err) = upstream_err {
+        format!("主上游 {} 不可达（{}）", primary_label, up_err)
+    } else if !probe_errors.is_empty() {
+        format!(
+            "主上游 {} 自检无有效应答（{}）",
+            primary_label,
+            probe_errors.join("；")
+        )
+    } else {
+        format!("主上游 {} 自检超时", primary_label)
+    };
+
+    let hint = match proto {
+        DnsProtocol::Doq => {
+            "DoQ 依赖 UDP 853 端口，部分宽带/校园网/企业防火墙会拦截 UDP 853；建议改选 DoH (HTTPS 443) 或普通 UDP DNS。".to_string()
+        }
+        DnsProtocol::Dot => {
+            "DoT 依赖 TCP 853 端口，部分网络会阻断 853 端口；建议改选 DoH (HTTPS 443) 或在「解析诊断」检查连通性。".to_string()
+        }
+        DnsProtocol::Doh => {
+            if upstream_err.is_none() {
+                "本地 127.0.0.1:53 未收到自检回包，请检查安全软件或 Windows 防火墙是否拦截回环 UDP 53 端口。".to_string()
+            } else {
+                "所选 DoH 上游当前不可达；若为海外 DoH（如 Cloudflare/Google），请确认系统代理已开启或先切回阿里/腾讯 DoH。".to_string()
+            }
+        }
+        _ => "请检查所选 DNS 上游当前网络是否可达，或检查安全软件/防火墙是否拦截本机 53 端口。".to_string(),
+    };
+
+    Err((reason, hint))
 }
 
 fn spawn_proxy_listeners(
@@ -3203,6 +4091,7 @@ mod tests {
             Arc::new(AlertDispatcher::new()),
             None,
             false,
+            &[],
         ));
         let (tx, rx) = watch::channel(false);
         spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, None, None, rx, None);
@@ -3263,6 +4152,7 @@ mod tests {
             Arc::new(AlertDispatcher::new()),
             None,
             false,
+            &[],
         ));
         let (tx, rx) = watch::channel(false);
         spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, None, None, rx, None);
@@ -3282,6 +4172,87 @@ mod tests {
         assert_eq!(runtime.snapshot_stats().aaaa_suppressed, 1);
 
         let _ = tx.send(true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn proxy_self_test_surfaces_real_upstream_error_and_passes_when_reachable() {
+        assert_eq!(
+            extract_url_host("https://dns.alidns.com/dns-query").as_deref(),
+            Some("dns.alidns.com")
+        );
+        assert_eq!(
+            extract_url_host("https://doh.pub:8443/dns-query").as_deref(),
+            Some("doh.pub")
+        );
+        assert_eq!(extract_url_port("https://doh.pub:8443/dns-query"), 8443);
+        assert_eq!(extract_url_port("https://dns.alidns.com/dns-query"), 443);
+
+        // 1. Self-test must pass immediately when local proxy answers valid A records
+        let dir = std::env::temp_dir().join(format!("rustdns_selftest_{}", rand::random::<u32>()));
+        let store = AppStore::new(dir.clone());
+        let cfg = LocalProxyConfig {
+            listen_port: 0,
+            enable_hosts_override: false,
+            ..LocalProxyConfig::default()
+        };
+        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let port = udp.local_addr().unwrap().port();
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let runtime = Arc::new(LiveRuntime::new(
+            store.clone(),
+            cfg,
+            None,
+            Arc::new(DnsProcessCorrelator::new()),
+            Arc::new(AlertDispatcher::new()),
+            None,
+            false,
+            &[],
+        ));
+        // Seed cache with a valid answer for www.baidu.com so test is 100% deterministic offline
+        let wire_ok = build_static_answer_response(
+            &parse_incoming_query(
+                &rustdns_core::dns_protocol::build_dns_query(0x1111, "www.baidu.com", RecordType::A)
+                    .unwrap(),
+            )
+            .unwrap(),
+            IpAddr::V4(Ipv4Addr::new(110, 242, 68, 3)),
+            120,
+        );
+        {
+            let mut c = runtime.cache.lock().unwrap();
+            let ep = c.current_epoch();
+            c.insert_checked(
+                ep,
+                "www.baidu.com",
+                1,
+                wire_ok,
+                "NOERROR".into(),
+                vec!["110.242.68.3".into()],
+                "Mock".into(),
+                120,
+            );
+        }
+        let (tx, rx) = watch::channel(false);
+        spawn_proxy_listeners(Arc::clone(&runtime), udp, tcp, None, None, rx, None);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        assert!(run_proxy_self_test(port, &runtime).await.is_ok());
+        let _ = tx.send(true);
+
+        // 2. When an upstream error was recorded, self-test surfaces the real error & protocol hint
+        if let Ok(mut err_slot) = runtime.last_upstream_error.lock() {
+            *err_slot = Some("阿里 DoQ (DoQ): QUIC 握手超时".into());
+        }
+        // Closed port ensures failure path executes cleanly
+        let closed_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let closed_port = closed_sock.local_addr().unwrap().port();
+        drop(closed_sock);
+        let (reason, hint) = run_proxy_self_test(closed_port, &runtime).await.unwrap_err();
+        assert!(reason.contains("QUIC 握手超时"), "got reason: {reason}");
+        assert!(!reason.contains("cloudflare.com"), "must not leak misleading cloudflare.com error");
+        assert!(!hint.is_empty());
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3336,6 +4307,61 @@ mod tests {
             qps
         );
     }
+
+    #[test]
+    fn selective_config_cache_invalidation_preserves_unaffected_entries() {
+        let base = LocalProxyConfig::default();
+
+        // 1. Changing alerts / telemetry privacy / cache budget triggers ZERO cache invalidation
+        let mut meta_only = base.clone();
+        meta_only.alerts.cooldown_secs = 90;
+        meta_only.cache_max_entries = 2048;
+        meta_only.cache_warmup_domains.push("example.org".into());
+        assert_eq!(
+            plan_config_cache_invalidation(&base, &meta_only),
+            CacheInvalidationPlan::None
+        );
+
+        // 2. Adding a domain block rule triggers Selective invalidation ONLY for that domain
+        let mut block_change = base.clone();
+        block_change.block_rules.push("||tracker.example.com^".into());
+        match plan_config_cache_invalidation(&base, &block_change) {
+            CacheInvalidationPlan::Selective {
+                clear_ipv6_https,
+                changed_patterns,
+            } => {
+                assert!(!clear_ipv6_https);
+                assert_eq!(changed_patterns, vec!["||tracker.example.com^"]);
+            }
+            other => panic!("expected Selective, got {:?}", other),
+        }
+
+        // 3. Toggling strip_https_ech triggers Selective IPv6/HTTPS invalidation
+        let mut v6_change = base.clone();
+        v6_change.strip_https_ech = true;
+        assert_eq!(
+            plan_config_cache_invalidation(&base, &v6_change),
+            CacheInvalidationPlan::Selective {
+                clear_ipv6_https: true,
+                changed_patterns: vec![],
+            }
+        );
+
+        // 4. Switching primary upstream or adding regex rule triggers Full invalidation
+        let mut up_change = base.clone();
+        up_change.primary_preset_id = "builtin-doh-cf".into();
+        assert_eq!(
+            plan_config_cache_invalidation(&base, &up_change),
+            CacheInvalidationPlan::Full
+        );
+
+        let mut regex_change = base.clone();
+        regex_change.block_rules.push("/^ads\\d+\\.example\\.com$/".into());
+        assert_eq!(
+            plan_config_cache_invalidation(&base, &regex_change),
+            CacheInvalidationPlan::Full
+        );
+    }
 }
 mod trace;
 
@@ -3365,8 +4391,31 @@ mod scene_tests {
 
         set_boost(Some(b));
         assert!(is_boost_active());
+
+        // Verify 4-stage counters are tracked independently from domain matches
+        record_boost_stage_event(true, false, false, false);
+        record_boost_stage_event(true, true, true, false);
+        record_boost_stage_event(true, true, true, true);
+        record_boost_dns_latency_us(12_000);
+        record_boost_dns_latency_us(16_000);
+
+        let detailed = boost_counters_detailed();
+        assert_eq!(detailed.matched_hits, 3);
+        assert_eq!(detailed.probe_started_hits, 2);
+        assert_eq!(detailed.pick_succeeded_hits, 2);
+        assert_eq!(detailed.order_changed_hits, 1);
+        assert_eq!(detailed.dns_latency_samples, 2);
+        assert_eq!(detailed.focus_dns_avg_ms, Some(14.0));
+
+        let ip_a: IpAddr = "1.1.1.1".parse().unwrap();
+        let ip_b: IpAddr = "2.2.2.2".parse().unwrap();
+        let ip_c: IpAddr = "3.3.3.3".parse().unwrap();
+        assert!(!did_ip_order_change(&[ip_a, ip_b, ip_c], &[ip_a, ip_b, ip_c], Some(2)));
+        assert!(did_ip_order_change(&[ip_a, ip_b, ip_c], &[ip_c, ip_a, ip_b], Some(2)));
+
         set_boost(None);
         assert!(!is_boost_active());
         assert_eq!(boost_counters(), (0, 0, 0));
+        assert_eq!(boost_counters_detailed(), BoostCounters::default());
     }
 }

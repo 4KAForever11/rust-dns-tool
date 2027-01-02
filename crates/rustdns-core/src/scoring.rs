@@ -52,13 +52,13 @@ impl RecommendMode {
                 jitter: 0.10,
                 stability: 0.10,
             },
-            // 开发模式：兼顾海外开发者域解析准确率与 CDN 质量
+            // 开发模式：更强调开发服务解析成功率、多域可达率与海外 CDN 质量
             RecommendMode::Dev => ScoreWeights {
-                latency: 0.25,
-                success: 0.30,
-                cdn: 0.25,
-                jitter: 0.10,
-                stability: 0.10,
+                latency: 0.18,
+                success: 0.35,
+                cdn: 0.27,
+                jitter: 0.08,
+                stability: 0.12,
             },
             // 隐私模式：强制仅限加密协议 (DoH / DoT / DoQ)，注重稳定性与成功率
             RecommendMode::Privacy => ScoreWeights {
@@ -132,72 +132,136 @@ pub fn score_preset(
                 stability: stability.map(|s| round1(s.stability_score)).unwrap_or(0.0),
             },
             summary: reason,
+            confidence: "low".to_string(),
+            confidence_label: "不可推荐".to_string(),
+            confidence_reason: "未通过基础可达性与健康门槛".to_string(),
+            sample_count: result.success_count,
         };
     }
 
     let weights = mode.weights();
 
-    // 1. DNS Resolution Latency (prefer warm steady-state latency for DoH/DoT/DoQ when available)
-    let eff_ms = result.warm_avg_ms.or(result.avg_ms).unwrap_or(999.0);
+    // 1. DNS Resolution Latency (prefer warm steady-state / median latency when available)
+    let eff_ms = result
+        .p50_ms
+        .filter(|_| result.success_count >= 5)
+        .or(result.warm_avg_ms)
+        .or(result.avg_ms)
+        .unwrap_or(999.0);
     let latency_score = (100.0 * (1.0 - ((eff_ms - 8.0).max(0.0) / 180.0).min(1.0)).powf(1.15))
         .clamp(0.0, 100.0);
 
-    // 2. Resolution Success Rate (steep penalty for any packet loss)
-    let success_score = (100.0 - result.loss_percent * 2.5).clamp(0.0, 100.0);
+    // 2. Resolution Success Rate (steep penalty for packet loss + dev-domain reachability in Dev mode)
+    let mut success_score = (100.0 - result.loss_percent * 2.5).clamp(0.0, 100.0);
+    if mode == RecommendMode::Dev && !result.domain_probes.is_empty() {
+        let dom_total = result.domain_probes.len() as f64;
+        let dom_ok = result
+            .domain_probes
+            .iter()
+            .filter(|d| d.ok_count > 0)
+            .count() as f64;
+        let dom_ratio = dom_ok / dom_total;
+        success_score = (success_score * (0.55 + 0.45 * dom_ratio)).clamp(0.0, 100.0);
+    }
 
-    // 3. CDN Connection Quality (neutral 72 baseline when CDN probe was disabled)
+    let attempted = result.cdn_probes.len();
+    let reached = result.cdn_probes.iter().filter(|p| p.ms.is_some()).count();
+    let cdn_enabled = attempted > 0 || result.cdn_tcp_ms.is_some();
+    let ratio = if attempted == 0 {
+        1.0
+    } else {
+        reached as f64 / attempted as f64
+    };
     let cdn_score = match result.cdn_tcp_ms {
         Some(cdn_ms) => (100.0 * (1.0 - ((cdn_ms - 15.0).max(0.0) / 220.0).min(1.0)).powf(1.1))
             .clamp(0.0, 100.0),
-        None => 72.0,
-    };
+        None => 0.0,
+    } * ratio;
 
-    // 4. Network Jitter
-    let jitter_ms = result.jitter_ms.unwrap_or(0.0);
-    let jitter_score = (100.0 * (1.0 - (jitter_ms / 40.0).min(1.0))).clamp(0.0, 100.0);
+    // 4. Network Jitter (with mild outlier penalty when large samples expose frequent spikes)
+    let jitter = result.jitter_ms.filter(|_| result.success_count >= 2);
+    let jitter_ms = jitter.unwrap_or(40.0);
+    let outlier_penalty = if result.success_count >= 5 && result.outlier_count >= 2 {
+        (result.outlier_count as f64 * 6.0).min(24.0)
+    } else {
+        0.0
+    };
+    let jitter_score =
+        (100.0 * (1.0 - (jitter_ms / 40.0).min(1.0)) - outlier_penalty).clamp(0.0, 100.0);
 
     // 5. Historical Stability (default 75 when no prior runs exist yet)
     let stability_score = stability
         .map(|s| s.stability_score.clamp(0.0, 100.0))
         .unwrap_or(75.0);
 
-    let total = (latency_score * weights.latency
+    // Missing CDN is excluded. Failed attempts retain their weight. A
+    // single successful reply provides no evidence of low jitter.
+    let weight = if cdn_enabled { 1.0 } else { 1.0 - weights.cdn };
+    let total = ((latency_score * weights.latency
         + success_score * weights.success
         + cdn_score * weights.cdn
         + jitter_score * weights.jitter
         + stability_score * weights.stability)
-        .clamp(0.0, 100.0);
+        / weight)
+        .clamp(0., 100.);
 
-    let summary = match mode {
-        RecommendMode::Gaming => format!(
-            "抖动 {:.1}ms · 成功率 {:.0}% · 延迟 {:.1}ms",
-            jitter_ms,
-            100.0 - result.loss_percent,
-            eff_ms
-        ),
-        RecommendMode::Video => match result.cdn_tcp_ms {
-            Some(c) => format!("CDN {:.0}ms · 延迟 {:.1}ms · 成功率 {:.0}%", c, eff_ms, 100.0 - result.loss_percent),
-            None => format!("延迟 {:.1}ms · 成功率 {:.0}%（建议开启 CDN 探测）", eff_ms, 100.0 - result.loss_percent),
-        },
-        RecommendMode::Privacy => format!(
-            "{:?} 加密 · 延迟 {:.1}ms · 成功率 {:.0}%",
-            preset.protocol,
-            eff_ms,
-            100.0 - result.loss_percent
-        ),
-        RecommendMode::Dev | RecommendMode::Balanced => match result.cdn_tcp_ms {
-            Some(c) => format!(
-                "延迟 {:.1}ms · CDN {:.0}ms · 抖动 {:.1}ms",
-                eff_ms, c, jitter_ms
+    // Recommendation confidence based on sample size, loss, outliers & historical continuity
+    let (confidence, confidence_label, confidence_reason) = if result.success_count < 3 {
+        (
+            "low",
+            "低可信 · 样本不足",
+            format!("仅 {} 次有效应答，建议用标准(10轮)或精准(30轮)复测", result.success_count),
+        )
+    } else if result.loss_percent >= 10.0 || result.outlier_count >= 3 {
+        (
+            "low",
+            "低可信 · 波动明显",
+            format!(
+                "丢包 {:.0}% / 异常尖刺 {} 次，链路波动较大",
+                result.loss_percent, result.outlier_count
             ),
-            None => format!(
-                "延迟 {:.1}ms · 成功率 {:.0}% · 抖动 {:.1}ms",
-                eff_ms,
-                100.0 - result.loss_percent,
-                jitter_ms
+        )
+    } else if result.success_count >= 10 && result.loss_percent == 0.0 && result.outlier_count <= 1 {
+        (
+            "high",
+            "高可信",
+            format!(
+                "{} 轮零丢包且尾部平稳{}",
+                result.success_count,
+                if cdn_enabled && reached > 0 { " · 含 CDN 实测" } else { "" }
             ),
-        },
+        )
+    } else {
+        (
+            "medium",
+            "中可信",
+            format!("{} 次有效样本，可满足常规选优；精准/深度模式可提高置信度", result.success_count),
+        )
     };
+
+    let cdn = match result.cdn_tcp_ms {
+        Some(ms) if attempted > 0 => format!("可达 {reached}/{attempted} · 中位 {ms:.1}ms"),
+        Some(ms) => format!("{ms:.1}ms"),
+        None if cdn_enabled => format!(
+            "0/{attempted} · {}",
+            result.cdn_probes[0].error.as_deref().unwrap_or("失败")
+        ),
+        None => "未检测".to_string(),
+    };
+    let jitter_txt = jitter
+        .map(|ms| format!("{ms:.1}ms"))
+        .unwrap_or_else(|| "样本不足".into());
+    let tail_txt = match result.p95_ms {
+        Some(p95) if result.outlier_count > 0 => {
+            format!(" · P95 {p95:.1}ms · 异常 {} 次", result.outlier_count)
+        }
+        Some(p95) => format!(" · P95 {p95:.1}ms"),
+        None => String::new(),
+    };
+    let summary = format!(
+        "延迟 {eff_ms:.1}ms{tail_txt} · 样本 {} · 抖动 {jitter_txt} · CDN {cdn}",
+        result.success_count
+    );
 
     PresetScore {
         preset_id: preset.id.clone(),
@@ -212,6 +276,10 @@ pub fn score_preset(
             stability: round1(stability_score),
         },
         summary,
+        confidence: confidence.to_string(),
+        confidence_label: confidence_label.to_string(),
+        confidence_reason,
+        sample_count: result.success_count,
     }
 }
 
@@ -327,6 +395,9 @@ mod tests {
             avg_ms: Some(avg),
             max_ms: Some(avg + jitter),
             jitter_ms: Some(jitter),
+            p50_ms: Some(avg),
+            p95_ms: None,
+            outlier_count: 0,
             first_ms: Some(avg),
             warm_avg_ms: Some(avg),
             loss_percent: loss,
@@ -334,11 +405,65 @@ mod tests {
             total_count: 3,
             resolved_ips: vec!["1.2.3.4".to_string()],
             cdn_tcp_ms: cdn,
+            cdn_probes: vec![],
+            domain_probes: vec![],
             suspected_pollution: polluted,
             rcode: Some("NOERROR".to_string()),
             error: None,
             tested_at: "2026-12-28T00:00:00Z".to_string(),
+            network_profile_id: None,
+            route_label: None,
+            scenario: None,
+            query_type: None,
+            precision_mode: None,
         }
+    }
+
+    #[test]
+    fn confidence_and_dev_mode_domain_reachability_work_accurately() {
+        let p = mk_preset("dev-dns", DnsProtocol::Doh);
+        let mut r = mk_result("dev-dns", 15.0, 0.0, 2.0, Some(30.0), false);
+        r.success_count = 1;
+        let low = score_preset(&p, &r, None, RecommendMode::Balanced);
+        assert_eq!(low.confidence, "low");
+
+        r.success_count = 10;
+        r.total_count = 10;
+        let high = score_preset(&p, &r, None, RecommendMode::Balanced);
+        assert_eq!(high.confidence, "high");
+
+        // In Dev mode, failing 2 out of 3 dev domains materially lowers score
+        let mut r_dev_bad = r.clone();
+        r_dev_bad.domain_probes = vec![
+            crate::models::DomainProbeStat { domain: "github.com".into(), ok_count: 0, total_count: 3, avg_ms: None },
+            crate::models::DomainProbeStat { domain: "api.github.com".into(), ok_count: 0, total_count: 3, avg_ms: None },
+            crate::models::DomainProbeStat { domain: "registry.npmjs.org".into(), ok_count: 3, total_count: 3, avg_ms: Some(15.0) },
+        ];
+        let mut r_dev_ok = r.clone();
+        r_dev_ok.domain_probes = vec![
+            crate::models::DomainProbeStat { domain: "github.com".into(), ok_count: 3, total_count: 3, avg_ms: Some(15.0) },
+            crate::models::DomainProbeStat { domain: "api.github.com".into(), ok_count: 3, total_count: 3, avg_ms: Some(15.0) },
+            crate::models::DomainProbeStat { domain: "registry.npmjs.org".into(), ok_count: 3, total_count: 3, avg_ms: Some(15.0) },
+        ];
+        assert!(
+            score_preset(&p, &r_dev_ok, None, RecommendMode::Dev).total_score
+                > score_preset(&p, &r_dev_bad, None, RecommendMode::Dev).total_score
+        );
+    }
+
+    #[test]
+    fn insufficient_samples_and_cdn_failure(){
+        let p=mk_preset("a",DnsProtocol::Udp);
+        let mut r=mk_result("a",10.,0.,0.,None,false);
+        let score=|r:&BenchmarkResult|score_preset(&p,r,None,RecommendMode::Balanced);
+        let baseline=score(&r);
+        assert!(baseline.summary.contains("未检测"));
+        r.cdn_probes.push(crate::models::CdnProbe{ip:"1.1.1.1".into(),error:Some("超时".into()),ms:None});
+        assert!(score(&r).total_score<baseline.total_score);
+        r.cdn_probes.clear();
+        r.success_count=1;
+        assert!(score(&r).summary.contains("样本不足"));
+        assert!(score(&r).total_score<baseline.total_score);
     }
 
     #[test]

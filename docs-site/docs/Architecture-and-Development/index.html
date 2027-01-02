@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与回归) — RustDNS v4.3.0 Docs</title>
-  <meta name="description" content="7-crate Rust Cargo workspace (rustdns-wfp, rustdns-netdiag), 10.1 MB idle RAM budget monitor, cargo-fuzz CI, 135 automated tests &amp; Build Provenance. 7-Crate 解耦架构、实测 10.1 MB 空闲资源预算、cargo-fuzz CI、135 项回归测试与发布信任。" />
-  <meta name="keywords" content="RustDNS, Windows DNS benchmark, Acrylic DNS wildcard Windows, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Game Focus Mode DNS, Bufferbloat Windows, Clash Verge DNS coexist, RustDNS v4.3" />
+  <title>7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与自动化回归) — RustDNS v4.7.0 Docs</title>
+  <meta name="description" content="7-crate Rust Cargo workspace, 4 engineering gates, 7 on-demand modules (&lt;10 MB private RAM / 0.62% idle CPU), 160 automated tests, 100k malformed-packet fuzzing &amp; Build Provenance. 7-Crate 解耦架构、四道开发纪律门槛、7 大按需挂载模块（&lt;10 MB 私有内存 / 0.62% CPU）、160 项测试与发布信任。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
   <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="RustDNS" />
-  <meta property="og:title" content="7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与回归) — RustDNS v4.3.0 Docs" />
-  <meta property="og:description" content="7-crate Rust Cargo workspace (rustdns-wfp, rustdns-netdiag), 10.1 MB idle RAM budget monitor, cargo-fuzz CI, 135 automated tests &amp; Build Provenance. 7-Crate 解耦架构、实测 10.1 MB 空闲资源预算、cargo-fuzz CI、135 项回归测试与发布信任。" />
+  <meta property="og:title" content="7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与自动化回归) — RustDNS v4.7.0 Docs" />
+  <meta property="og:description" content="7-crate Rust Cargo workspace, 4 engineering gates, 7 on-demand modules (&lt;10 MB private RAM / 0.62% idle CPU), 160 automated tests, 100k malformed-packet fuzzing &amp; Build Provenance. 7-Crate 解耦架构、四道开发纪律门槛、7 大按需挂载模块（&lt;10 MB 私有内存 / 0.62% CPU）、160 项测试与发布信任。" />
   <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/" />
   <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/settings.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与回归) — RustDNS v4.3.0 Docs" />
-  <meta name="twitter:description" content="7-crate Rust Cargo workspace (rustdns-wfp, rustdns-netdiag), 10.1 MB idle RAM budget monitor, cargo-fuzz CI, 135 automated tests &amp; Build Provenance. 7-Crate 解耦架构、实测 10.1 MB 空闲资源预算、cargo-fuzz CI、135 项回归测试与发布信任。" />
+  <meta name="twitter:title" content="7-Crate Architecture, Budget &amp; Regression (7-Crate 架构、资源预算与自动化回归) — RustDNS v4.7.0 Docs" />
+  <meta name="twitter:description" content="7-crate Rust Cargo workspace, 4 engineering gates, 7 on-demand modules (&lt;10 MB private RAM / 0.62% idle CPU), 160 automated tests, 100k malformed-packet fuzzing &amp; Build Provenance. 7-Crate 解耦架构、四道开发纪律门槛、7 大按需挂载模块（&lt;10 MB 私有内存 / 0.62% CPU）、160 项测试与发布信任。" />
   <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/settings.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"7-Crate Architecture, Budget & Regression — RustDNS v4.3.0","description":"7-crate Rust Cargo workspace (rustdns-wfp, rustdns-netdiag), 10.1 MB idle RAM budget monitor, cargo-fuzz CI, 135 automated tests & Build Provenance.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/","image":"https://4kaforever11.github.io/rust-dns-tool/images/settings.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"CLI, FAQ & Architecture","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"7-Crate Architecture, Budget & Regression","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"7-Crate Architecture, Budget & Regression — RustDNS v4.7.0","description":"7-crate Rust Cargo workspace, 4 engineering gates, 7 on-demand modules (<10 MB private RAM / 0.62% idle CPU), 160 automated tests, 100k malformed-packet fuzzing & Build Provenance.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/","image":"https://4kaforever11.github.io/rust-dns-tool/images/settings.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"5. CLI, FAQ & Architecture","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"7-Crate Architecture, Budget & Regression","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Architecture-and-Development/"}]}]}</script>
   <link rel="icon" type="image/png" href="../../images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,12 +46,12 @@
         <a class="brand" href="../../">
           <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
-          <span class="version-pill" id="version-pill">v4.3.0</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
           <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
           <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.3 Hub</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -92,12 +92,12 @@
             Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.3.0 Portable</a>
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
             <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">WFP · WinMTR · Focus →</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
-            Windows 10 / 11 x64 · 7 Rust Crates · GUI &amp; Headless CLI + Local MCP · Synced 1:1 with GitHub Wiki
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
           </div>
         </div>
 
@@ -105,10 +105,10 @@
           <div class="window-frame">
             <div class="window-chrome">
               <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
-              <span class="win-caption" id="showcase-caption">RustDNS v4.3.0 — Network Home</span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
             </div>
             <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
-              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.3.0 Screenshot" />
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
             </button>
           </div>
           <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
@@ -133,19 +133,20 @@
           <noscript>
             <ul>
               <li><a href="../../docs/Home/">Documentation Home</a></li>
-              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
-              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
-              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
-              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
-              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
               <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
-              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
-              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
-              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
               <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
               <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
               <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
-              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
             </ul>
           </noscript>
         </div>
@@ -157,7 +158,7 @@
         <div class="trust-copy">
           <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
           <p id="trust-desc">
-            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
             <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
@@ -166,17 +167,17 @@
         </div>
         <div class="code-card">
           <div class="code-card-head">
-            <span>PowerShell · Verify v4.3.0 Release</span>
+            <span>PowerShell · Verify v4.7.0 Release</span>
             <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
           </div>
           <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
-Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
 
 # 2. Verify GitHub Actions Build Provenance attestation
-gh attestation verify .\RustDNS-v4.3.0-windows-x64-portable.exe --owner 4KAForever11
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
 
 # 3. Connect headless CLI as local stdio MCP Server
-rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
     </section>
@@ -188,7 +189,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
         <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
-        <span class="sidebar-meta">14 Guides</span>
+        <span class="sidebar-meta">15 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
     </aside>
@@ -206,18 +207,18 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
 
-      <div id="article-content" class="markdown-body"><h1>7-Crate Architecture, Resource Budget &amp; Regression Discipline (v4.3.0) / 7-Crate 架构、资源预算与自动化回归</h1>
+      <div id="article-content" class="markdown-body"><h1>7-Crate Architecture, Resource Budget &amp; Regression Discipline (v4.7.0) / 7-Crate 架构、资源预算与自动化回归</h1>
 <hr />
 <h2>🌐 English</h2>
 <h3>1. 7-Crate Modular Cargo Workspace</h3>
-<p>To prevent feature sprawl and keep every heavy subsystem independently testable and lazily mounted, RustDNS v4.3.0 enforces strict crate boundaries across <strong>7 workspace members</strong>:</p>
-<ul><li><code>crates/rustdns-core</code>: Zero-GUI / zero-Win32 pure Rust DNS wire protocol (RFC 1035 / EDNS0 / ECS / DoH / DoT / DoQ), 5-factor benchmark scoring, 100k+ reversed-label rule trie, threat heuristics, optimistic cache, and shared serializable models.</li><li><code>crates/rustdns-win</code>: Native Win32 IP Helper, <code>SetInterfaceDnsSettings</code>, transactional <code>dns_switch</code>, ETW DNS client subscriber (<code>3006/3008/3018/3020</code>), Authenticode/Catalog process verification, Hosts manager, port guard, and Clash/v2rayN proxy coexistence.</li><li><code>crates/rustdns-wfp</code> *(New independent crate)*: Decoupled user-mode Windows Filtering Platform (<code>FWPM_SESSION_FLAG_DYNAMIC</code>) dynamic sessions, complement-range bare-IP filter planner, live TCP owner-PID table reader, and lazy embedded DB-IP Lite GeoIP/ASN lookup.</li><li><code>crates/rustdns-netdiag</code> *(New independent crate)*: Decoupled driverless Win32 <code>IcmpSendEcho2</code> WinMTR &amp; binary-search PMTU, process-aware Game/Meeting Focus Mode, Bufferbloat unloaded-vs-loaded engine, and native Win32 <code>SendARP</code> LAN gateway MAC jump tracker.</li><li><code>crates/rustdns-proxy</code>: Standalone dual-stack <code>127.0.0.1:53</code> proxy engine with lock-free <code>ArcSwap</code> hot path, Acrylic wildcard/regex/CNAME/NX local overrides (<code>local_rules.rs</code>, <code>rule_files.rs</code>), Focus Mode ephemeral overlay (<code>ArcSwapOption&lt;Boost&gt;</code>), <code>SpeedPick</code>, SQLite WAL telemetry, risk engine, and sandboxed Rhai hooks.</li><li><code>crates/rustdns-cli</code>: Headless CLI (<code>rustdns.exe</code>) + built-in stdio <strong>MCP Server</strong> (<code>rustdns mcp</code>).</li><li><code>src-tauri</code>: Thin Tauri 2 IPC shell, tray console, <code>WM_ENDSESSION</code> shutdown protection, shared lazy GeoIP bridge, 6s startup updater + Stable/Beta dual channels, and Win32 <code>runtime_budget</code> monitor.</li></ul>
-<h3>2. Four Engineering Discipline Gates</h3>
-<ol><li><strong>On-Demand Module Mounting (&lt; 30 MB RAM / &lt; 1% CPU target)</strong>: All 6 optional modules (<code>wfp-firewall</code>, <code>netdiag</code>, <code>local-proxy</code>, <code>telemetry-db</code>, <code>risk-baseline</code>, <code>rhai-hooks</code>) are tracked live in <strong>Settings → Resource Budget</strong>. WFP and WinMTR share one single lazy GeoIP/ASN instance that can be released to <strong>0 MB</strong> when idle (real measured idle memory after cache trim: <strong>10.1 MB private / 3.6 MB working set</strong>).</li><li><strong>UI Restraint (Simple vs. Pro)</strong>: Everyday users stay in <strong>Simple Mode</strong>; advanced rule editors, hop tables, WFP sessions, and NIC tuning stay tucked inside <strong>Pro Mode</strong> with collapsible detail panels.</li><li><strong>Destructive Self-Healing Verification</strong>: Before every release, automated tests + live <code>taskkill /F</code> smoke runs verify that dynamic WFP rules, <code>proxy_active.lock</code> crash recovery, Focus Mode overlays, and DNS snapshots restore cleanly with zero network lockouts.</li><li><strong>Protocol Fuzzing CI &amp; Dual Update Channels</strong>: <code>.github/workflows/dns-parser-fuzz.yml</code> runs scheduled weekly <strong><code>cargo-fuzz</code></strong> (<code>fuzz_dns_parser</code>) alongside 100k deterministic malformed-packet unit tests; updates split cleanly into <strong>Stable / Beta</strong> channels verified by official GitHub SHA-256 checksums.</li></ol>
-<figure class="md-figure"><img src="../../images/settings.png" alt="Settings v4.3.0 — Real-time Resource Budget Monitor showing 10.1 MB private / 3.6 MB WS &amp; all optional modules unloaded" /></figure>
+<p>To prevent feature sprawl and keep every heavy subsystem independently testable and lazily mounted, RustDNS <strong>v4.7.0</strong> enforces strict crate boundaries across <strong>7 workspace members</strong>:</p>
+<ul><li><code>crates/rustdns-core</code>: Zero-GUI / zero-Win32 pure Rust DNS wire protocol (RFC 1035 / EDNS0 / ECS / DoH / DoT / DoQ), 5-tier precision benchmark &amp; 5-factor scoring, isolated network profile store, 100k+ reversed-label rule trie, granular optimistic cache with selective invalidation, threat heuristics, and shared serializable models.</li><li><code>crates/rustdns-win</code>: Native Win32 IP Helper, <code>SetInterfaceDnsSettings</code>, transactional <code>dns_switch</code>, ETW DNS client subscriber (<code>3006/3008/3018/3020</code>), Authenticode/Catalog process verification (with fast self-PID path), Hosts manager, wildcard <code>0.0.0.0:53</code> port guard, and Clash/v2rayN proxy coexistence.</li><li><code>crates/rustdns-wfp</code>: Decoupled user-mode Windows Filtering Platform (<code>FWPM_SESSION_FLAG_DYNAMIC</code>) dynamic sessions, complement-range bare-IP filter planner, live TCP owner-PID table reader, and lazy embedded DB-IP Lite GeoIP/ASN lookup.</li><li><code>crates/rustdns-netdiag</code>: Decoupled driverless Win32 <code>IcmpSendEcho2</code> (IPv4) &amp; <code>Icmp6SendEcho2</code> (IPv6) WinMTR Pro, binary-search PMTU, Focus Mode 2.0 (6 curated presets, 4-stage counters, session end reports), Bufferbloat engine, and native Win32 <code>SendARP</code> LAN gateway MAC jump tracker.</li><li><code>crates/rustdns-proxy</code>: Standalone dual-stack <code>127.0.0.1:53</code> proxy engine with lock-free <code>ArcSwap</code> hot path &amp; concurrent DoH bootstrap <code>ArcSwap&lt;reqwest::Client&gt;</code>, Acrylic wildcard/regex/CNAME/NX local overrides, granular Cache Manager, temporary allowlist, Filter Health Audit 2.0 (5-version rollback), Path Trace + 18-site batch tester, Focus Mode ephemeral overlay, <code>SpeedPick</code>, SQLite WAL telemetry, risk engine, and sandboxed Rhai hooks.</li><li><code>crates/rustdns-cli</code>: Headless CLI (<code>rustdns.exe</code>) + built-in stdio <strong>MCP Server</strong> (<code>rustdns mcp</code>).</li><li><code>src-tauri</code>: Thin Tauri 2 IPC shell, <code>fault_center.rs</code> (short-lived SQLite WAL Fault Timeline, Common Site Monitor &amp; Redacted Export), <code>site_probe.rs</code> (Site Doctor 2.0), <code>insights.rs</code> (Smart Quality Analysis 2.0), <code>firewall.rs</code> (WFP Firewall 2.0 timed/exit rules, read-only preview, undo &amp; timeline), tray console, <code>WM_ENDSESSION</code> shutdown guard, 6s startup updater + Stable/Beta channels, and Win32 <code>runtime_budget</code> monitor.</li></ul>
+<h3>2. Four Engineering Discipline Gates (Verified v4.7.0 Scorecard)</h3>
+<p>| Discipline Gate | Concrete Implementation in v4.7.0 | Verified Measured Baseline | | --- | --- | --- | | <strong>Gate 1 · On-Demand Module Mounting</strong> | All <strong>7 heavy modules</strong> (<code>wfp-firewall</code>, <code>netdiag</code>, <code>fault-center</code>, <code>local-proxy</code>, <code>telemetry-db</code>, <code>risk-baseline</code>, <code>rhai-hooks</code>) mount strictly on demand and report live state in <strong>Settings → Resource Budget</strong>. WFP and WinMTR share one lazy releasable GeoIP/ASN index; <code>fault-center</code> uses short-lived WAL connections with <code>0</code> background threads. | Real measured live EXE: <strong><code>8.73–9.92 MB</code> private RAM / <code>28.81 MB</code> WS</strong> (<code>&lt; 30 MB</code> target), steady idle CPU <strong><code>0.62%</code></strong> (<code>&lt; 1%</code> target) | | <strong>Gate 2 · UI Restraint</strong> | Strict separation between <strong>Simple Mode</strong> (new users productive in 10 seconds) and <strong>Pro Mode</strong> (deep workbenches with collapsible advanced panels). | Clean uncluttered Simple Mode + structured Pro Mode tabs | | <strong>Gate 3 · Destructive Self-Healing</strong> | Every release passes <code>scripts/verify-regression.ps1</code> (<strong>151 workspace unit tests + 9 integration/self-healing regression tests = 160 passed, 0 failed</strong>) plus live <code>taskkill /F</code> kill tests verifying zero stale <code>proxy_active.lock</code> / <code>safe_apply_pending.json</code>, dynamic WFP kernel cleanup, and intact host NIC DNS. | <strong>160/160 PASS</strong>, <code>STALE_ACTIVE_LOCK=False</code>, <code>STALE_SAFE_PENDING=False</code>, <code>DNS_INTACT=True</code> | | <strong>Gate 4 · Protocol Fuzzing &amp; Dual Channels</strong> | <code>rustdns-core</code> unit tests run <strong>100,000 malformed DNS wire packets (<code>0</code> panics)</strong> on every CI run alongside weekly scheduled <strong><code>cargo-fuzz</code></strong> (<code>fuzz_dns_parser</code> in <code>.github/workflows/dns-parser-fuzz.yml</code>); updater separates <strong>Stable / Beta</strong> channels with mandatory SHA-256 checksum checks. | <strong>0 panics</strong> across 100k malformed packets + weekly libFuzzer CI + SLSA Provenance |</p>
+<figure class="md-figure"><img src="../../images/settings.png" alt="Settings v4.7.0 — Real-time Resource Budget Monitor showing all 7 on-demand modules including Fault Center and &lt;30 MB idle RAM" /></figure>
 <h3>3. Build &amp; Verification Commands</h3>
 <pre><code>npm ci
-# Full gate: TypeScript check + Vite build + 130 workspace tests + 5 integration regression tests
+# Full gate: TypeScript check + Vite build + 151 workspace unit tests + 9 integration regression tests
 .\scripts\verify-regression.ps1
 
 # Always build portable GUI via Tauri CLI so custom-protocol embeds dist/ (never bare cargo build)
@@ -225,32 +226,34 @@ npm run tauri build -- --no-bundle
 cargo build --release -p rustdns-cli</code></pre>
 <hr />
 <h2>🇨🇳 简体中文</h2>
-<h2>1. 七 Crate 解耦 Cargo Workspace 架构（v4.3.0）</h2>
-<p>为了防止中大型工具演变为难以维护的“缝合怪”，RustDNS v4.3.0 坚持清晰分层的 <strong>7 Crate 模块化架构</strong>，将协议核心、Win32 系统层、WFP 防火墙、无驱动网络诊断、本地代理、无头 CLI 与 Tauri 外壳彻底隔离：</p>
+<h2>1. 七 Crate 解耦 Cargo Workspace 架构（v4.7.0）</h2>
+<p>为了防止中大型桌面工具演变为难以维护的“重构火葬场”，RustDNS v4.7.0 坚持清晰分层的 <strong>7 Crate 模块化架构</strong>，将协议核心、Win32 系统层、WFP 防火墙、无驱动网络诊断、本地代理、无头 CLI 与薄 Tauri 外壳彻底隔离：</p>
 <pre><code>rust-dns-tool/
-├── Cargo.toml                         # Workspace 根配置与共享依赖版本锁定（v4.3.0）
-├── .github/workflows/
-│   ├── ci.yml                         # 全工作区 cargo test + 专项回归 + GUI / CLI 构建验证
-│   ├── dns-parser-fuzz.yml            # 每周定时 cargo-fuzz 畸形 DNS 报文模糊测试 CI
-│   ├── docs-pages.yml                 # 静态 SEO 双语文档站自动构建与部署
-│   └── release.yml                    # Tag 触发自动发布（便携版 / CLI / latest.json / SHA256SUMS / SignPath / Provenance）
+├── Cargo.toml                         # Workspace 根配置与共享依赖版本锁定（v4.7.0）
+├── .github/
+│   ├── ISSUE_TEMPLATE/                # 中英双语结构化 Bug 反馈表单 (bug_report.yml)
+│   └── workflows/
+│       ├── ci.yml                     # 全工作区 cargo test + 9 项专项回归 + GUI / CLI 构建验证
+│       ├── dns-parser-fuzz.yml        # 每周定时 cargo-fuzz 畸形 DNS 报文模糊测试 CI
+│       ├── docs-pages.yml             # 静态 SEO 双语文档站自动构建与部署
+│       └── release.yml                # Tag 触发自动发布（便携版 / CLI / latest.json / SHA256SUMS / SignPath / Provenance）
 ├── fuzz/
 │   ├── Cargo.toml                     # cargo-fuzz 独立配置
 │   └── fuzz_targets/
 │       └── fuzz_dns_parser.rs         # RFC 1035 / Type 65 / TTL / IP 改写模糊测试靶点
 ├── crates/
-│   ├── rustdns-core/                  # 零 GUI / 零 Win32 耦合的核心算法与协议库
-│   ├── rustdns-win/                   # 原生 Win32 DNS 切换、ETW 订阅、Hosts 治理、代理共存、单实例锁
-│   ├── rustdns-wfp/                   # [v4.3 独立] 用户态动态 WFP 防火墙会话、裸 IP 补集规划、离线 GeoIP/ASN
-│   ├── rustdns-netdiag/               # [v4.3 独立] Win32 IcmpSendEcho2 无驱动 MTR/PMTU、游戏专注、Bufferbloat、Win32 SendARP
-│   ├── rustdns-proxy/                 # 独立 127.0.0.1:53 代理、Acrylic 本地覆写、SpeedPick、SQLite WAL、Rhai 沙盒钩子
+│   ├── rustdns-core/                  # 零 GUI / 零 Win32 核心协议、5 档精准测速、独立网络档案、规则树与精细缓存
+│   ├── rustdns-win/                   # 原生 Win32 DNS 切换、ETW 订阅、Hosts 治理、0.0.0.0:53 冲突检测、代理共存
+│   ├── rustdns-wfp/                   # 用户态动态 WFP 防火墙会话、裸 IP 补集规划、离线 GeoIP/ASN
+│   ├── rustdns-netdiag/               # Win32 IcmpSendEcho2/Icmp6SendEcho2 双栈 WinMTR Pro、专注模式 2.0、Bufferbloat、SendARP
+│   ├── rustdns-proxy/                 # 127.0.0.1:53 代理、并发 DoH 引导、缓存管理、临时放行、订阅审计 2.0、Acrylic 覆写、Rhai 钩子
 │   └── rustdns-cli/                   # 无头 CLI (rustdns.exe) + 本地 stdio MCP Server (rustdns mcp)
-├── src-tauri/                         # 薄 Tauri 2 IPC 适配层、共享按需 GeoIP、资源预算监控、双通道更新器
+├── src-tauri/                         # 薄 Tauri 2 IPC 外壳、故障中心 (fault_center.rs)、网站诊断 2.0 (site_probe.rs)、质量 2.0、WFP 2.0、资源预算
 └── src/                               # React 19 + TypeScript + Vite 前端（双模式、中英双语、6 秒启动更新弹窗）</code></pre>
 <hr />
-<h2>2. 中大型项目四道开发纪律落地情况</h2>
-<p>| 管控维度 | RustDNS v4.3.0 工程落地 | 实测基线 | | --- | --- | --- | | <strong>模块按需挂载</strong> | <code>wfp-firewall</code>、<code>netdiag</code>、<code>local-proxy</code>、<code>telemetry-db</code>、<code>risk-baseline</code>、<code>rhai-hooks</code> 六大模块全部按需加载，MTR 与 WFP 共享同一份可回收 GeoIP/ASN 索引 | 实测空闲私有内存 <strong><code>10.1 MB</code></strong> / 工作集 <strong><code>3.6 MB</code></strong>（远低于 <code>&lt; 30 MB</code> 红线） | | <strong>界面克制分级</strong> | 严格划分「简洁模式」与「专业模式」；专业模式中的进程/域名明细与网卡底层调优默认折叠，新手 10 秒上手 | 首页零弹窗干扰，高阶能力收口清晰 | | <strong>断网自愈回归测试</strong> | 每次发版前运行 <code>scripts/verify-regression.ps1</code>（130 项全工作区测试 + 5 项专项回归），并实机对打包 EXE 执行 <code>taskkill /F</code> 强杀验证动态 WFP、崩溃锁与宿主 DNS | 零“用完断网”残留，强杀后 100% 自动恢复 | | <strong>协议与边界加固</strong> | 常规测试内置 10 万畸形包压测 + CI 每周运行 <code>cargo-fuzz</code>；更新中心划分 <strong>Stable / Beta</strong> 双通道并接入启动 6 秒自动弹窗与官方 SHA-256 双重校验 | 畸形报文 0 Panic，更新校验防篡改 |</p>
-<figure class="md-figure"><img src="../../images/settings.png" alt="设置页 v4.3.0 — 实时资源预算与按需模块监控（实测后端内存 10.1 MB / WS 3.6 MB）" /></figure>
+<h2>2. 中大型项目四道开发纪律（v4.7.0 实测验收表）</h2>
+<p>| 管控维度 | RustDNS v4.7.0 工程落地 | 实机验证数据 | | --- | --- | --- | | <strong>一、模块按需挂载</strong> | <code>wfp-firewall</code>、<code>netdiag</code>、<code>fault-center</code>、<code>local-proxy</code>、<code>telemetry-db</code>、<code>risk-baseline</code>、<code>rhai-hooks</code> <strong>7 大模块</strong>全部按需加载并实时汇报于「偏好设置 → 资源预算」；MTR 与 WFP 共享同一份可回收 GeoIP/ASN；故障时间轴与网站监测采用短连接 SQLite WAL（<code>0</code> 常驻线程） | 实机便携版后端独占内存 <strong><code>8.73–9.92 MB</code></strong> / 工作集 <strong><code>28.81 MB</code></strong>（<code>&lt; 30 MB</code> 红线），稳态空闲 CPU <strong><code>0.62%</code></strong>（<code>&lt; 1%</code> 红线） | | <strong>二、界面克制分级</strong> | 严格区分「简洁模式」（新手 10 秒上手测速/体检/诊断/恢复）与「专业模式」（故障时间轴、缓存管理、规则审计、WFP 2.0、WinMTR Pro 等专业面板与默认折叠明细） | 新手界面清爽零干扰，进阶工作台层次清晰 | | <strong>三、断网自愈回归测试</strong> | 发版前完整执行 <code>scripts/verify-regression.ps1</code>（<strong>151 项工作区单元测试 + 9 项专项回归 = 共 160 项全绿</strong>），并对打包 EXE 执行实机 <code>taskkill /F</code> 强制击杀验证动态 WFP、崩溃锁与宿主 DNS | <strong>160/160 PASS</strong>，强杀后 <code>proxy_active.lock</code> / <code>safe_apply_pending.json</code> 零残留、宿主机 DNS 100% 完好 | | <strong>四、协议与边界加固</strong> | <code>rustdns-core</code> 单测内置 <strong>10 万畸形 DNS 报文压测</strong>（<code>fuzz_resilience_100k_malformed_wire_packets_zero_panics</code>），叠加每周定时 <code>cargo-fuzz</code> CI；更新中心划分 <strong>Stable / Beta</strong> 双通道并强制核对官方 SHA-256 | 10 万畸形包 <strong>0 Panic</strong>，每周 CI 模糊测试 + SLSA Build Provenance |</p>
+<figure class="md-figure"><img src="../../images/settings.png" alt="设置页 v4.7.0 实机 — 实时资源预算监控 7 大按需挂载模块（含网络故障时间轴 &amp; 网站监测库，短连接 WAL 0 常驻线程）" /></figure>
 <hr />
 <h2>3. 本地源码编译与自动化回归</h2>
 <pre><code># 1. 克隆仓库并安装前端依赖
@@ -258,7 +261,7 @@ git clone https://github.com/4KAForever11/rust-dns-tool.git
 cd rust-dns-tool
 npm ci
 
-# 2. 运行完整验证门禁（TS 检查 + Vite 构建 + 130 项单元测试 + 5 项专项回归）
+# 2. 运行完整验证门禁（TS 检查 + Vite 构建 + 151 项单元测试 + 9 项专项回归）
 .\scripts\verify-regression.ps1
 
 # 3. 构建 Release 便携单文件 GUI（必须经由 Tauri CLI 嵌入 dist/，切勿裸跑 cargo build）
@@ -283,7 +286,7 @@ cargo run -p rustdns-wfp --example wfp_recovery</code></pre></div>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>RustDNS</strong> <span id="footer-copy">v4.3.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
         <a href="../../" id="ft-overview">Overview</a>
@@ -302,7 +305,7 @@ cargo run -p rustdns-wfp --example wfp_recovery</code></pre></div>
     <div class="search-dialog">
       <div class="search-input-row">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
         <button id="search-close" class="kbd-btn" type="button">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>

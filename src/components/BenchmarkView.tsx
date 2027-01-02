@@ -3,8 +3,10 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
+  Clock,
   Flame,
   Globe,
+  Layers,
   Lock,
   Play,
   Radar,
@@ -13,12 +15,13 @@ import {
   Shield,
   Square,
   Star,
+  Trash2,
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BENCHMARK_SCENARIOS, protocolBadgeLabel } from "../lib/format";
 import type { Dict } from "../lib/i18n";
-import { RECOMMEND_MODE_OPTIONS, scorePreset } from "../lib/scoring";
+import { RECOMMEND_MODE_OPTIONS } from "../lib/scoring";
 import type {
   AdapterInfo,
   ApplyDnsRequest,
@@ -26,8 +29,10 @@ import type {
   BenchmarkResult,
   DnsPreset,
   LocalProxyStatus,
+  NetworkBenchmarkProfile,
+  NetworkProfileSummary,
+  PrecisionMode,
   PresetScore,
-  PresetStabilityRecord,
   RecommendMode,
   SystemEnvInfo,
 } from "../types/dns";
@@ -45,9 +50,15 @@ interface BenchmarkViewProps {
   adapter: AdapterInfo | null;
   proxyStatus?: LocalProxyStatus | null;
   dohAllowFallback?: boolean;
+  activeNetworkProfile?: NetworkBenchmarkProfile | null;
+  savedNetworkProfiles?: NetworkProfileSummary[];
+  inspectingProfileId?: string | null;
+  onInspectProfile?: (profileId: string | null) => void;
+  onDeleteNetworkProfile?: (profileId: string) => void;
+  continuousActive?: boolean;
   presets: DnsPreset[];
   results: Record<string, BenchmarkResult>;
-  stabilityMap: Record<string, PresetStabilityRecord>;
+  ranking: PresetScore[];
   recommendMode: RecommendMode;
   onChangeRecommendMode: (mode: RecommendMode) => void;
   benchmarkConfig: BenchmarkConfig;
@@ -75,15 +86,52 @@ function getTier(ms: number): "fast" | "mid" | "slow" {
   return "slow";
 }
 
+const PRECISION_MODES: Array<{
+  id: PrecisionMode;
+  label: string;
+  rounds: number;
+  hint: string;
+}> = [
+  { id: "fast", label: "快速 · 3轮", rounds: 3, hint: "快速初筛可用节点" },
+  { id: "standard", label: "标准 · 10轮", rounds: 10, hint: "日常均衡对比（含 P50/P95）" },
+  { id: "precise", label: "精准 · 30轮", rounds: 30, hint: "分批限流探测，准确比较长期稳定性" },
+  { id: "deep", label: "深度 · 100轮", rounds: 100, hint: "长尾延迟与异常值深度剖析（可随时取消）" },
+  { id: "continuous", label: "持续监测", rounds: 10, hint: "按定时间隔持续追踪高峰/低谷波动" },
+];
+
+function formatProfileTime(iso: string | null | undefined): string {
+  if (!iso) return "尚未测速";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const mins = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins} 分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} 小时前`;
+  return `${Math.floor(hrs / 24)} 天前`;
+}
+
+function confidencePillClass(conf?: string): string {
+  if (conf === "high") return "pill-positive";
+  if (conf === "medium") return "pill-neutral";
+  return "pill-warning";
+}
+
 export function BenchmarkView({
   dict,
   env,
   adapter,
   proxyStatus,
   dohAllowFallback,
+  activeNetworkProfile,
+  savedNetworkProfiles = [],
+  inspectingProfileId,
+  onInspectProfile,
+  onDeleteNetworkProfile,
+  continuousActive = false,
   presets,
   results,
-  stabilityMap,
+  ranking,
   recommendMode,
   onChangeRecommendMode,
   benchmarkConfig,
@@ -162,15 +210,9 @@ export function BenchmarkView({
     }
   }, [benchmarking, tableHovered, frozenOrder]);
 
-  const scoreMap = useMemo(() => {
-    const map: Record<string, PresetScore> = {};
-    for (const p of presets) {
-      const r = results[p.id];
-      if (!r) continue;
-      map[p.id] = scorePreset(p, r, stabilityMap[p.id], recommendMode);
-    }
-    return map;
-  }, [presets, results, stabilityMap, recommendMode]);
+  const scoreMap = useMemo(()=>Object.fromEntries(ranking.map(s=>[s.presetId,s])),[ranking]);
+  const minimum = useMemo(()=>filteredPresets.filter(p=>results[p.id]?.avgMs!=null)
+    .sort((a,b)=>results[a.id].avgMs!-results[b.id].avgMs!)[0],[filteredPresets,results]);
 
   const sortedPresets = useMemo(() => {
     const list = [...filteredPresets];
@@ -244,7 +286,7 @@ export function BenchmarkView({
       const sc = scoreMap[p.id];
       if (
         sc?.eligible &&
-        (bestScore === null || sc.totalScore > bestScore.totalScore)
+        (bestScore === null || ranking.indexOf(sc)<ranking.indexOf(bestScore))
       ) {
         bestScore = sc;
         bestPreset = p;
@@ -270,7 +312,7 @@ export function BenchmarkView({
       fastestMs: bestResult?.avgMs ?? null,
       scaleMax,
     };
-  }, [filteredPresets, results, scoreMap]);
+  }, [filteredPresets, results, scoreMap, ranking]);
 
   const isPresetActive = (preset: DnsPreset): boolean => {
     if (!adapter) return false;
@@ -359,6 +401,22 @@ export function BenchmarkView({
     ? presets.find((p) => p.id === drawerPresetId) ?? null
     : null;
   const drawerResult = drawerPreset ? results[drawerPreset.id] ?? null : null;
+  const drawerScore = drawerPreset ? scoreMap[drawerPreset.id] ?? null : null;
+  const activePrecision: PrecisionMode =
+    (benchmarkConfig.precisionMode as PrecisionMode | undefined) ??
+    (benchmarkConfig.rounds >= 80
+      ? "deep"
+      : benchmarkConfig.rounds >= 25
+      ? "precise"
+      : benchmarkConfig.rounds >= 8
+      ? "standard"
+      : "fast");
+  const inspectingSummary = inspectingProfileId
+    ? savedNetworkProfiles.find((p) => p.profileId === inspectingProfileId) ?? null
+    : null;
+  const isViewingReadonlyArchive =
+    Boolean(inspectingProfileId) &&
+    inspectingProfileId !== activeNetworkProfile?.profileId;
 
   const findingText = useMemo(() => {
     if (scopeStats.fastestPreset && scopeStats.fastestMs !== null) {
@@ -397,14 +455,14 @@ export function BenchmarkView({
             <Zap />
             <span>{dict.applyBest}</span>
           </button>
-          {benchmarking ? (
+          {benchmarking || continuousActive ? (
             <button
               type="button"
               className="btn btn-danger"
               onClick={onCancelBenchmark}
             >
               <Square />
-              <span>{dict.stopBenchmark}</span>
+              <span>{continuousActive ? "停止持续监测" : dict.stopBenchmark}</span>
             </button>
           ) : (
             <button
@@ -415,7 +473,11 @@ export function BenchmarkView({
               title="F5"
             >
               <Play />
-              <span>{dict.startBenchmark}</span>
+              <span>
+                {activePrecision === "continuous"
+                  ? "开始持续监测"
+                  : dict.startBenchmark}
+              </span>
             </button>
           )}
         </div>
@@ -431,6 +493,100 @@ export function BenchmarkView({
         dohAllowFallback={dohAllowFallback}
         onCopied={onCopied}
       />
+
+      {/* v4.4.0 Isolated Network Environment Profile Strip */}
+      {activeNetworkProfile && (
+        <section
+          className="scenario-bar"
+          role="region"
+          aria-label="当前网络测速档案"
+          style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <Layers size={14} style={{ color: "var(--accent)", flexShrink: 0 }} />
+            <strong style={{ fontSize: 12.5 }}>
+              {isViewingReadonlyArchive
+                ? inspectingSummary?.label ?? "历史档案"
+                : activeNetworkProfile.label}
+            </strong>
+            <span className="pill pill-neutral" title="本次测速实际采用的出网探测路径">
+              {isViewingReadonlyArchive
+                ? inspectingSummary?.routeLabel ?? "只读归档"
+                : activeNetworkProfile.routeLabel}
+            </span>
+            <span className="pill pill-neutral mono">
+              {activeNetworkProfile.ipv4Available ? "IPv4" : "无 IPv4"}
+              {activeNetworkProfile.ipv6Available ? " · IPv6" : ""}
+            </span>
+            {isViewingReadonlyArchive ? (
+              <span className="pill pill-warning">只读查看 · 非当前网络</span>
+            ) : activeNetworkProfile.stale ? (
+              <span
+                className="pill pill-warning"
+                title="距上次测速已超过 24 小时，网络状态可能已变化"
+              >
+                <Clock size={10} style={{ marginRight: 3 }} />
+                超过 24 小时 · 建议复测
+              </span>
+            ) : (
+              <span className="panel-sub" style={{ fontSize: 11.5 }}>
+                最近测速：{formatProfileTime(activeNetworkProfile.lastBenchmarkedAt)}
+              </span>
+            )}
+          </div>
+
+          {onInspectProfile && savedNetworkProfiles.length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <select
+                aria-label="查看各网络环境独立档案"
+                value={inspectingProfileId ?? activeNetworkProfile.profileId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onInspectProfile(
+                    val === activeNetworkProfile.profileId ? null : val
+                  );
+                }}
+                style={{ fontSize: 12, padding: "4px 8px", maxWidth: 240 }}
+              >
+                <option value={activeNetworkProfile.profileId}>
+                  当前网络 · {activeNetworkProfile.label}
+                </option>
+                {savedNetworkProfiles
+                  .filter((p) => p.profileId !== activeNetworkProfile.profileId)
+                  .map((p) => (
+                    <option key={p.profileId} value={p.profileId}>
+                      {p.isLegacy ? "[历史只读] " : ""}
+                      {p.label} ({p.testedCount} 组
+                      {p.bestAvgMs != null ? ` · ${p.bestAvgMs.toFixed(0)}ms` : ""}
+                      {p.stale ? " · >24h" : ""})
+                    </option>
+                  ))}
+              </select>
+              {isViewingReadonlyArchive && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onInspectProfile(null)}
+                >
+                  返回当前网络
+                </button>
+              )}
+              {isViewingReadonlyArchive &&
+                onDeleteNetworkProfile &&
+                inspectingProfileId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title="删除此已保存的网络档案"
+                    onClick={() => onDeleteNetworkProfile(inspectingProfileId)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Streamlined 3-cell Benchmark Telemetry Strip (zero IP duplication!) */}
       <section className="kpi-strip kpi-strip-3" aria-label="Benchmark telemetry summary">
@@ -556,7 +712,7 @@ export function BenchmarkView({
             type="button"
             className={`toggle-chip${benchmarkConfig.checkCdnTcp443 ? " active" : ""}`}
             aria-pressed={benchmarkConfig.checkCdnTcp443}
-            title="解析完成后对目标 IP 并发执行真实 TCP:443 建连测速，识别慢 CDN 与污染 IP"
+            title="解析完成后对最多 4 个候选 IP 并发执行真实 TCP:443 建连测速，识别慢 CDN 与污染 IP"
             onClick={() =>
               onUpdateBenchmarkConfig({
                 checkCdnTcp443: !benchmarkConfig.checkCdnTcp443,
@@ -564,8 +720,56 @@ export function BenchmarkView({
             }
           >
             <Globe size={12} />
-            <span>CDN TCP:443 校验</span>
+            <span>多 IP CDN 校验</span>
           </button>
+        </div>
+      </div>
+
+      {/* v4.4.0 Precision Mode Selector (Fast 3 / Standard 10 / Precise 30 / Deep 100 / Continuous) */}
+      <div className="scenario-bar" role="region" aria-label="测速精度模式">
+        <div className="scenario-pills" role="radiogroup" aria-label="测速精度档位">
+          {PRECISION_MODES.map((pm) => (
+            <button
+              key={pm.id}
+              type="button"
+              role="radio"
+              aria-checked={activePrecision === pm.id}
+              className={`scenario-pill${activePrecision === pm.id ? " active" : ""}`}
+              title={pm.hint}
+              disabled={benchmarking}
+              onClick={() =>
+                onUpdateBenchmarkConfig({
+                  precisionMode: pm.id,
+                  rounds: pm.rounds,
+                })
+              }
+            >
+              {pm.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {activePrecision === "continuous" && (
+            <select
+              aria-label="持续监测间隔"
+              disabled={benchmarking || continuousActive}
+              value={benchmarkConfig.continuousIntervalSecs ?? 60}
+              onChange={(e) =>
+                onUpdateBenchmarkConfig({
+                  continuousIntervalSecs: Number(e.target.value),
+                })
+              }
+              style={{ fontSize: 12, padding: "3px 8px" }}
+            >
+              <option value={30}>每 30 秒</option>
+              <option value={60}>每 60 秒</option>
+              <option value={180}>每 3 分钟</option>
+              <option value={300}>每 5 分钟</option>
+            </select>
+          )}
+          <span className="panel-sub" style={{ fontSize: 11.5 }}>
+            {PRECISION_MODES.find((m) => m.id === activePrecision)?.hint}
+          </span>
         </div>
       </div>
 
@@ -690,7 +894,40 @@ export function BenchmarkView({
         </section>
       </div>
 
-      {/* Pinned Top "当前最优 DNS" Dynamic Capsule Card */}
+      {/* Pinned Top "当前最优 DNS" Dynamic Capsule Card + Distinct "最低延迟" Callout */}
+      {minimum &&
+        scopeStats.fastestPreset &&
+        minimum.id !== scopeStats.fastestPreset.id && (
+          <div
+            className="panel-sub"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap",
+              padding: "6px 12px",
+              borderRadius: 8,
+              background: "var(--surface-2)",
+              border: "1px solid var(--rule)",
+            }}
+          >
+            <span>
+              <strong>最低延迟</strong> · {minimum.name}（
+              <span className="mono num">
+                {results[minimum.id].avgMs?.toFixed(1)} ms
+              </span>
+              ）与综合最佳不同：{scopeStats.fastestScore?.summary}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => handleLocatePreset(minimum.id)}
+            >
+              查看最低延迟节点
+            </button>
+          </div>
+        )}
       {scopeStats.fastestPreset &&
         scopeStats.fastestResult &&
         scopeStats.fastestMs !== null && (
@@ -698,11 +935,19 @@ export function BenchmarkView({
             <div className="best-capsule-left">
               <span className="pill pill-accent">
                 <Zap size={11} style={{ marginRight: 4 }} />
-                {dict.bestCapsuleTag}
+                综合最佳
               </span>
               <strong className="best-capsule-name">
                 {scopeStats.fastestPreset.name}
               </strong>
+              {scopeStats.fastestScore?.confidenceLabel && (
+                <span
+                  className={`pill ${confidencePillClass(scopeStats.fastestScore.confidence)}`}
+                  title={scopeStats.fastestScore.confidenceReason || ""}
+                >
+                  {scopeStats.fastestScore.confidenceLabel}
+                </span>
+              )}
               <Copyable
                 value={
                   scopeStats.fastestPreset.protocol === "doh" &&
@@ -728,13 +973,24 @@ export function BenchmarkView({
               <span className={`best-capsule-ms ${getTier(scopeStats.fastestMs)}`}>
                 {scopeStats.fastestMs.toFixed(1)} ms
               </span>
-              {scopeStats.fastestResult.minMs !== null &&
+              {scopeStats.fastestResult.p95Ms !== null &&
+              scopeStats.fastestResult.p95Ms !== undefined ? (
+                <span
+                  className="best-capsule-range"
+                  title="P50 中位延迟 / P95 长尾延迟"
+                >
+                  P50 {(scopeStats.fastestResult.p50Ms ?? scopeStats.fastestMs).toFixed(0)} · P95{" "}
+                  {scopeStats.fastestResult.p95Ms.toFixed(0)} ms
+                </span>
+              ) : (
+                scopeStats.fastestResult.minMs !== null &&
                 scopeStats.fastestResult.maxMs !== null && (
                   <span className="best-capsule-range">
                     {scopeStats.fastestResult.minMs.toFixed(1)}–
                     {scopeStats.fastestResult.maxMs.toFixed(1)} ms
                   </span>
-                )}
+                )
+              )}
               {fastestIsAlreadyActive ? (
                 <span className="pill pill-positive">{dict.bestAlreadyActive}</span>
               ) : (
@@ -751,7 +1007,7 @@ export function BenchmarkView({
               type="button"
               className="btn btn-sm btn-primary"
               onClick={handleApplyBest}
-              disabled={applying || !adapter || fastestIsAlreadyActive}
+              disabled={applying || !adapter || fastestIsAlreadyActive || isViewingReadonlyArchive}
             >
               {!isAdmin && !fastestIsAlreadyActive && (
                 <Shield size={11} className="uac-shield-inv" />
@@ -1323,9 +1579,52 @@ export function BenchmarkView({
                     </span>
                   </div>
                   <div className="kv-row">
+                    <span className="kv-key">P50 / P95 / 异常峰值</span>
+                    <span className="kv-val mono">
+                      {drawerResult.p50Ms != null
+                        ? `${drawerResult.p50Ms.toFixed(1)} ms`
+                        : "—"}{" "}
+                      /{" "}
+                      {drawerResult.p95Ms != null
+                        ? `${drawerResult.p95Ms.toFixed(1)} ms`
+                        : "样本不足(需≥5轮)"}{" "}
+                      · {drawerResult.outlierCount ?? 0} 次尖峰
+                    </span>
+                  </div>
+                  {drawerScore && (
+                    <div className="kv-row">
+                      <span className="kv-key">评分与推荐可信度</span>
+                      <span className="kv-val" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <span className="mono">{drawerScore.totalScore.toFixed(1)} 分</span>
+                        {drawerScore.confidenceLabel && (
+                          <span
+                            className={`pill ${confidencePillClass(drawerScore.confidence)}`}
+                            title={drawerScore.confidenceReason || ""}
+                          >
+                            {drawerScore.confidenceLabel}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {drawerScore?.confidenceReason && (
+                    <div className="kv-row">
+                      <span className="kv-key">可信度说明</span>
+                      <span className="kv-val" style={{ fontSize: 12, color: "var(--muted)" }}>
+                        {drawerScore.confidenceReason}
+                      </span>
+                    </div>
+                  )}
+                  {drawerResult.routeLabel && (
+                    <div className="kv-row">
+                      <span className="kv-key">实际探测路径</span>
+                      <span className="kv-val">{drawerResult.routeLabel}</span>
+                    </div>
+                  )}
+                  <div className="kv-row">
                     <span className="kv-key">抖动 / 丢包率</span>
                     <span className="kv-val mono">
-                      ±{(drawerResult.jitterMs ?? 0).toFixed(1)} ms ·{" "}
+                      {drawerResult.successCount<2||drawerResult.jitterMs==null?"样本不足":`±${drawerResult.jitterMs.toFixed(1)} ms`} ·{" "}
                       {drawerResult.lossPercent.toFixed(0)}% ({drawerResult.successCount}/
                       {drawerResult.totalCount})
                     </span>
@@ -1342,15 +1641,45 @@ export function BenchmarkView({
                         </span>
                       </div>
                     )}
-                  {drawerResult.cdnTcpMs !== null &&
-                    drawerResult.cdnTcpMs !== undefined && (
-                      <div className="kv-row">
-                        <span className="kv-key">CDN TCP:443 真实建连</span>
-                        <span className="kv-val mono">
-                          {drawerResult.cdnTcpMs.toFixed(1)} ms
-                        </span>
-                      </div>
-                    )}
+                  <div className="kv-row">
+                    <span className="kv-key">多 IP CDN 探测</span>
+                    <span className="kv-val mono" style={{ fontSize: 12 }}>
+                      {drawerResult.cdnProbes?.length ? (
+                        <>
+                          <div>
+                            可达{" "}
+                            {drawerResult.cdnProbes.filter((p) => p.ms != null).length}/
+                            {drawerResult.cdnProbes.length}
+                            {drawerResult.cdnTcpMs != null
+                              ? ` · 中位 ${drawerResult.cdnTcpMs.toFixed(1)} ms`
+                              : ""}
+                          </div>
+                          {drawerResult.cdnProbes.map((p) => (
+                            <div key={p.ip}>
+                              {p.ip} · {p.error || `${p.ms} ms`}
+                            </div>
+                          ))}
+                        </>
+                      ) : drawerResult.cdnTcpMs == null ? (
+                        "未检测"
+                      ) : (
+                        `中位 ${drawerResult.cdnTcpMs.toFixed(1)} ms`
+                      )}
+                    </span>
+                  </div>
+                  {drawerResult.domainProbes && drawerResult.domainProbes.length > 0 && (
+                    <div className="kv-row">
+                      <span className="kv-key">分域名可达性</span>
+                      <span className="kv-val mono" style={{ fontSize: 11.5 }}>
+                        {drawerResult.domainProbes.map((dp) => (
+                          <div key={dp.domain}>
+                            {dp.domain} · {dp.okCount}/{dp.totalCount}
+                            {dp.avgMs != null ? ` (${dp.avgMs.toFixed(0)}ms)` : " (失败)"}
+                          </div>
+                        ))}
+                      </span>
+                    </div>
+                  )}
                   {drawerResult.suspectedPollution && (
                     <div className="kv-row">
                       <span className="kv-key">污染检测</span>

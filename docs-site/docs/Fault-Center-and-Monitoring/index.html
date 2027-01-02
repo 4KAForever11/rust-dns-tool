@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fault Analysis Center, Site Doctor 2.0 &amp; Reports (网络故障分析中心、网站诊断 2.0 与脱敏日报) — RustDNS v4.7.0 Docs</title>
+  <meta name="description" content="On-demand SQLite WAL Network Fault Timeline, Site Doctor 2.0 (TLS cert/TTFB/Proxy vs. Direct &amp; before/after re-test), Common Site Monitor, 24h Daily Report &amp; Redacted Export. 按需短连接 SQLite 故障时间轴、网站诊断 2.0（TLS/TTFB/代理对照与修复前后复测）、常用网站监测日报与敏感字段脱敏导出。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
+  <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Fault-Center-and-Monitoring/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="RustDNS" />
+  <meta property="og:title" content="Fault Analysis Center, Site Doctor 2.0 &amp; Reports (网络故障分析中心、网站诊断 2.0 与脱敏日报) — RustDNS v4.7.0 Docs" />
+  <meta property="og:description" content="On-demand SQLite WAL Network Fault Timeline, Site Doctor 2.0 (TLS cert/TTFB/Proxy vs. Direct &amp; before/after re-test), Common Site Monitor, 24h Daily Report &amp; Redacted Export. 按需短连接 SQLite 故障时间轴、网站诊断 2.0（TLS/TTFB/代理对照与修复前后复测）、常用网站监测日报与敏感字段脱敏导出。" />
+  <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Fault-Center-and-Monitoring/" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/site-doctor.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Fault Analysis Center, Site Doctor 2.0 &amp; Reports (网络故障分析中心、网站诊断 2.0 与脱敏日报) — RustDNS v4.7.0 Docs" />
+  <meta name="twitter:description" content="On-demand SQLite WAL Network Fault Timeline, Site Doctor 2.0 (TLS cert/TTFB/Proxy vs. Direct &amp; before/after re-test), Common Site Monitor, 24h Daily Report &amp; Redacted Export. 按需短连接 SQLite 故障时间轴、网站诊断 2.0（TLS/TTFB/代理对照与修复前后复测）、常用网站监测日报与敏感字段脱敏导出。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/site-doctor.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Fault Analysis Center, Site Doctor 2.0 & Reports — RustDNS v4.7.0","description":"On-demand SQLite WAL Network Fault Timeline, Site Doctor 2.0 (TLS cert/TTFB/Proxy vs. Direct & before/after re-test), Common Site Monitor, 24h Daily Report & Redacted Export.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Fault-Center-and-Monitoring/","image":"https://4kaforever11.github.io/rust-dns-tool/images/site-doctor.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"2. Benchmark, Quality & Fault Center","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Fault Analysis Center, Site Doctor 2.0 & Reports","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Fault-Center-and-Monitoring/"}]}]}</script>
+  <link rel="icon" type="image/png" href="../../images/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rustdns-docs-theme") || "system";
+        var dark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../styles.css" />
+</head>
+<body data-base="../.." data-initial-doc="Fault-Center-and-Monitoring">
+  <!-- Sticky Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <a class="brand" href="../../">
+          <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
+          <span class="brand-name">RustDNS</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
+          <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
+          <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button id="search-trigger" class="search-trigger" type="button" aria-label="Search docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span id="search-placeholder-text">Search docs…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="seg-toggle" role="group" aria-label="Language">
+          <button id="lang-en" type="button" aria-pressed="true">EN</button>
+          <button id="lang-zh" type="button" aria-pressed="false">中文</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="sun-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="moon-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/4KAForever11/rust-dns-tool" target="_blank" rel="noopener" aria-label="GitHub Repository" title="GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- View 1: Landing Overview -->
+  <main id="overview-view" class="overview-view" hidden>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" id="hero-eyebrow">Rust + Tauri 2 · Native Win32 · Zero Kernel Drivers · MIT</div>
+          <h1 id="hero-title">The driverless Windows DNS &amp; network control center.</h1>
+          <p class="hero-lead" id="hero-lead">
+            Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
+            <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
+          </div>
+          <div class="hero-footnote" id="hero-footnote">
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
+          </div>
+        </div>
+
+        <div class="hero-showcase">
+          <div class="window-frame">
+            <div class="window-chrome">
+              <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
+            </div>
+            <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
+            </button>
+          </div>
+          <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="proof-band">
+      <div class="container proof-strip" id="proof-strip"></div>
+    </section>
+
+    <section class="tracks-band">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 id="tracks-title">Complete Documentation Library</h2>
+            <p id="tracks-sub">Every guide from the official GitHub Wiki is mirrored here with instant full-text search, interactive screenshots, and synchronized EN / 中文 sections.</p>
+          </div>
+          <a class="btn btn-secondary" href="../../docs/Home/" id="tracks-open-all">Open Full Reader →</a>
+        </div>
+        <div class="tracks-grid" id="tracks-grid">
+          <noscript>
+            <ul>
+              <li><a href="../../docs/Home/">Documentation Home</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
+              <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
+              <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
+              <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
+              <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
+            </ul>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <section class="trust-band">
+      <div class="container trust-grid">
+        <div class="trust-copy">
+          <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
+          <p id="trust-desc">
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
+            <a class="btn btn-ghost" href="https://github.com/4KAForever11/rust-dns-tool/tree/main/templates/community" target="_blank" rel="noopener" id="trust-tpl-btn">Browse templates/community/ ↗</a>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>PowerShell · Verify v4.7.0 Release</span>
+            <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
+          </div>
+          <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
+
+# 2. Verify GitHub Actions Build Provenance attestation
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
+
+# 3. Connect headless CLI as local stdio MCP Server
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- View 2: Interactive Wiki Docs Reader -->
+  <div id="docs-view" class="docs-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-top-row">
+        <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
+        <span class="sidebar-meta">15 Guides</span>
+      </div>
+      <div id="sidebar-groups" class="sidebar-groups"></div>
+    </aside>
+
+    <article class="docs-article-wrap">
+      <div class="article-toolbar">
+        <div class="breadcrumbs" id="article-breadcrumbs"></div>
+        <div class="article-controls">
+          <div class="doc-lang-filter" role="group" aria-label="Article language display">
+            <button type="button" data-filter="en" id="doc-filter-en">EN</button>
+            <button type="button" data-filter="zh" id="doc-filter-zh">中文</button>
+            <button type="button" data-filter="both" id="doc-filter-both">Both</button>
+          </div>
+          <a id="wiki-source-link" class="wiki-source-link" href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki ↗</a>
+        </div>
+      </div>
+
+      <div id="article-content" class="markdown-body"><h1>Fault Analysis Center, Site Doctor 2.0 &amp; Redacted Reports / 网络故障分析中心、网站诊断 2.0 与脱敏日报</h1>
+<hr />
+<h2>🌐 English</h2>
+<p>Introduced in <strong>v4.6.0</strong> and unified under <strong>Pro Mode → Health &amp; Faults (<code>体检与排障</code>)</strong>, the Network Fault Analysis Center gives you end-to-end root-cause diagnostics while staying <strong>100% on demand</strong> (short-lived SQLite WAL connections to <code>%APPDATA%\RustDNS\fault_center.db</code>, <strong>0 background polling threads</strong>, <strong>0 RAM when idle</strong>).</p>
+<h3>1. Site Doctor 2.0 &amp; Automatic Before/After Fix Comparison</h3>
+<ul><li><strong>Multi-Source A &amp; AAAA Resolution Matrix</strong>: Compares Windows system DNS, selected NIC DNS, Local Proxy (<code>127.0.0.1:53</code>), and public UDP / DoH resolvers side by side. Intranet domains automatically skip explicit public对照 resolvers while keeping system and local proxy paths honest.</li><li><strong>Multi-IP Dual-Stack <code>TCP:443</code> Probing</strong>: Concurrently tests up to 3 resolved targets per address family, strictly distinguishing <strong>&quot;No AAAA record&quot;</strong> from <strong>&quot;IPv6 unreachable / timed out&quot;</strong>.</li><li><strong>Independent TLS Handshake &amp; HTTP TTFB Inspection</strong>: On the first reachable socket, inspects TLS version (<code>TLSv1.2</code> / <code>TLSv1.3</code>), cipher suite, leaf certificate <code>CN</code>, certificate chain depth, HTTP status code, <strong>First-Byte TTFB (ms)</strong>, and redirect chain.</li><li><strong>Optional System Proxy vs. Direct Comparison</strong>: Toggle *&quot;Compare System Proxy vs. Direct Path&quot;* to immediately see whether a site fails on direct ISP egress but succeeds through Clash Verge / v2rayN.</li><li><strong>Before/After Re-Test &amp; WinMTR Handoff</strong>: Running any one-click fix automatically re-runs the exact diagnosis to render a Before/After comparison card (with 1-click Undo for reversible DNS changes), or click <strong>Trace Route in WinMTR</strong> to pass the domain directly into <a href="../../docs/Platform-Firewall-Links-and-Risk/">Driverless WinMTR Pro</a>.</li></ul>
+<figure class="md-figure"><img src="../../images/site-doctor.png" alt="Site Doctor 2.0 (v4.7.0) — TLSv1.2 cipher/CN, HTTP 200 TTFB 5.2 ms, dual-stack reachability &amp; multi-source DNS comparison" /></figure>
+<h3>2. Network Fault Timeline (Short-Lived SQLite WAL)</h3>
+<ul><li>Automatically records structured events whenever you switch DNS, roll back snapshots, run Health Check, run Site Doctor 2.0, monitor ARP gateway changes, or run Common Site Monitor.</li><li>Filter across <strong><code>24h / 7d / 30d</code></strong> and <strong>8 event categories</strong>, with automatic time-window incident grouping (incident count, total anomaly span in seconds, recovery status).</li><li><strong>Honest Attribution Rule</strong>: When concurrent gateway/alternate-resolver/MTR evidence is absent, RustDNS explicitly labels incidents <strong>&quot;Cause unknown / insufficient evidence to narrow further&quot;</strong> instead of guessing.</li></ul>
+<figure class="md-figure"><img src="../../images/fault-timeline.png" alt="Network Fault Timeline v4.7.0 — Incident grouping, honest insufficient-evidence attribution &amp; Redacted Export" /></figure>
+<h3>3. Common Site Monitor, 24h Quality Daily Report &amp; Sensitive Field Redaction</h3>
+<ul><li><strong>On-Demand Common Site Monitor</strong>: Zero background polling threads. Click <strong>Check All Enabled Sites Now</strong> to concurrently test built-in or custom websites (Baidu, Bilibili, GitHub, Cloudflare, Steam, etc.) for availability %, average DNS ms, average HTTP TTFB ms, and latest status code; failures automatically feed into the Fault Timeline.</li><li><strong>24h Network Quality Daily Report</strong>: Synthesizes site availability, incident span, and proxy metrics into an <strong><code>A+</code> to <code>D</code></strong> daily grade.</li><li><strong>Pre-Export Sensitive Field Preview &amp; Redaction</strong>: Before exporting reports (<strong>CSV / JSON / standalone offline HTML</strong>, archived under <code>%APPDATA%\RustDNS\exports\</code>), RustDNS scans the payload and displays every detected <strong>domain, IP address, Wi-Fi SSID, and local executable path</strong> so you can selectively redact sensitive fields before sharing in GitHub Issues or support chats.</li></ul>
+<figure class="md-figure"><img src="../../images/site-monitor.png" alt="Common Site Monitor &amp; 24h Quality Daily Report v4.7.0 — Live availability %, DNS/TTFB averages &amp; Grade B daily summary" /></figure>
+<hr />
+<h2>🇨🇳 简体中文</h2>
+<blockquote><p>本中心于 <strong>v4.6.0</strong> 推出，严格遵守 <strong>模块按需挂载</strong> 红线：使用独立的短连接 SQLite WAL 数据库（<code>%APPDATA%\RustDNS\fault_center.db</code>），<strong>0 常驻后台轮询线程</strong>，未主动打开或触发检测时不占内存与 CPU；简洁模式保持清爽，仅保留「一键体检」与「网站故障诊断」，完整 4 标签工作台收口于 <strong>专业模式 → 体检与排障</strong>。</p></blockquote>
+<hr />
+<h2>1. 网站打不开诊断助手 2.0（独立拆解 DNS / TCP / TLS / HTTP / 代理对照）</h2>
+<figure class="md-figure"><img src="../../images/site-doctor.png" alt="网站打不开诊断助手 2.0（v4.7.0 实机）— 独立 TLSv1.2 证书/加密套件、HTTP 200 TTFB 5.2 ms、双栈探测与多源 DNS 解析路径" /></figure>
+<p>进入 <strong>体检与排障 → 网站诊断 2.0</strong>（简洁模式入口为 <strong>「网站故障诊断」</strong>），输入任意域名或完整 URL（内置 <code>github.com</code>、<code>store.steampowered.com</code>、<code>www.bilibili.com</code>、<code>registry.npmjs.org</code>、<code>www.google.com</code> 快捷芯片），即可获得逐层拆解的精准诊断：</p>
+<p>| 诊断层级 | 具体探测内容 | 解决什么排障痛点 | | --- | --- | --- | | <strong>1. Hosts 与本地规则检查</strong> | 检查系统受管 Hosts、Acrylic 本地覆写与广告过滤规则是否命中 | 一眼发现被过期 Hosts 或误拦规则接管 | | <strong>2. 多源 A / AAAA 分源对比</strong> | 同步对比 <strong>Windows 系统、当前网卡 DNS、本地代理、公共 UDP、公共 DoH</strong> 的 A 与 AAAA 记录 | 快速识别本机 DNS 劫持/污染/配置失效；内网域名自动跳过显式公共对照 | | <strong>3. 多地址双栈 <code>TCP:443</code> 探测</strong> | IPv4 与 IPv6 每族最多并发测试 3 个解析地址 | <strong>严格区分「无 AAAA 记录」与「有 AAAA 但 IPv6 不通」</strong>，杜绝误判 | | <strong>4. 独立 TLS 证书与握手</strong> | 在首条连通连接上展示 TLS 协议版本（<code>TLSv1.2</code>/<code>1.3</code>）、握手耗时、叶子证书 <code>CN</code>、证书链长与加密套件 | 识别 SNI 阻断、中间人假证书或 TLS 重置 | | <strong>5. 独立 HTTP 首字节 TTFB 与重定向链</strong> | 输出真实 HTTP 状态码（如 <code>200</code>/<code>403</code>/<code>5xx</code>）、首字节 TTFB 耗时（ms）与完整重定向跳转链 | 区分「网络不通」与「网站返回 403/地区限制」 | | <strong>6. 可选：系统代理 vs 直连对照</strong> | 勾选 <strong>「同时对比系统代理与直连路径」</strong> | 直观对比同一网站走本机直连与走 Clash/v2rayN 系统代理的差异 | | <strong>7. 修复前后自动复测 &amp; MTR 联动</strong> | 执行一键修复后自动按原条件复测生成 <strong>修复前后对比卡</strong>（支持一键撤销）；链路异常可直接点击 <strong>「前往 WinMTR 追踪路由」</strong> 自动带入目标域名 | 形成“定位 → 修复 → 验证 → 路由深查”完整闭环 |</p>
+<hr />
+<h2>2. 网络故障时间轴（按需 SQLite WAL + 诚实未知原则）</h2>
+<figure class="md-figure"><img src="../../images/fault-timeline.png" alt="网络故障时间轴 v4.7.0 实机 — 时间窗自动归并、诚实「证据不足」标注、事件明细与脱敏报告导出" /></figure>
+<p>切换到 <strong>专业模式 → 体检与排障 → 故障时间轴</strong>：</p>
+<ul><li><strong>自动沉淀 8 大类事件</strong>：每当你执行 DNS 切换、快照回滚、一键体检、网站诊断 2.0、ARP 网关监测、常用网站监测或代理状态变更时，均自动记录至本地 <code>fault_center.db</code>。</li><li><strong>多时间窗与分类筛选</strong>：支持切换 <strong><code>最近 24 小时 / 7 天 / 30 天</code></strong> 及按 8 大事件分类精准筛选。</li><li><strong>故障片段自动归并与诚实归因</strong>：</li><li>自动把连续发生的异常按时间窗口归并成独立故障片段，统计 <strong>累计异常跨度（秒）</strong> 与恢复状态。</li><li><strong>绝不胡乱猜测</strong>：若缺少同步的网关连通性、备用解析器或链路追踪对照证据，卡片明确标注 <strong>「可能原因：原因未知 / 现有证据无法进一步区分」</strong> 与 <strong>「诊断可信度：低（证据不足）」</strong>，让你知道下一步需要补哪项排查，而不是被误导。</li></ul>
+<hr />
+<h2>3. 常用网站质量监测与 24h 网络质量日报（A+ ~ D）</h2>
+<figure class="md-figure"><img src="../../images/site-monitor.png" alt="常用网站质量监测与 24h 网络质量日报 v4.7.0 实机 — 按需并发探测可用率、DNS 均值、TTFB 均值与每日评级" /></figure>
+<p>切换到 <strong>专业模式 → 体检与排障 → 监测与日报</strong>：</p>
+<ul><li><strong>零后台常驻、纯按需触发</strong>：平时不占用任何后台线程与流量；需要验收当前网络质量时点击 <strong>「立即检测全部启用站点」</strong>，并发测出各站点的 <strong>可用率、DNS 解析均值（ms）、HTTPS 首字节 TTFB 均值（ms）与最新 HTTP 状态</strong>。</li><li><strong>自由维护站点清单</strong>：内置百度、哔哩哔哩、GitHub、Cloudflare、Steam 商店等常用站点，支持随时勾选启用/停用或添加自定义业务域名/网址；检测失败记录自动写入故障时间轴。</li><li><strong>24 小时网络质量日报评级（<code>A+</code> ~ <code>D</code>）</strong>：综合常用网站可用率、故障片段跨度、本地代理延迟与缓存命中率，直观给出今日网络质量等级与一句话健康结论。</li></ul>
+<hr />
+<h2>4. 导出前敏感字段扫描与可视化脱敏报告</h2>
+<p>在 <strong>「故障时间轴」</strong> 或 <strong>「监测与日报」</strong> 右上角点击 <strong>「脱敏导出报告」</strong>，即可生成适合发群或提交 <a href="https://github.com/4KAForever11/rust-dns-tool/issues/new?template=bug_report.yml">GitHub Bug 反馈</a> 的专业排查报告：</p>
+<ol><li><strong>导出前自动扫描敏感信息</strong>：弹窗先扫描待导出内容中出现的所有 <strong>域名、IP 地址、Wi-Fi SSID、本地进程路径</strong> 并逐类列出数量与样本。</li><li><strong>自由勾选脱敏规则</strong>：按需勾选需要打码/脱敏的敏感字段（如隐藏内网 IP、隐藏公司内网域名、隐藏本机用户名路径等）以及包含模块（故障时间轴 / 网站监测 / 日报摘要）。</li><li><strong>三格式离线导出与本地归档</strong>：支持一键导出为 <strong>CSV、JSON 或自带样式的独立离线 HTML 报告</strong>，并自动归档至 <code>%APPDATA%\RustDNS\exports\</code> 方便随时打开或分享。</li></ol>
+<hr />
+<h2>相关文档</h2>
+<ul><li><a href="../../docs/Health-Doctor-and-Insights/">一键体检、解析追踪与长期质量分析 2.0</a></li><li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP 防火墙 2.0、专注模式 2.0、WinMTR Pro 与平台扩展</a></li><li><a href="../../docs/Benchmark-and-Switching/">精准测速、独立网络档案与安全回滚</a></li></ul></div>
+
+      <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
+    </article>
+
+    <aside class="docs-toc" aria-label="On this page">
+      <div class="toc-title" id="toc-title">On this page</div>
+      <nav id="toc-list" class="toc-list"></nav>
+    </aside>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+      </div>
+      <div class="footer-links">
+        <a href="../../" id="ft-overview">Overview</a>
+        <a href="../../docs/Home/" id="ft-docs">Docs</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener">Code signing policy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" target="_blank" rel="noopener">GitHub Wiki</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/4KAForever11/rust-dns-tool/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-Text Search Modal (Ctrl+K) -->
+  <div id="search-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
+        <button id="search-close" class="kbd-btn" type="button">Esc</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-overlay lightbox-overlay" hidden role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <figure class="lightbox-figure">
+      <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="../../docs-bundle.js"></script>
+  <script src="../../app.js"></script>
+</body>
+</html>

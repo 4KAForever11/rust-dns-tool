@@ -1,4 +1,5 @@
 import {LocalRules} from "./LocalRules";
+import {CacheManager} from "./CacheManager";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -6,6 +7,7 @@ import {
   Ban,
   CheckCircle2,
   ClipboardCopy,
+  Clock,
   ExternalLink,
   FileCode2,
   GitBranch,
@@ -23,7 +25,8 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../lib/api";
 import type { Dict } from "../lib/i18n";
 import type {
   AdapterInfo,
@@ -38,12 +41,16 @@ import type {
   SpeedPickConfig,
   SpeedPickMode,
   SystemEnvInfo,
+  TempAllowEntry,
 } from "../types/dns";
 import { Copyable } from "./Copyable";
 
 interface ProxyViewProps {
   riskTags:Record<string,string>;
   onTraceRoute:(host:string)=>void;
+  initialSubTab?: ProxySubTab | null;
+  onRetestDomain?: (domain: string) => void;
+  onToast?: (kind: "ok" | "err" | "info", msg: string) => void;
   dict: Dict;
   env: SystemEnvInfo | null;
   adapter: AdapterInfo | null;
@@ -71,7 +78,7 @@ interface ProxyViewProps {
   onCopied: (val: string) => void;
 }
 
-type ProxySubTab = "local" | "logs" | "routing" | "blocklist";
+type ProxySubTab = "local" | "logs" | "cache" | "routing" | "blocklist";
 type LogFilterMode = "all" | "block" | "slow" | "error" | "cache";
 
 const COMMON_TRACKER_RULES = [
@@ -155,6 +162,9 @@ export function ProxyView({
   onClearCache,
   riskTags,
   onTraceRoute,
+  initialSubTab,
+  onRetestDomain,
+  onToast,
   onQuickBlockDomain,
   onQuickAllowDomain,
   onQuickDropAaaaDomain,
@@ -165,12 +175,76 @@ export function ProxyView({
   appIconMap,
   onCopied,
 }: ProxyViewProps) {
-  const [subTab, setSubTab] = useState<ProxySubTab>("logs");
+  const [subTab, setSubTab] = useState<ProxySubTab>(initialSubTab ?? "logs");
+  const [tempAllows, setTempAllows] = useState<TempAllowEntry[]>([]);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
     entry: ProxyQueryLogEntry;
   } | null>(null);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  const reloadTempAllows = useCallback(async () => {
+    try {
+      setTempAllows(await api.listTempAllows());
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadTempAllows();
+  }, [reloadTempAllows]);
+
+  useEffect(() => {
+    if (tempAllows.length === 0) return;
+    const t = window.setInterval(() => {
+      setTempAllows((prev) =>
+        prev
+          .map((e) => ({ ...e, remainingSecs: Math.max(0, e.remainingSecs - 1) }))
+          .filter((e) => e.remainingSecs > 0)
+      );
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [tempAllows.length]);
+
+  const handleAddTempAllow = async (
+    entry: ProxyQueryLogEntry,
+    mins: 5 | 30 | 60,
+    scopedToApp: boolean
+  ) => {
+    try {
+      const next = await api.addTempAllow(
+        entry.domain,
+        mins,
+        scopedToApp ? entry.processKey : null,
+        scopedToApp ? entry.processName : null
+      );
+      setTempAllows(next);
+      onToast?.(
+        "ok",
+        `已临时放行 ${entry.domain}（${mins} 分钟 · ${
+          scopedToApp && entry.processName ? `仅 ${entry.processName}` : "全局生效"
+        }）`
+      );
+    } catch (e) {
+      onToast?.("err", `临时放行失败：${String(e)}`);
+    }
+  };
+
+  const handleRevokeTempAllow = async (id: string, domain: string) => {
+    try {
+      setTempAllows(await api.revokeTempAllow(id));
+      onToast?.("info", `已提前撤销 ${domain} 的临时放行`);
+    } catch (e) {
+      onToast?.("err", String(e));
+    }
+  };
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -260,6 +334,7 @@ export function ProxyView({
 
   const isAdmin = env?.isAdmin ?? true;
   const running = status?.running ?? false;
+  const observed = running ? logs.find(item=>item.action==="proxy" && (!status?.startedAt || Date.parse(item.timestamp)>=Date.parse(status.startedAt)))?.upstream : undefined;
   const stats = status?.stats;
 
   const cacheHitRate = useMemo(() => {
@@ -431,7 +506,7 @@ export function ProxyView({
           </div>
           <p className="page-subtitle">
             {running
-              ? `已接管网卡「${status?.boundAdapter ?? "—"}」· 主上游：${
+              ? `已接管网卡「${status?.boundAdapter ?? "—"}」· 配置主上游：${
                   status?.activePrimaryLabel ?? "—"
                 }${
                   status?.activeSecondaryLabel
@@ -440,6 +515,7 @@ export function ProxyView({
                 }`
               : "在 127.0.0.1:53 运行轻量 UDP/TCP 代理，全局桥接 DoH / DoT / DoQ，内置乐观缓存、并发竞速与实时日志。"}
           </p>
+          {running && <p className="page-subtitle">最近实测上游 · {observed || "等待非缓存应答"}{observed && observed===status?.activeSecondaryLabel?" · 命中备用":""}</p>}
         </div>
 
         <div className="page-actions">
@@ -607,6 +683,16 @@ export function ProxyView({
             type="button"
             role="tab"
             className="tab-btn"
+            aria-selected={subTab === "cache"}
+            onClick={() => setSubTab("cache")}
+          >
+            缓存管理
+            <span className="tab-count">{stats?.cacheEntries ?? 0}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
             aria-selected={subTab === "routing"}
             onClick={() => setSubTab("routing")}
           >
@@ -634,9 +720,83 @@ export function ProxyView({
 
       {subTab === "local" && <LocalRules running={running} />}
 
+      {subTab === "cache" && (
+        <CacheManager
+          running={running}
+          config={draft}
+          onSaveConfig={onSaveConfig}
+          onToast={onToast}
+        />
+      )}
+
       {/* Tab 1: Virtualized Live Query Log */}
       {subTab === "logs" && (
         <section className="panel proxy-log-panel" aria-label="实时 DNS 查询日志">
+          {tempAllows.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 12px",
+                marginBottom: 8,
+                borderRadius: 8,
+                background: "var(--pill-positive-bg)",
+                border: "1px solid var(--border)",
+                fontSize: 12,
+              }}
+            >
+              <Clock size={13} style={{ color: "var(--accent)" }} />
+              <strong>临时放行中 ({tempAllows.length})：</strong>
+              {tempAllows.map((ta) => {
+                const mm = Math.floor(ta.remainingSecs / 60);
+                const ss = String(ta.remainingSecs % 60).padStart(2, "0");
+                return (
+                  <span
+                    key={ta.id}
+                    className="pill pill-neutral mono"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 24 }}
+                  >
+                    <span>
+                      {ta.domain}
+                      {ta.processName ? ` (${ta.processName})` : " (全局)"} · {mm}:{ss}
+                    </span>
+                    {onRetestDomain && (
+                      <button
+                        type="button"
+                        style={{
+                          background: "none",
+                          border: "none",
+                          color: "var(--accent)",
+                          cursor: "pointer",
+                          padding: 0,
+                          fontSize: 11,
+                        }}
+                        onClick={() => onRetestDomain(ta.domain)}
+                      >
+                        复测
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "var(--negative)",
+                        cursor: "pointer",
+                        padding: 0,
+                        fontSize: 11,
+                      }}
+                      onClick={() => void handleRevokeTempAllow(ta.id, ta.domain)}
+                    >
+                      撤销
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           <div className="proxy-filter-bar">
             <div className="proxy-search-wrap">
               <Search size={14} className="proxy-search-icon" />
@@ -1663,8 +1823,51 @@ export function ProxyView({
             }}
           >
             <CheckCircle2 size={13} />
-            <span>放行该域名（移出屏蔽）</span>
+            <span>永久放行该域名（移出屏蔽）</span>
           </button>
+          {([5, 30, 60] as const).map((mins) => (
+            <button
+              key={mins}
+              type="button"
+              className="proxy-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                void handleAddTempAllow(ctxMenu.entry, mins, false);
+                setCtxMenu(null);
+              }}
+            >
+              <Clock size={13} />
+              <span>临时放行 {mins} 分钟（全局 · 到期自动恢复）</span>
+            </button>
+          ))}
+          {ctxMenu.entry.processKey && (
+            <button
+              type="button"
+              className="proxy-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                void handleAddTempAllow(ctxMenu.entry, 30, true);
+                setCtxMenu(null);
+              }}
+            >
+              <Clock size={13} />
+              <span>仅对 {ctxMenu.entry.processName} 临时放行 30 分钟</span>
+            </button>
+          )}
+          {onRetestDomain && (
+            <button
+              type="button"
+              className="proxy-ctx-item"
+              role="menuitem"
+              onClick={() => {
+                onRetestDomain(ctxMenu.entry.domain);
+                setCtxMenu(null);
+              }}
+            >
+              <Search size={13} />
+              <span>在解析追踪中复测此域名</span>
+            </button>
+          )}
           <button
             type="button"
             className="proxy-ctx-item"

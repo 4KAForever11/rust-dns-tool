@@ -3,6 +3,11 @@ use rule_engine::RuleDecision;
 use serde_json::{json, Value};
 
 fn matching_line(lines: &[String], domain: &str, decision: RuleDecision) -> Option<String> {
+    let matched = matching_rule(lines, domain, decision)?;
+    let n = lines.iter().position(|l| l == &matched)? + 1;
+    Some(format!("第 {n} 行 · {matched}"))
+}
+fn matching_rule(lines: &[String], domain: &str, decision: RuleDecision) -> Option<String> {
     if lines.is_empty() || CompiledRuleEngine::compile(lines).evaluate(domain) != decision {
         return None;
     }
@@ -10,25 +15,112 @@ fn matching_line(lines: &[String], domain: &str, decision: RuleDecision) -> Opti
         return Some(lines[0].clone());
     }
     let (left, right) = lines.split_at(lines.len() / 2);
-    matching_line(left, domain, decision).or_else(|| matching_line(right, domain, decision))
+    matching_rule(left, domain, decision).or_else(|| matching_rule(right, domain, decision))
 }
 
 impl LocalProxyManager {
     pub fn explain(&self, domain: &str, v6: bool, process: &str, draft: &str) -> Vec<Value> {
+        let mut steps = self.explain_path(domain, v6, process, draft);
+        for stage in [
+            "专注模式",
+            "域名过滤",
+            "本地覆写",
+            "Hosts",
+            "双栈选择",
+            "缓存",
+            "上游选择",
+            "IP 优选",
+        ] {
+            if !steps.iter().any(|v| v["name"] == stage) {
+                steps.push(json!({"name":stage,"source":"前序已结束","result":"未执行","ms":0.0}));
+            }
+        }
+        steps
+    }
+
+    pub fn preview_override(
+        &self,
+        domain: &str,
+        v6: bool,
+        hosts: bool,
+    ) -> Result<Option<String>, String> {
+        use rustdns_core::{
+            dns_protocol::build_dns_query, models::RecordType, proxy_packet::parse_incoming_query,
+        };
+        let rt = self
+            .session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+            .map(|s| s.runtime.clone());
+        let rules = if let Some(rt) = &rt {
+            rt.local.load_full()
+        } else {
+            let cfg = local_rules::load(&self.store)?;
+            if cfg.enabled {
+                Some(Arc::new(local_rules::Rules::parse_at(
+                    &cfg.text,
+                    &self.store.base_dir,
+                )?))
+            } else {
+                None
+            }
+        };
+        let Some(rules) = rules else { return Ok(None) };
+        let packet = build_dns_query(1, domain, if v6 { RecordType::Aaaa } else { RecordType::A })
+            .map_err(|e| e.to_string())?;
+        let query = parse_incoming_query(&packet).map_err(|e| e.to_string())?;
+        Ok(rules
+            .answer(&query, |d| {
+                if !hosts {
+                    return None;
+                }
+                if let Some(r) = &rt {
+                    return r.lookup_hosts_ip(d).map(|x| x.0);
+                }
+                hosts_manager::lookup_hosts_takeover(&self.store, d)?
+                    .ip
+                    .parse()
+                    .ok()
+            })
+            .map(|h| format!("{} · {} {}", h.label, h.rcode, h.answers.join(", "))))
+    }
+
+    fn explain_path(&self, domain: &str, v6: bool, process: &str, draft: &str) -> Vec<Value> {
         let mut steps = vec![];
         let start = std::cell::Cell::new(Instant::now());
-        macro_rules! step {($name:expr,$src:expr,$out:expr)=>{{
- let out=$out;
- steps.push(json!({"name":$name,"source":$src,"result":out,"ms":start.get().elapsed().as_secs_f64()*1000.}));
- start.set(Instant::now());
- }}}
+        macro_rules! step {
+            ($name:expr,$src:expr,$out:expr) => {{
+                let out = $out;
+                let (jt, jst): (Option<&str>, Option<&str>) = match $name {
+                    "应用策略" => (Some("apps"), None),
+                    "专注模式" => (Some("links"), None),
+                    "域名过滤" => (Some("security"), None),
+                    "本地覆写" => (Some("proxy"), Some("local")),
+                    "Hosts" => (Some("hosts"), None),
+                    "双栈选择" => (Some("proxy"), Some("routing")),
+                    "缓存" => (Some("proxy"), Some("cache")),
+                    "上游选择" => (Some("proxy"), Some("routing")),
+                    _ => (None, None),
+                };
+                steps.push(json!({
+                    "name": $name,
+                    "source": $src,
+                    "result": out,
+                    "jumpTab": jt,
+                    "jumpSubTab": jst,
+                    "ms": start.get().elapsed().as_secs_f64() * 1000.
+                }));
+                start.set(Instant::now());
+            }};
+        }
         let store = &self.store;
         let mut cfg = load_proxy_config(store);
         let co = compute_live_coexist_runtime(store);
         let presets = store.list_all_presets();
         let policies = load_app_policies(store);
         let policy = policies.get(process);
-        let custom = policy
+        let mut custom = policy
             .and_then(|p| p.custom_upstream_preset_id.as_ref())
             .and_then(|id| presets.iter().find(|p| &p.id == id))
             .and_then(ResolvedUpstream::from_preset);
@@ -42,7 +134,54 @@ impl LocalProxyManager {
                 .map(|p| format!("指定上游 {}", p.label))
                 .unwrap_or("沿用分流策略".into())
         );
-        if filters::paused() && draft.is_empty(){step!("域名过滤","临时暂停","跳过过滤");} else if policy.is_some_and(|p| !p.block_trackers) {
+        step!("安全检查", "动态进程状态", "未执行 · 不累计限速与威胁计数");
+        step!("脚本", "Rhai", "未执行 · 模拟不运行脚本");
+        let boost = BOOST.load_full();
+        let accelerated = boost.as_ref().is_some_and(|b| b.matches(domain));
+        if boost.as_ref().is_some_and(|b| b.is_suppressed(domain)) {
+            step!("专注模式", "后台域名压制", "拦截");
+            return steps;
+        }
+        if accelerated && custom.is_none() {
+            custom = boost
+                .as_ref()
+                .and_then(|b| b.upstream.as_ref())
+                .and_then(|id| presets.iter().find(|p| &p.id == id))
+                .and_then(ResolvedUpstream::from_preset);
+        }
+        step!(
+            "专注模式",
+            "临时策略",
+            if accelerated {
+                "命中加速 · 绕过缓存"
+            } else if boost.is_some() {
+                "未命中"
+            } else {
+                "未启用"
+            }
+        );
+        let temp_hit = filters::match_temp_allow(
+            domain,
+            if process.is_empty() {
+                None
+            } else {
+                Some(process)
+            },
+        );
+        if let Some(ta) = temp_hit {
+            let scope = ta
+                .process_name
+                .as_deref()
+                .map(|p| format!("仅应用 {p}"))
+                .unwrap_or_else(|| "全局生效".to_string());
+            step!(
+                "域名过滤",
+                format!("临时放行 · {} ({scope} · 剩余 {}s)", ta.domain, ta.remaining_secs),
+                "临时放行 · 跳过拦截"
+            );
+        } else if filters::paused() && draft.is_empty() {
+            step!("域名过滤", "临时暂停", "跳过过滤");
+        } else if policy.is_some_and(|p| !p.block_trackers) {
             step!("域名过滤", "应用策略", "跳过过滤");
         } else {
             let extra: Vec<String> = draft.lines().map(String::from).collect();
@@ -85,6 +224,17 @@ impl LocalProxyManager {
                 }
             );
             if blocked {
+                return steps;
+            }
+        }
+        match self.preview_override(domain, v6, cfg.enable_hosts_override && !co.hosts_suspended) {
+            Ok(Some(hit)) => {
+                step!("本地覆写", "Acrylic", hit);
+                return steps;
+            }
+            Ok(None) => step!("本地覆写", "Acrylic", "无本地应答"),
+            Err(e) => {
+                step!("本地覆写", "配置错误", e);
                 return steps;
             }
         }
@@ -132,8 +282,10 @@ impl LocalProxyManager {
             if slow || filter.is_some() {
                 return steps;
             }
+        } else {
+            step!("双栈选择", "A 查询", "不适用 AAAA 抑制");
         }
-        if cfg.cache_enabled && custom.is_none() {
+        if !accelerated && cfg.cache_enabled && custom.is_none() {
             if let Some((answers, ttl)) = rt
                 .as_ref()
                 .and_then(|r| r.cache.lock().ok()?.peek(domain, if v6 { 28 } else { 1 }))
@@ -163,7 +315,15 @@ impl LocalProxyManager {
                 }
             });
         let route = if let Some(c) = custom {
-            source = "应用策略".into();
+            source = if policy
+                .and_then(|p| p.custom_upstream_preset_id.as_ref())
+                .is_some()
+            {
+                "应用策略"
+            } else {
+                "专注模式"
+            }
+            .into();
             RouteDecision::Single(c)
         } else {
             decide_upstream_route_ex(
@@ -192,6 +352,17 @@ impl LocalProxyManager {
             }
         };
         step!("上游选择", source, label);
+        step!(
+            "IP 优选",
+            "不发起网络请求",
+            if accelerated {
+                "StrictRace · 未执行探测"
+            } else if cfg.speed_pick.enabled {
+                "已配置 · 未执行探测"
+            } else {
+                "未启用"
+            }
+        );
 
         steps
     }
@@ -201,11 +372,11 @@ fn rule_source() {
     let rules = vec!["||example.com^".into(), "@@||ok.example.com^".into()];
     assert_eq!(
         matching_line(&rules, "ok.example.com", RuleDecision::Allow),
-        Some(rules[1].clone())
+        Some(format!("第 2 行 · {}", rules[1]))
     );
     assert_eq!(
         matching_line(&rules, "ad.example.com", RuleDecision::Block),
-        Some(rules[0].clone())
+        Some(format!("第 1 行 · {}", rules[0]))
     );
 }
 
@@ -275,4 +446,39 @@ impl LocalProxyManager {
             )
             .await
     }
+}
+
+#[test]
+fn trace_stops_after_acrylic_answers() {
+    let dir = std::env::temp_dir().join(format!("dns-explain-{}", rand::random::<u64>()));
+    fs::create_dir_all(&dir).unwrap();
+    let store = AppStore::new(dir.clone());
+    let mgr = LocalProxyManager::new(store);
+    mgr.save_local_rules(local_rules::Config {
+        enabled: true,
+        text: r"192.0.2.1 a.example
+NX *.blocked.example
+CNAME cname.example a.example
+NX /^regex\.example$"
+            .into(),
+    })
+    .unwrap();
+    for (domain, answer) in [
+        ("a.example", "192.0.2.1"),
+        ("b.blocked.example", "NXDOMAIN"),
+        ("cname.example", "192.0.2.1"),
+        ("regex.example", "NXDOMAIN"),
+    ] {
+        let steps = mgr.explain(domain, false, "", "");
+        assert!(
+            steps
+                .iter()
+                .any(|s| s["name"] == "本地覆写" && s["result"].as_str().unwrap().contains(answer)),
+            "{steps:?}"
+        );
+        assert!(steps
+            .iter()
+            .any(|s| s["name"] == "上游选择" && s["result"] == "未执行"));
+    }
+    let _ = fs::remove_dir_all(dir);
 }

@@ -189,23 +189,33 @@ export function SettingsView({
                 />
               </div>
               <div className="field">
-                <label htmlFor="set-rounds">{dict.roundsLabel}</label>
+                <label htmlFor="set-rounds">{dict.roundsLabel} (1–100)</label>
                 <input
                   id="set-rounds"
                   type="number"
                   min={1}
-                  max={10}
+                  max={100}
                   className="mono"
                   value={draft.benchmark.rounds}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const r = Math.max(1, Math.min(100, Number(e.target.value) || 10));
+                    const precisionMode =
+                      r >= 80
+                        ? "deep"
+                        : r >= 25
+                        ? "precise"
+                        : r >= 8
+                        ? "standard"
+                        : "fast";
                     setDraft({
                       ...draft,
                       benchmark: {
                         ...draft.benchmark,
-                        rounds: Math.max(1, Math.min(10, Number(e.target.value) || 3)),
+                        rounds: r,
+                        precisionMode,
                       },
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
               <div className="field">

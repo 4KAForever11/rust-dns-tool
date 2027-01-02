@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.3.0 Docs</title>
+  <title>Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.7.0 Docs</title>
   <meta name="description" content="Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection &amp; Wi-Fi SSID auto-switching. Hosts 分组与冲突检测、Docker/WSL 保护、按 Wi-Fi/网关自动切 DNS。" />
-  <meta name="keywords" content="RustDNS, Windows DNS benchmark, Acrylic DNS wildcard Windows, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Game Focus Mode DNS, Bufferbloat Windows, Clash Verge DNS coexist, RustDNS v4.3" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
   <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="RustDNS" />
-  <meta property="og:title" content="Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.3.0 Docs" />
+  <meta property="og:title" content="Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.7.0 Docs" />
   <meta property="og:description" content="Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection &amp; Wi-Fi SSID auto-switching. Hosts 分组与冲突检测、Docker/WSL 保护、按 Wi-Fi/网关自动切 DNS。" />
   <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/" />
   <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/hosts.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.3.0 Docs" />
+  <meta name="twitter:title" content="Hosts Workbench &amp; Auto-Profile (Hosts 工作台与场景自动切) — RustDNS v4.7.0 Docs" />
   <meta name="twitter:description" content="Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection &amp; Wi-Fi SSID auto-switching. Hosts 分组与冲突检测、Docker/WSL 保护、按 Wi-Fi/网关自动切 DNS。" />
   <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/hosts.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Hosts Workbench & Auto-Profile — RustDNS v4.3.0","description":"Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection & Wi-Fi SSID auto-switching.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/","image":"https://4kaforever11.github.io/rust-dns-tool/images/hosts.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"Core DNS & Acceleration","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Hosts Workbench & Auto-Profile","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Hosts Workbench & Auto-Profile — RustDNS v4.7.0","description":"Grouped Windows Hosts editor with ETag remote sync, conflict detection, Docker/WSL protection & Wi-Fi SSID auto-switching.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/","image":"https://4kaforever11.github.io/rust-dns-tool/images/hosts.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"3. Local Proxy, Cache & Filtering","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Hosts Workbench & Auto-Profile","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Hosts-and-AutoProfile/"}]}]}</script>
   <link rel="icon" type="image/png" href="../../images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,12 +46,12 @@
         <a class="brand" href="../../">
           <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
-          <span class="version-pill" id="version-pill">v4.3.0</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
           <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
           <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.3 Hub</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -92,12 +92,12 @@
             Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.3.0 Portable</a>
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
             <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">WFP · WinMTR · Focus →</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
-            Windows 10 / 11 x64 · 7 Rust Crates · GUI &amp; Headless CLI + Local MCP · Synced 1:1 with GitHub Wiki
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
           </div>
         </div>
 
@@ -105,10 +105,10 @@
           <div class="window-frame">
             <div class="window-chrome">
               <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
-              <span class="win-caption" id="showcase-caption">RustDNS v4.3.0 — Network Home</span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
             </div>
             <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
-              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.3.0 Screenshot" />
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
             </button>
           </div>
           <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
@@ -133,19 +133,20 @@
           <noscript>
             <ul>
               <li><a href="../../docs/Home/">Documentation Home</a></li>
-              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
-              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
-              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
-              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
-              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
               <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
-              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
-              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
-              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
               <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
               <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
               <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
-              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
             </ul>
           </noscript>
         </div>
@@ -157,7 +158,7 @@
         <div class="trust-copy">
           <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
           <p id="trust-desc">
-            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
             <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
@@ -166,17 +167,17 @@
         </div>
         <div class="code-card">
           <div class="code-card-head">
-            <span>PowerShell · Verify v4.3.0 Release</span>
+            <span>PowerShell · Verify v4.7.0 Release</span>
             <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
           </div>
           <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
-Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
 
 # 2. Verify GitHub Actions Build Provenance attestation
-gh attestation verify .\RustDNS-v4.3.0-windows-x64-portable.exe --owner 4KAForever11
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
 
 # 3. Connect headless CLI as local stdio MCP Server
-rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
     </section>
@@ -188,7 +189,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
         <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
-        <span class="sidebar-meta">14 Guides</span>
+        <span class="sidebar-meta">15 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
     </aside>
@@ -257,7 +258,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>RustDNS</strong> <span id="footer-copy">v4.3.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
         <a href="../../" id="ft-overview">Overview</a>
@@ -276,7 +277,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <div class="search-dialog">
       <div class="search-input-row">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
         <button id="search-close" class="kbd-btn" type="button">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>

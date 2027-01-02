@@ -81,7 +81,6 @@ impl ProcessCache {
                 icon_data_url: None,
             };
         }
-
         let (creation_time, exe_path) = read_pid_creation_and_path(pid);
         let cache_key = (pid, creation_time);
 
@@ -89,7 +88,35 @@ impl ProcessCache {
             return hit.clone();
         }
 
-        let profile = if let Some(path) = exe_path {
+        // Fast path for our own PID: keep real creation_time + exe_path + cache entry,
+        // but skip synchronous WinVerifyTrust / GetFileVersionInfoW / ExtractIconExW GDI calls
+        // so self-test UDP packets never stall waiting on Authenticode/OCSP verification.
+        let profile = if pid == std::process::id() {
+            let path_str = exe_path.or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            });
+            let name = path_str
+                .as_deref()
+                .and_then(|p| std::path::Path::new(p).file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("rust-dns-tool.exe")
+                .to_string();
+            let key = normalize_process_key(path_str.as_deref(), &name);
+            ProcessProfile {
+                pid,
+                creation_time,
+                process_key: key,
+                name,
+                exe_path: path_str,
+                product_name: Some("RustDNS".to_string()),
+                company: Some("RustDNS".to_string()),
+                signed: false,
+                signer: None,
+                icon_data_url: None,
+            }
+        } else if let Some(path) = exe_path {
             let path_key = normalize_process_key(Some(&path), "");
             let meta = if let Some(existing) = self.by_path_meta.get(&path_key) {
                 existing.clone()

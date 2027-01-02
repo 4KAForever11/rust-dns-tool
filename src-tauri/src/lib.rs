@@ -1,8 +1,9 @@
 pub use rustdns_core::{benchmark, diagnostics, dns_protocol, mirror, models, presets, scoring};
 pub use rustdns_proxy as local_proxy;
 pub use rustdns_win::{dns_switch, hosts_manager, net_watcher, port_guard, single_instance, windows_net};
+pub mod fault_center;
 pub mod firewall;
-mod insights;
+pub mod insights;
 pub mod links;
 pub mod platform;
 pub mod risk;
@@ -14,14 +15,16 @@ pub mod updater;
 use chrono::Utc;
 use models::{
     AdapterInfo, AlertDispatchRecord, AntiLeakStatus, AppProcessPolicy, AppProcessSummary,
-    AppSettings, ApplyDnsRequest, AutomationEventLog, BenchmarkConfig, BenchmarkProgressEvent,
-    BenchmarkResult, ConnectivityCheckResult, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol,
-    DnsSnapshot, DownloadedUpdateInfo, HistoryQueryFilter, HostsGroup, HostsMatchInfo,
-    HostsSyncOutcome, HostsSyntaxIssue, HostsWorkbenchState, HourlyMetricPoint, LocalProxyConfig,
-    LocalProxyStatus, LookupResult, NetworkContextSnapshot, NetworkRule, OperationOutcome,
-    PortCheckResult, PresetScore, PresetStabilityRecord, ProcessProfile, ProxyCoexistStatus,
-    ProxyQueryLogEntry, RecommendMode, RecordType, SafeApplyStateEvent, SecurityEvent,
-    SystemEnvInfo, TelemetryDbStats, TelemetryPrivacyConfig, UpdateCheckResult,
+    AppSettings, ApplyDnsRequest, AutomationEventLog, BatchSiteTestRow, BenchmarkConfig,
+    BenchmarkProgressEvent, BenchmarkResult, CacheEntryView, CacheManagerSnapshot,
+    ConnectivityCheckResult, DnsBypassFinding, DnsMode, DnsPreset, DnsProtocol, DnsSnapshot,
+    DownloadedUpdateInfo, HistoryQueryFilter, HostsGroup, HostsMatchInfo, HostsSyncOutcome,
+    HostsSyntaxIssue, HostsWorkbenchState, HourlyMetricPoint, LocalProxyConfig, LocalProxyStatus,
+    LookupResult, NetworkBenchmarkProfile, NetworkContextSnapshot, NetworkProfileSummary,
+    NetworkRule, OperationOutcome, PortCheckResult, PresetScore, PresetStabilityRecord,
+    ProcessProfile, ProxyCoexistStatus, ProxyQueryLogEntry, RecommendMode, RecordType,
+    SafeApplyStateEvent, SecurityEvent, SubscriptionAuditReport, SubscriptionUpdatePreview,
+    SystemEnvInfo, TelemetryDbStats, TelemetryPrivacyConfig, TempAllowEntry, UpdateCheckResult,
     UpdateNetworkProfile,
 };
 use presets::AppStore;
@@ -40,10 +43,11 @@ const TRAY_ID: &str = "rustdns-main-tray";
 pub struct AppState {
     pub store: AppStore,
     pub cancel_token: Mutex<Arc<AtomicBool>>,
-    pub selected_adapter: Mutex<Option<String>>,
+    pub selected_adapter: Arc<Mutex<Option<String>>>,
     pub automation_dedup: Arc<Mutex<Option<String>>>,
     pub watcher_notify: Arc<Notify>,
     pub local_proxy: Arc<local_proxy::LocalProxyManager>,
+    switch_gate:Arc<tokio::sync::Mutex<()>>,
     pub safe_apply: Arc<safe_apply::SafeApplyManager>,
 }
 
@@ -51,14 +55,15 @@ impl AppState {
     pub fn new() -> Self {
         let store = AppStore::new(AppStore::default_app_dir());
         let local_proxy = Arc::new(local_proxy::LocalProxyManager::new(store.clone()));
-        let safe_apply = Arc::new(safe_apply::SafeApplyManager::new(store.clone()));
+        let safe_apply = Arc::new(safe_apply::SafeApplyManager::new(store.clone(),local_proxy.clone()));
         Self {
             store,
             cancel_token: Mutex::new(Arc::new(AtomicBool::new(false))),
-            selected_adapter: Mutex::new(None),
+            selected_adapter: Arc::new(Mutex::new(None)),
             automation_dedup: Arc::new(Mutex::new(None)),
             watcher_notify: Arc::new(Notify::new()),
             local_proxy,
+            switch_gate:Arc::new(tokio::sync::Mutex::new(())),
             safe_apply,
         }
     }
@@ -180,7 +185,7 @@ fn is_preset_active_on_adapter(preset: &DnsPreset, adapter: &AdapterInfo) -> boo
         false
     };
 
-    if !primary_match {
+    if !primary_match || matches!(preset.protocol,DnsProtocol::Dot|DnsProtocol::Doq|DnsProtocol::Tcp) {
         return false;
     }
     if preset.protocol == DnsProtocol::Doh {
@@ -205,21 +210,30 @@ fn build_tray_menu(
     let status_text = format_tray_status_line(active, &labels);
     let status_item = MenuItem::with_id(app, "status", status_text, false, None::<&str>)?;
     menu.append(&status_item)?;
+    if let Some(pending)=app.try_state::<AppState>().and_then(|s|s.safe_apply.current_state()){
+        for (action,title) in [("keep","确认保留"),("undo","立即撤销")]{
+            menu.append(&MenuItem::with_id(app,format!("sa-{action}-{}",pending.session_id),format!("{title} · {}",pending.label),true,None::<&str>)?)?;
+        }
+    }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     // Up to 5 favorite presets for one-click switching without opening the main window
     let all_presets = store.list_all_presets();
+    let proxy=app.try_state::<AppState>().map(|state|state.local_proxy.get_status()).filter(|s|s.running);
     let mut fav_added = 0usize;
     for fav_id in settings.favorite_ids.iter().take(5) {
         if let Some(preset) = all_presets.iter().find(|p| &p.id == fav_id) {
             let is_active = active
-                .map(|a| is_preset_active_on_adapter(preset, a))
+                .map(|a| if a.ipv4_dns.first().is_some_and(|ip|ip=="127.0.0.1"){
+                    proxy.as_ref().is_some_and(|p|p.bound_adapter.as_ref()==Some(&a.name)&&p.config.primary_preset_id==preset.id)
+                }else{is_preset_active_on_adapter(preset,a)})
                 .unwrap_or(false);
             let marker = if is_active { "✓" } else { "★" };
             let proto_suffix = match preset.protocol {
                 DnsProtocol::Doh => "DoH",
                 DnsProtocol::Dot => "DoT",
                 DnsProtocol::Doq => "DoQ",
+                DnsProtocol::Tcp => "TCP",
                 _ => preset.primary.as_str(),
             };
             let label = format!("{} {} ({})", marker, preset.name, proto_suffix);
@@ -347,6 +361,8 @@ fn handle_tray_quick_action(app: AppHandle, action_id: String) {
         let adapter_name = adapter.name.clone();
 
         if action_id == "reset_dhcp" {
+            let Ok(_lock)=state.switch_gate.try_lock() else{return};
+            if state.safe_apply.pending(){return}
             let was_proxy = state.local_proxy.is_bound_to_adapter(&adapter_name);
             if let Ok(outcome) = dns_switch::execute_dns_reset(
                 &store,
@@ -364,39 +380,14 @@ fn handle_tray_quick_action(app: AppHandle, action_id: String) {
                     "message": outcome.message
                 }));
             }
-            refresh_tray_menu_async(app);
+            refresh_tray_menu_async(app.clone());
             return;
         }
 
-        if let Some(preset_id) = action_id.strip_prefix("fav:") {
-            let presets = store.list_all_presets();
-            let Some(preset) = presets.into_iter().find(|p| p.id == preset_id) else {
-                return;
-            };
-            let was_proxy = state.local_proxy.is_bound_to_adapter(&adapter_name);
-            let req = build_apply_request_from_preset(
-                adapter_name.clone(),
-                &preset,
-                settings.doh_allow_fallback,
-            );
-            if let Ok(outcome) = dns_switch::execute_dns_switch(
-                &store,
-                &req,
-                settings.auto_backup_before_apply,
-                false,
-                settings.auto_flush_cache,
-            ) {
-                if outcome.ok && was_proxy && req.ipv4_primary.as_deref() != Some("127.0.0.1") {
-                    let _ = state
-                        .local_proxy
-                        .detach_session_for_direct_switch(&adapter_name);
-                }
-                let _ = app.emit("adapter-updated", serde_json::json!({
-                    "ok": outcome.ok,
-                    "message": outcome.message
-                }));
-            }
-            refresh_tray_menu_async(app);
+        if let Some(id)=action_id.strip_prefix("fav:"){
+            let result=tauri::async_runtime::block_on(apply_preset_smart(app.clone(),state,adapter_name,id.into()));
+            let (ok,message)=match result{Ok(out)=>(out.ok,out.message),Err(e)=>(false,e)};
+            let _=app.emit("adapter-updated",serde_json::json!({"ok":ok,"message":message}));
         }
     });
 }
@@ -450,9 +441,202 @@ fn list_presets(state: State<'_, AppState>) -> Vec<DnsPreset> {
     state.store.list_all_presets()
 }
 
+pub fn build_network_profile_meta_for_adapter(
+    adapter: Option<&AdapterInfo>,
+    system_proxy: Option<&str>,
+    tun_adapters: &[String],
+) -> NetworkBenchmarkProfile {
+    let has_proxy = system_proxy.is_some();
+    let has_tun = !tun_adapters.is_empty();
+    let (proxy_state, route_label) = match (has_proxy, has_tun) {
+        (true, true) => (
+            "tun_and_system_proxy".to_string(),
+            format!(
+                "系统代理 + TUN 隧道活跃（{} · 按系统路由探测）",
+                tun_adapters.join("、")
+            ),
+        ),
+        (false, true) => (
+            "tun".to_string(),
+            format!(
+                "TUN 隧道活跃（{} · 按系统路由探测）",
+                tun_adapters.join("、")
+            ),
+        ),
+        (true, false) => (
+            "system_proxy".to_string(),
+            "系统代理活跃（按系统路由探测）".to_string(),
+        ),
+        (false, false) => ("direct".to_string(), "系统默认路由".to_string()),
+    };
+
+    let Some(a) = adapter else {
+        return NetworkBenchmarkProfile {
+            profile_id: format!("offline-{}", proxy_state),
+            label: "未连接网卡".to_string(),
+            adapter_name: "未连接".to_string(),
+            adapter_guid: String::new(),
+            wifi_ssid: None,
+            gateway_ip: None,
+            proxy_state,
+            route_label,
+            ipv4_available: false,
+            ipv6_available: false,
+            ..Default::default()
+        };
+    };
+
+    let profile_id = AppStore::compute_network_profile_id(
+        &a.guid,
+        a.wifi_ssid.as_deref(),
+        a.gateway_ip.as_deref(),
+        a.gateway_mac.as_deref(),
+        a.dns_suffix.as_deref(),
+        &proxy_state,
+    );
+
+    let base_name = if let Some(ssid) = a.wifi_ssid.as_deref().filter(|s| !s.trim().is_empty()) {
+        format!("{} · {}", ssid.trim(), a.name)
+    } else {
+        a.name.clone()
+    };
+    let label = match proxy_state.as_str() {
+        "tun_and_system_proxy" => format!("{base_name} (代理+TUN)"),
+        "tun" => format!("{base_name} (TUN)"),
+        "system_proxy" => format!("{base_name} (系统代理)"),
+        _ => base_name,
+    };
+
+    let ipv4_available = !a.ipv4_addresses.is_empty();
+    let ipv6_available = a
+        .ipv6_addresses
+        .iter()
+        .any(|ip| !ip.to_ascii_lowercase().starts_with("fe80:"));
+
+    NetworkBenchmarkProfile {
+        profile_id,
+        label,
+        adapter_name: a.name.clone(),
+        adapter_guid: a.guid.clone(),
+        wifi_ssid: a.wifi_ssid.clone(),
+        gateway_ip: a.gateway_ip.clone(),
+        proxy_state,
+        route_label,
+        ipv4_available,
+        ipv6_available,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn resolve_active_network_profile_meta(
+    preferred_adapter: Option<&str>,
+) -> NetworkBenchmarkProfile {
+    let adapters = windows_net::list_adapters().unwrap_or_default();
+    let active = pick_active_adapter(&adapters, preferred_adapter);
+    let system_proxy = windows_net::read_system_proxy();
+    let tun = windows_net::detect_active_vpn_or_tun_adapters();
+    build_network_profile_meta_for_adapter(active, system_proxy.as_deref(), &tun)
+}
+
+fn load_profile_for_scope(
+    store: &AppStore,
+    preferred_adapter: Option<&str>,
+    profile_id: Option<&str>,
+) -> NetworkBenchmarkProfile {
+    if let Some(pid) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if pid == "legacy-unscoped" {
+            return store.load_legacy_unscoped_profile().unwrap_or_default();
+        }
+        if let Some(found) = store.load_network_profile(pid) {
+            return found;
+        }
+    }
+    let meta = resolve_active_network_profile_meta(preferred_adapter);
+    if let Some(mut saved) = store.load_network_profile(&meta.profile_id) {
+        saved.label = meta.label;
+        saved.adapter_name = meta.adapter_name;
+        saved.wifi_ssid = meta.wifi_ssid;
+        saved.gateway_ip = meta.gateway_ip;
+        saved.proxy_state = meta.proxy_state;
+        saved.route_label = meta.route_label;
+        saved.ipv4_available = meta.ipv4_available;
+        saved.ipv6_available = meta.ipv6_available;
+        saved
+    } else {
+        meta
+    }
+}
+
 #[tauri::command]
-fn get_benchmark_cache(state: State<'_, AppState>) -> HashMap<String, BenchmarkResult> {
-    state.store.load_cache()
+async fn get_active_network_profile(
+    state: State<'_, AppState>,
+    adapter_name: Option<String>,
+) -> Result<NetworkBenchmarkProfile, String> {
+    let store = state.store.clone();
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    tokio::task::spawn_blocking(move || {
+        load_profile_for_scope(&store, preferred.as_deref(), None)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_network_profiles(state: State<'_, AppState>) -> Vec<NetworkProfileSummary> {
+    state.store.list_network_profiles()
+}
+
+#[tauri::command]
+fn get_network_profile_by_id(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<NetworkBenchmarkProfile, String> {
+    if profile_id == "legacy-unscoped" {
+        return state
+            .store
+            .load_legacy_unscoped_profile()
+            .ok_or_else(|| "暂无历史未分网测速记录".to_string());
+    }
+    state
+        .store
+        .load_network_profile(&profile_id)
+        .ok_or_else(|| "未找到对应的网络测速档案".to_string())
+}
+
+#[tauri::command]
+fn delete_network_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<NetworkProfileSummary>, String> {
+    state.store.delete_network_profile(&profile_id)?;
+    Ok(state.store.list_network_profiles())
+}
+
+#[tauri::command]
+async fn get_benchmark_cache(
+    state: State<'_, AppState>,
+    adapter_name: Option<String>,
+    profile_id: Option<String>,
+) -> Result<HashMap<String, BenchmarkResult>, String> {
+    let store = state.store.clone();
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    tokio::task::spawn_blocking(move || {
+        load_profile_for_scope(&store, preferred.as_deref(), profile_id.as_deref()).results
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -461,6 +645,7 @@ async fn start_benchmark(
     state: State<'_, AppState>,
     preset_ids: Vec<String>,
     config: BenchmarkConfig,
+    adapter_name: Option<String>,
 ) -> Result<Vec<BenchmarkResult>, String> {
     let cancel = {
         let mut guard = state
@@ -473,55 +658,119 @@ async fn start_benchmark(
         fresh
     };
 
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    // Capture the starting network profile BEFORE running probes so late results from a
+    // mid-benchmark network switch can NEVER pollute the newly connected network's profile.
+    let started_meta = tokio::task::spawn_blocking(move || {
+        resolve_active_network_profile_meta(preferred.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let started_profile_id = started_meta.profile_id.clone();
+    let started_route_label = started_meta.route_label.clone();
+
     let all_presets = state.store.list_all_presets();
     let targets: Vec<DnsPreset> = if preset_ids.is_empty() {
-        all_presets
+        all_presets.clone()
     } else {
         all_presets
-            .into_iter()
+            .iter()
             .filter(|p| preset_ids.iter().any(|id| id == &p.id))
+            .cloned()
             .collect()
     };
 
     let app_for_emit = app.clone();
-    let results = benchmark::run_benchmark_batch(targets, config, cancel, move |done, total, res| {
-        let _ = app_for_emit.emit(
-            "benchmark-progress",
-            BenchmarkProgressEvent {
-                done,
-                total,
-                result: res,
-            },
-        );
-    })
+    let pid_for_emit = started_profile_id.clone();
+    let route_for_emit = started_route_label.clone();
+    let mut results = benchmark::run_benchmark_batch(
+        targets,
+        config.clone(),
+        cancel,
+        move |done, total, mut res| {
+            res.network_profile_id = Some(pid_for_emit.clone());
+            res.route_label = Some(route_for_emit.clone());
+            let _ = app_for_emit.emit(
+                "benchmark-progress",
+                BenchmarkProgressEvent {
+                    done,
+                    total,
+                    result: res,
+                },
+            );
+        },
+    )
     .await;
 
+    for r in &mut results {
+        r.network_profile_id = Some(started_profile_id.clone());
+        r.route_label = Some(started_route_label.clone());
+    }
+
     if !results.is_empty() {
-        let mut cache = state.store.load_cache();
-        for r in &results {
-            cache.insert(r.preset_id.clone(), r.clone());
-        }
-        let _ = state.store.save_cache(&cache);
-        let _ = state.store.record_benchmark_stability(&results);
+        let _ = state.store.record_network_benchmark(
+            started_meta,
+            &results,
+            &config,
+            &all_presets,
+        );
     }
 
     Ok(results)
 }
 
 #[tauri::command]
-fn get_benchmark_stability(state: State<'_, AppState>) -> HashMap<String, PresetStabilityRecord> {
-    state.store.load_stability_history()
+async fn get_benchmark_stability(
+    state: State<'_, AppState>,
+    adapter_name: Option<String>,
+    profile_id: Option<String>,
+) -> Result<HashMap<String, PresetStabilityRecord>, String> {
+    let store = state.store.clone();
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    tokio::task::spawn_blocking(move || {
+        load_profile_for_scope(&store, preferred.as_deref(), profile_id.as_deref()).stability
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn rank_benchmark_presets(
+async fn rank_benchmark_presets(
     state: State<'_, AppState>,
     results: HashMap<String, BenchmarkResult>,
     mode: RecommendMode,
-) -> Vec<PresetScore> {
-    let presets = state.store.list_all_presets();
-    let stability = state.store.load_stability_history();
-    scoring::rank_presets(&presets, &results, &stability, mode)
+    adapter_name: Option<String>,
+    profile_id: Option<String>,
+) -> Result<Vec<PresetScore>, String> {
+    let store = state.store.clone();
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    tokio::task::spawn_blocking(move || {
+        let presets = store.list_all_presets();
+        let stability =
+            load_profile_for_scope(&store, preferred.as_deref(), profile_id.as_deref()).stability;
+        scoring::rank_presets(&presets, &results, &stability, mode)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -555,6 +804,9 @@ async fn apply_dns(
     state: State<'_, AppState>,
     request: ApplyDnsRequest,
 ) -> Result<OperationOutcome, String> {
+    let gate=state.switch_gate.clone();
+    let _lock=gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
     let settings = state.store.load_settings();
     let store = state.store.clone();
     if let Ok(mut guard) = state.selected_adapter.lock() {
@@ -594,8 +846,8 @@ async fn apply_dns(
                     snap_id,
                     target_ip,
                     request.doh_url.clone(),
-                    was_local_proxy_running,
-                );
+                    was_local_proxy_running,None,false,
+                )?;
             }
         } else if was_local_proxy_running {
             let _ = state
@@ -604,8 +856,106 @@ async fn apply_dns(
         }
     }
 
+    fault_center::record_event_async(
+        state.store.clone(),
+        fault_center::NewFaultEvent {
+            category: if outcome.ok { "fix" } else { "dns" }.into(),
+            severity: if outcome.ok { "info" } else { "error" }.into(),
+            title: format!(
+                "{}：{}",
+                if outcome.ok { "已切换 DNS 配置" } else { "DNS 切换失败" },
+                request.label
+            ),
+            detail: outcome.message.clone(),
+            adapter_name: Some(request.adapter_name.clone()),
+            ip: request.ipv4_primary.clone().or(request.ipv6_primary.clone()),
+            ..Default::default()
+        },
+    );
+
     refresh_tray_menu_async(app);
     Ok(outcome)
+}
+
+fn needs_proxy(p:&DnsPreset,native_doh:bool)->bool{
+    match p.protocol{
+        DnsProtocol::Udp=>false,
+        DnsProtocol::Doh=>!native_doh||p.doh_url.as_deref().is_none_or(|s|s.trim().is_empty()),
+        _=>true
+    }
+}
+
+// Query this exact transport, bypassing the local cache, route rules and hedge.
+async fn validate_upstream(p: &DnsPreset, sys_proxy: Option<&str>) -> Result<(), String> {
+    let upstream = rustdns_core::proxy_router::ResolvedUpstream::from_preset(p)
+        .ok_or("上游预设无效")?;
+    let direct_client = benchmark::build_doh_http_client_direct(4000);
+    let limit = std::time::Duration::from_millis(4000);
+
+    let probe_once = |client: reqwest::Client, up: rustdns_core::proxy_router::ResolvedUpstream, dom: &'static str| async move {
+        let id = rand::random::<u16>();
+        let packet = dns_protocol::build_dns_query(id, dom, RecordType::A)
+            .map_err(|e| e.to_string())?;
+        let response = tokio::time::timeout(
+            limit,
+            rustdns_core::proxy_router::forward_to_upstream(&client, &up, &packet, limit),
+        )
+        .await
+        .map_err(|_| "连接超时".to_string())??;
+        let parsed = dns_protocol::parse_dns_response(&response, Some(id))
+            .map_err(|e| e.to_string())?;
+        if parsed.rcode_name != "NOERROR"
+            || !parsed
+                .records
+                .iter()
+                .any(|r| r.record_type == "A" && !dns_protocol::is_polluted_or_bogon_ip(&r.value))
+        {
+            return Err(format!("返回状态 {}", parsed.rcode_name));
+        }
+        Ok::<(), String>(())
+    };
+
+    // Race domestic + neutral probe concurrently so domestic resolvers aren't falsely rejected
+    let mut set = tokio::task::JoinSet::new();
+    for dom in ["www.baidu.com", "example.com"] {
+        set.spawn(probe_once(direct_client.clone(), upstream.clone(), dom));
+    }
+    let mut last_err = String::new();
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok(Ok(())) => {
+                set.abort_all();
+                return Ok(());
+            }
+            Ok(Err(e)) => last_err = e,
+            Err(_) => {}
+        }
+    }
+
+    // If direct probe failed for an overseas DoH preset while System Proxy is active, test via proxy too
+    if p.protocol == DnsProtocol::Doh {
+        if let (Some(proxy_url), Some(url)) = (sys_proxy, p.doh_url.as_deref()) {
+            let host = local_proxy::extract_url_host(url).unwrap_or_default();
+            if !host.is_empty() && !rustdns_core::proxy_router::is_domestic_cn_domain(&host) {
+                if let Some(pc) = benchmark::build_doh_http_client_with_proxy(4000, proxy_url) {
+                    if probe_once(pc, upstream.clone(), "example.com").await.is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    let proto_hint = match p.protocol {
+        DnsProtocol::Doq => "（DoQ 需 UDP 853 放行，部分宽带/校园网会拦截）",
+        DnsProtocol::Dot => "（DoT 需 TCP 853 放行）",
+        DnsProtocol::Doh => "（若为海外 DoH，请确认当前网络或系统代理可达）",
+        _ => "",
+    };
+    Err(format!(
+        "候选上游「{} ({:?})」预检失败：{}，原配置未变{}",
+        p.name, p.protocol, last_err, proto_hint
+    ))
 }
 
 /// Unified protocol-aware preset application:
@@ -630,19 +980,18 @@ async fn apply_preset_smart(
         .await
         .map_err(|e| e.to_string())?;
 
-    let needs_local_proxy = match preset.protocol {
-        DnsProtocol::Dot | DnsProtocol::Doq | DnsProtocol::Tcp => true,
-        DnsProtocol::Doh => !env.doh_supported || preset.doh_url.is_none(),
-        DnsProtocol::Udp => false,
-    };
-
+    let needs_local_proxy=needs_proxy(&preset,env.doh_supported);
+    let selected=adapter_name.clone();
+    let adapter=tokio::task::spawn_blocking(move||windows_net::list_adapters()?.into_iter().find(|a|a.name==selected&&a.connected).ok_or_else(||"所选网卡未连接".to_string())).await.map_err(|e|e.to_string())??;
     if !needs_local_proxy {
         let settings = state.store.load_settings();
-        let req = build_apply_request_from_preset(
+        let mut req = build_apply_request_from_preset(
             adapter_name,
             &preset,
             settings.doh_allow_fallback,
         );
+        req.ipv6_reset_dhcp &= adapter.ipv6_dns_mode==DnsMode::Static;
+        if req.doh_url.is_none()&&adapter.doh_enabled{req.clear_doh_ips=adapter.ipv4_dns.into_iter().chain(adapter.ipv6_dns).collect();}
         return apply_dns(app, state, req).await;
     }
 
@@ -659,45 +1008,37 @@ async fn apply_preset_smart(
         });
     }
 
-    // Configure local proxy primary upstream to this exact preset
-    let mut cfg = local_proxy::load_proxy_config(&state.store);
-    cfg.primary_preset_id = preset.id.clone();
-    state.local_proxy.update_config(cfg)?;
-
-    let proto_label = format!("{:?}", preset.protocol).to_uppercase();
-    if state.local_proxy.is_running() {
-        refresh_tray_menu_async(app);
-        return Ok(OperationOutcome {
-            ok: true,
-            message: format!(
-                "已热切换本地代理主上游为「{}」({} 协议即时生效)",
-                preset.name, proto_label
-            ),
-            detail: Some(format!("127.0.0.1:53 -> {} ({})", preset.name, proto_label)),
-            snapshot_id: None,
-        });
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
+    let lp=&state.local_proxy;
+    let hot=lp.is_running();
+    if hot&&(!lp.is_bound_to_adapter(&adapter_name)||!adapter.ipv4_dns.iter().any(|ip|ip=="127.0.0.1")){
+       return Err("当前代理未接管所选网卡，请先停止旧代理".into())
     }
-
-    let app_for_emit = app.clone();
-    let on_batch: local_proxy::ProxyLogCallback = Arc::new(move |batch| {
-        let _ = app_for_emit.emit("proxy-log-batch", &batch);
-    });
-    let mut outcome = state
-        .local_proxy
-        .start(adapter_name.clone(), Some(on_batch))
-        .await?;
-    if outcome.ok {
-        let extra = if preset.protocol == DnsProtocol::Doh && !env.doh_supported {
-            "（当前为 Windows 10，已自动经本地代理实现真 DoH 加密）"
-        } else {
-            ""
-        };
-        outcome.message = format!(
-            "已自动启动本地代理并启用 {} 上游「{}」{}",
-            proto_label, preset.name, extra
-        );
-        refresh_tray_menu_async(app);
+    let old=local_proxy::load_proxy_config(&state.store);
+    if hot && old.listen_port!=53{return Err("当前代理未监听 53 端口".into())}
+    let coexist_proxy = lp.get_coexist_status().system_proxy;
+    validate_upstream(&preset, coexist_proxy.as_deref()).await?;
+    let mut cfg=old.clone();
+    cfg.primary_preset_id=preset.id.clone();
+    cfg.listen_port=53;
+    lp.update_config(cfg)?;
+    let label=format!("{} · {:?}",preset.name,preset.protocol);
+    let mut outcome=if hot{
+       OperationOutcome{ok:true,message:String::new(),detail:None,snapshot_id:None}
+    }else{
+       let emit=app.clone();
+       let cb:local_proxy::ProxyLogCallback=Arc::new(move|batch|{let _=emit.emit("proxy-log-batch",&batch);});
+       match lp.start(adapter_name.clone(),Some(cb)).await{
+           Ok(out) if out.ok=>out,
+           failed=>{lp.update_config(old)?;return failed}
+       }
+    };
+    outcome.message=format!("已验证并切换主上游 · {label}");
+    if state.store.load_settings().safe_apply_enabled{
+        state.safe_apply.start_session(app.clone(),adapter_name,label,outcome.snapshot_id.clone().unwrap_or_default(),Some("127.0.0.1".into()),None,false,Some(old),hot)?;
     }
+    refresh_tray_menu_async(app);
     Ok(outcome)
 }
 
@@ -744,6 +1085,8 @@ async fn reset_dns(
     state: State<'_, AppState>,
     adapter_name: String,
 ) -> Result<OperationOutcome, String> {
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
     let settings = state.store.load_settings();
     let store = state.store.clone();
     if let Ok(mut guard) = state.selected_adapter.lock() {
@@ -768,6 +1111,22 @@ async fn reset_dns(
             .local_proxy
             .detach_session_for_direct_switch(&adapter_for_detach);
     }
+
+    fault_center::record_event_async(
+        state.store.clone(),
+        fault_center::NewFaultEvent {
+            category: if outcome.ok { "recovery" } else { "dns" }.into(),
+            severity: if outcome.ok { "ok" } else { "error" }.into(),
+            title: if outcome.ok {
+                "已恢复网卡 DHCP 自动获取 DNS".into()
+            } else {
+                "恢复网卡 DHCP 失败".into()
+            },
+            detail: outcome.message.clone(),
+            adapter_name: Some(adapter_for_detach),
+            ..Default::default()
+        },
+    );
 
     refresh_tray_menu_async(app);
     Ok(outcome)
@@ -852,6 +1211,8 @@ async fn rollback_snapshot(
     state: State<'_, AppState>,
     snapshot_id: String,
 ) -> Result<OperationOutcome, String> {
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
     let store = state.store.clone();
     let settings = state.store.load_settings();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -859,6 +1220,21 @@ async fn rollback_snapshot(
     })
     .await
     .map_err(|e| e.to_string())??;
+
+    fault_center::record_event_async(
+        state.store.clone(),
+        fault_center::NewFaultEvent {
+            category: if outcome.ok { "recovery" } else { "fix" }.into(),
+            severity: if outcome.ok { "ok" } else { "error" }.into(),
+            title: if outcome.ok {
+                "已回滚至历史 DNS 快照".into()
+            } else {
+                "DNS 快照回滚失败".into()
+            },
+            detail: outcome.message.clone(),
+            ..Default::default()
+        },
+    );
 
     refresh_tray_menu_async(app);
     Ok(outcome)
@@ -946,8 +1322,28 @@ fn save_settings(
 }
 
 #[tauri::command]
-fn clear_benchmark_cache(state: State<'_, AppState>) -> Result<(), String> {
-    state.store.clear_cache()
+async fn clear_benchmark_cache(
+    state: State<'_, AppState>,
+    adapter_name: Option<String>,
+    profile_id: Option<String>,
+) -> Result<(), String> {
+    let store = state.store.clone();
+    let preferred = adapter_name.or_else(|| {
+        state
+            .selected_adapter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    });
+    tokio::task::spawn_blocking(move || {
+        if let Some(pid) = profile_id.filter(|s| !s.trim().is_empty()) {
+            return store.delete_network_profile(&pid);
+        }
+        let meta = resolve_active_network_profile_meta(preferred.as_deref());
+        store.delete_network_profile(&meta.profile_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ── v2.0 Auto-Profile Network Sensing & Rules Commands ──
@@ -1280,10 +1676,20 @@ async fn check_proxy_port(
 }
 
 #[tauri::command]
-fn update_local_proxy_config(
+async fn update_local_proxy_config(
     state: State<'_, AppState>,
     config: LocalProxyConfig,
 ) -> Result<LocalProxyStatus, String> {
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
+    if state.local_proxy.is_running(){
+        let old=local_proxy::load_proxy_config(&state.store);
+        if old.primary_preset_id!=config.primary_preset_id{
+            let p=state.store.list_all_presets().into_iter().find(|p|p.id==config.primary_preset_id).ok_or("找不到指定的主上游")?;
+            let coexist_proxy = state.local_proxy.get_coexist_status().system_proxy;
+            validate_upstream(&p, coexist_proxy.as_deref()).await?;
+        }
+    }
     state.local_proxy.update_config(config)
 }
 
@@ -1293,6 +1699,8 @@ async fn start_local_proxy(
     state: State<'_, AppState>,
     adapter_name: String,
 ) -> Result<OperationOutcome, String> {
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
     let app_for_emit = app.clone();
     let on_batch: local_proxy::ProxyLogCallback = Arc::new(move |batch| {
         let _ = app_for_emit.emit("proxy-log-batch", &batch);
@@ -1312,6 +1720,8 @@ async fn stop_local_proxy(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<OperationOutcome, String> {
+    let _lock=state.switch_gate.try_lock().map_err(|_|"已有切换正在执行")?;
+    if state.safe_apply.pending(){return Err("请先完成上一次安全切换".into())}
     let outcome = state.local_proxy.stop().await?;
     refresh_tray_menu_async(app);
     Ok(outcome)
@@ -1342,6 +1752,124 @@ fn clear_proxy_logs(state: State<'_, AppState>) {
 #[tauri::command]
 fn clear_proxy_cache(state: State<'_, AppState>) {
     state.local_proxy.clear_cache();
+}
+
+#[tauri::command]
+fn get_proxy_cache_snapshot(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    qtype: Option<String>,
+    only_negative: Option<bool>,
+    limit: Option<usize>,
+) -> CacheManagerSnapshot {
+    state.local_proxy.get_cache_snapshot(
+        query.as_deref(),
+        qtype.as_deref(),
+        only_negative.unwrap_or(false),
+        limit.unwrap_or(200),
+    )
+}
+
+#[tauri::command]
+fn delete_proxy_cache_entry(state: State<'_, AppState>, domain: String, qtype: u16) -> bool {
+    state.local_proxy.delete_cache_entry(&domain, qtype)
+}
+
+#[tauri::command]
+fn purge_proxy_cache_filtered(
+    state: State<'_, AppState>,
+    suffix: Option<String>,
+    qtype: Option<String>,
+    only_negative: Option<bool>,
+) -> usize {
+    state.local_proxy.purge_cache_filtered(
+        suffix.as_deref(),
+        qtype.as_deref(),
+        only_negative.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+async fn refresh_proxy_cache_entry(
+    state: State<'_, AppState>,
+    domain: String,
+    qtype: u16,
+) -> Result<CacheEntryView, String> {
+    state.local_proxy.refresh_cache_entry(&domain, qtype).await
+}
+
+#[tauri::command]
+async fn warmup_proxy_cache(
+    state: State<'_, AppState>,
+    domains: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    state.local_proxy.warmup_cache(domains).await
+}
+
+#[tauri::command]
+fn list_temp_allows() -> Vec<TempAllowEntry> {
+    local_proxy::filters::list_temp_allows()
+}
+
+#[tauri::command]
+fn add_temp_allow(
+    state: State<'_, AppState>,
+    domain: String,
+    duration_mins: u32,
+    process_key: Option<String>,
+    process_name: Option<String>,
+) -> Result<Vec<TempAllowEntry>, String> {
+    state
+        .local_proxy
+        .add_temp_allow(&domain, duration_mins, process_key, process_name)
+}
+
+#[tauri::command]
+fn revoke_temp_allow(state: State<'_, AppState>, id: String) -> Vec<TempAllowEntry> {
+    state.local_proxy.revoke_temp_allow(&id)
+}
+
+#[tauri::command]
+async fn audit_filter_subscriptions(
+    state: State<'_, AppState>,
+) -> Result<SubscriptionAuditReport, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.audit_subscriptions())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn preview_subscription_update(
+    state: State<'_, AppState>,
+    sub_id: String,
+) -> Result<SubscriptionUpdatePreview, String> {
+    state.local_proxy.preview_subscription_update(&sub_id).await
+}
+
+#[tauri::command]
+async fn restore_subscription_version(
+    state: State<'_, AppState>,
+    sub_id: String,
+    version_id: String,
+) -> Result<LocalProxyStatus, String> {
+    let mgr = state.local_proxy.clone();
+    tokio::task::spawn_blocking(move || mgr.restore_subscription_version(&sub_id, &version_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn batch_test_filter_sites(
+    state: State<'_, AppState>,
+    domains: Vec<String>,
+    process: Option<String>,
+) -> Result<Vec<BatchSiteTestRow>, String> {
+    let mgr = state.local_proxy.clone();
+    let proc_str = process.unwrap_or_default();
+    tokio::task::spawn_blocking(move || mgr.batch_test_sites(domains, &proc_str))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1599,7 +2127,26 @@ async fn run_network_health_check(
 ) -> Result<health_doctor::NetworkHealthReport, String> {
     let store = state.store.clone();
     let lp = state.local_proxy.clone();
-    Ok(health_doctor::run_network_health_check(&store, &lp, adapter_name).await)
+    let report = health_doctor::run_network_health_check(&store, &lp, adapter_name).await;
+    if report.score < 85 || report.overall_status != "ok" {
+        fault_center::record_event_async(
+            store,
+            fault_center::NewFaultEvent {
+                category: "dns".into(),
+                severity: if report.overall_status == "error" {
+                    "error"
+                } else {
+                    "warn"
+                }
+                .into(),
+                title: format!("网络体检发现异常（评分 {} 分）", report.score),
+                detail: report.summary.clone(),
+                adapter_name: Some(report.adapter_name.clone()),
+                ..Default::default()
+            },
+        );
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1611,7 +2158,23 @@ async fn apply_health_fixes(
 ) -> Result<health_doctor::HealthFixExecutionResult, String> {
     let store = state.store.clone();
     let lp = state.local_proxy.clone();
-    let res = health_doctor::apply_health_fixes(&store, &lp, adapter_name, fix_ids).await;
+    let res = health_doctor::apply_health_fixes(&store, &lp, adapter_name.clone(), fix_ids).await;
+    fault_center::record_event_async(
+        store,
+        fault_center::NewFaultEvent {
+            category: if res.ok { "recovery" } else { "fix" }.into(),
+            severity: if res.ok { "ok" } else { "warn" }.into(),
+            title: format!("执行一键网络修复：{}", res.summary),
+            detail: res
+                .results
+                .iter()
+                .map(|r| format!("{}: {}", r.fix_id, r.message))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            adapter_name: Some(adapter_name),
+            ..Default::default()
+        },
+    );
     refresh_tray_menu_async(app);
     Ok(res)
 }
@@ -1620,10 +2183,19 @@ async fn apply_health_fixes(
 async fn diagnose_website(
     state: State<'_, AppState>,
     domain: String,
+    adapter: Option<String>,
+    compare_proxy_direct: Option<bool>,
 ) -> Result<health_doctor::SiteDoctorReport, String> {
     let store = state.store.clone();
     let lp = state.local_proxy.clone();
-    health_doctor::diagnose_website(&store, &lp, &domain).await
+    health_doctor::diagnose_website(
+        &store,
+        &lp,
+        &domain,
+        adapter,
+        compare_proxy_direct.unwrap_or(false),
+    )
+    .await
 }
 
 /// Spawns a lightweight hidden Win32 top-level window listening for `WM_QUERYENDSESSION` / `WM_ENDSESSION`
@@ -1829,6 +2401,16 @@ pub fn run() {
                             || last_notified_coexist_msg.as_deref() != Some(msg.as_str());
                         if should_notify {
                             last_notified_coexist_msg = Some(msg.clone());
+                            fault_center::record_event_async(
+                                store_for_watcher.clone(),
+                                fault_center::NewFaultEvent {
+                                    category: "proxy".into(),
+                                    severity: "info".into(),
+                                    title: format!("代理共存状态变化 ({})", coexist_st.mode),
+                                    detail: msg.clone(),
+                                    ..Default::default()
+                                },
+                            );
                             #[cfg(windows)]
                             if let Some(win) = app_for_watcher.get_webview_window("main") {
                                 if let Ok(hwnd) = win.hwnd() {
@@ -1872,6 +2454,25 @@ pub fn run() {
                                 }
                             }
                             let _ = app_for_watcher.emit("automation-triggered", &entry);
+                            fault_center::record_event_async(
+                                store_for_watcher.clone(),
+                                fault_center::NewFaultEvent {
+                                    category: "adapter".into(),
+                                    severity: if entry.status == "error" {
+                                        "error"
+                                    } else if matches!(entry.status.as_str(), "needs_admin" | "skipped_vpn") {
+                                        "warn"
+                                    } else {
+                                        "info"
+                                    }
+                                    .into(),
+                                    title: format!("网络环境规则触发：{}", entry.rule_name),
+                                    detail: entry.message.clone(),
+                                    adapter_name: Some(entry.adapter_name.clone()),
+                                    ssid: ctx.primary_interface.as_ref().and_then(|p| p.wifi_ssid.clone()),
+                                    ..Default::default()
+                                },
+                            );
                         }
                     }
                 }
@@ -1952,6 +2553,21 @@ pub fn run() {
                             app.state::<AppState>().local_proxy.restore_sync_on_exit();
                             app.exit(0);
                         }
+                        other if other.starts_with("sa-")=>{
+                            let action=other.to_string();
+                            let handle=app.clone();
+                            tauri::async_runtime::spawn(async move{
+                                let state=handle.state::<AppState>();
+                                let result=if let Some(sid)=action.strip_prefix("sa-keep-"){
+                                    confirm_safe_apply(handle.clone(),state,Some(sid.to_string())).await
+                                }else{
+                                    rollback_safe_apply(handle.clone(),state,Some(action.trim_start_matches("sa-undo-").to_string()),None).await
+                                };
+                                let (ok,message)=match result{Ok(out)=>(out.ok,out.message),Err(e)=>(false,e)};
+                                let _=handle.emit("adapter-updated",serde_json::json!({"ok":ok,"message":message}));
+                                let _=handle.emit("tray-session-ended",());
+                            });
+                        }
                         other if other.starts_with("fav:") => {
                             handle_tray_quick_action(app.clone(), other.to_string());
                         }
@@ -2019,6 +2635,10 @@ pub fn run() {
             get_system_env,
             list_adapters,
             list_presets,
+            get_active_network_profile,
+            list_network_profiles,
+            get_network_profile_by_id,
+            delete_network_profile,
             get_benchmark_cache,
             get_benchmark_stability,
             rank_benchmark_presets,
@@ -2077,6 +2697,18 @@ pub fn run() {
             get_proxy_logs,
             clear_proxy_logs,
             clear_proxy_cache,
+            get_proxy_cache_snapshot,
+            delete_proxy_cache_entry,
+            purge_proxy_cache_filtered,
+            refresh_proxy_cache_entry,
+            warmup_proxy_cache,
+            list_temp_allows,
+            add_temp_allow,
+            revoke_temp_allow,
+            audit_filter_subscriptions,
+            preview_subscription_update,
+            restore_subscription_version,
+            batch_test_filter_sites,
             get_app_profiles,
             save_app_process_policy,
             reset_app_profiles,
@@ -2106,7 +2738,11 @@ pub fn run() {
             links::netdiag_focus_status,
             links::netdiag_focus_start,
             links::netdiag_focus_stop,
+            links::netdiag_focus_reports,
+            links::netdiag_focus_reports_clear,
             links::hop_batch,
+            links::hop_batch_v6,
+            links::analyze_mtr,
             links::link_check,
             links::load_test,
             links::cancel_load_test,
@@ -2117,7 +2753,16 @@ pub fn run() {
             links::arp_reset,
             links::arp_set_watching,
             risk::risk_set, risk::risk_view, risk::risk_sync,
-            firewall::fw_scan, firewall::fw_strict, firewall::fw_rule, firewall::fw_reset,
+            firewall::fw_scan,
+            firewall::fw_strict,
+            firewall::fw_rule,
+            firewall::fw_rules_list,
+            firewall::fw_rule_upsert,
+            firewall::fw_rules_batch,
+            firewall::fw_undo_last,
+            firewall::fw_preview_rule,
+            firewall::fw_app_timeline,
+            firewall::fw_reset,
             insights::trace_path, insights::quality,
             platform::platform_hooks_get,
             platform::platform_hooks_save,
@@ -2141,6 +2786,17 @@ pub fn run() {
             run_network_health_check,
             apply_health_fixes,
             diagnose_website,
+            fault_center::get_fault_timeline,
+            fault_center::clear_fault_timeline,
+            fault_center::get_monitor_sites,
+            fault_center::save_monitor_sites_cmd,
+            fault_center::run_site_monitor_cmd,
+            fault_center::get_monitor_samples_cmd,
+            fault_center::get_daily_quality_report,
+            fault_center::preview_diagnostic_export_cmd,
+            fault_center::export_diagnostic_report_cmd,
+            fault_center::save_mtr_snapshot_cmd,
+            fault_center::list_mtr_history_cmd,
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustDNS application")
@@ -2158,6 +2814,17 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn smart_routes_respect_protocol(){
+        let store=AppStore::new(std::env::temp_dir().join(format!("rustdns-route-{}",std::process::id())));
+        let mut p=store.list_all_presets().remove(0);
+        p.doh_url=Some("https://example.test/dns-query".into());
+        for proto in [DnsProtocol::Dot,DnsProtocol::Doq,DnsProtocol::Tcp]{p.protocol=proto;assert!(needs_proxy(&p,true))}
+        p.protocol=DnsProtocol::Doh;
+        assert!(needs_proxy(&p,false));assert!(!needs_proxy(&p,true));
+        p.protocol=DnsProtocol::Udp;
+        assert!(!needs_proxy(&p,false));
+    }
     #[test]
     fn tray_strings_switch_between_chinese_and_english() {
         let zh = tray_strings_for_lang("zh");

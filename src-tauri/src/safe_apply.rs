@@ -34,6 +34,10 @@ pub struct PendingSafeApplyJournal {
     pub snapshot_id: String,
     pub was_local_proxy_running: bool,
     pub created_at: String,
+    #[serde(default)]
+    pub previous_proxy: Option<crate::models::LocalProxyConfig>,
+    #[serde(default)]
+    pub hot_swap: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,13 +54,15 @@ struct ActiveSession {
 }
 
 pub struct SafeApplyManager {
+    proxy: Arc<LocalProxyManager>,
     store: AppStore,
     active: Mutex<Option<ActiveSession>>,
 }
 
 impl SafeApplyManager {
-    pub fn new(store: AppStore) -> Self {
+    pub fn new(store: AppStore, proxy: Arc<LocalProxyManager>) -> Self {
         Self {
+            proxy,
             store,
             active: Mutex::new(None),
         }
@@ -66,13 +72,48 @@ impl SafeApplyManager {
         self.store.base_dir.join("safe_apply_pending.json")
     }
 
-    fn write_journal(&self, journal: &PendingSafeApplyJournal) {
-        let _ = fs::create_dir_all(&self.store.base_dir);
-        if let Ok(json) = serde_json::to_string_pretty(journal) {
-            let _ = fs::write(self.journal_path(), json);
-        }
+    fn write_journal(&self, journal: &PendingSafeApplyJournal) -> Result<(), String> {
+        fs::create_dir_all(&self.store.base_dir).map_err(|e| e.to_string())?;
+        let tmp = self.journal_path().with_extension("tmp");
+        fs::write(
+            &tmp,
+            serde_json::to_vec(journal).map_err(|e| e.to_string())?,
+        )
+        .and_then(|_| fs::rename(tmp, self.journal_path()))
+        .map_err(|e| e.to_string())
     }
 
+    fn restore(&self, j: &PendingSafeApplyJournal) -> Result<OperationOutcome, String> {
+        if let Some(old) = &j.previous_proxy {
+            self.proxy.update_config(old.clone())?;
+            if j.hot_swap {
+                self.remove_journal();
+                return Ok(OperationOutcome {
+                    ok: true,
+                    message: "已恢复原上游".into(),
+                    detail: None,
+                    snapshot_id: None,
+                });
+            }
+        }
+        let out = dns_switch::execute_snapshot_rollback(
+            &self.store,
+            &j.snapshot_id,
+            Some(&j.adapter_name),
+            true,
+        )?;
+        if out.ok {
+            if j.previous_proxy.is_some() {
+                self.proxy.detach_session_for_direct_switch(&j.adapter_name);
+            }
+            self.remove_journal();
+        }
+        Ok(out)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.current_state().is_some() || self.journal_path().exists()
+    }
     fn remove_journal(&self) {
         let _ = fs::remove_file(self.journal_path());
     }
@@ -94,37 +135,16 @@ impl SafeApplyManager {
     /// force-kill, or power loss, automatically rolls back that exact bound snapshot!
     pub fn recover_pending_on_startup(&self) -> Option<OperationOutcome> {
         let journal = self.read_journal()?;
-        self.remove_journal();
-        match dns_switch::execute_snapshot_rollback(
-            &self.store,
-            &journal.snapshot_id,
-            Some(&journal.adapter_name),
-            true,
-        ) {
-            Ok(mut out) => {
-                out.message = format!(
-                    "检测到上次切换「{}」未完成确认即异常退出，已自动恢复网卡「{}」至安全快照",
-                    journal.label, journal.adapter_name
-                );
-                Some(out)
-            }
-            Err(_) => None,
-        }
+        self.restore(&journal).ok()
     }
 
-    /// Invoked synchronously on app exit / shutdown: if a Safe Apply session is still unconfirmed,
-    /// immediately rolls back so the user is never stranded with an unconfirmed DNS configuration.
     pub fn rollback_unconfirmed_on_exit(&self) {
         let taken = self.active.lock().ok().and_then(|mut g| g.take());
-        let journal = taken.map(|a| a.journal).or_else(|| self.read_journal());
-        if let Some(j) = journal {
-            self.remove_journal();
-            let _ = dns_switch::execute_snapshot_rollback(
-                &self.store,
-                &j.snapshot_id,
-                Some(&j.adapter_name),
-                true,
-            );
+        if let Some(active) = taken {
+            let _ = active
+                .decision_tx
+                .send(SafeApplyDecision::Rollback("退出".into()));
+            let _ = self.restore(&active.journal);
         }
     }
 
@@ -142,6 +162,13 @@ impl SafeApplyManager {
                 (Some(_), None) => true,
                 (None, _) => false,
             };
+            if matches
+                && guard
+                    .as_ref()
+                    .is_some_and(|a| a.latest_state.phase != "confirming")
+            {
+                return Err("请等待连通性校验完成".into());
+            }
             if matches {
                 guard.take()
             } else {
@@ -150,7 +177,6 @@ impl SafeApplyManager {
         };
 
         let Some(sess) = taken else {
-            self.remove_journal();
             return Ok(OperationOutcome {
                 ok: true,
                 message: "当前没有待确认的切换会话".to_string(),
@@ -196,7 +222,6 @@ impl SafeApplyManager {
         };
 
         let Some(sess) = taken else {
-            self.remove_journal();
             return Ok(OperationOutcome {
                 ok: false,
                 message: "当前没有可回滚的安全切换会话".to_string(),
@@ -208,14 +233,7 @@ impl SafeApplyManager {
         let _ = sess
             .decision_tx
             .send(SafeApplyDecision::Rollback(reason.to_string()));
-        self.remove_journal();
-
-        let mut out = dns_switch::execute_snapshot_rollback(
-            &self.store,
-            &sess.journal.snapshot_id,
-            Some(&sess.journal.adapter_name),
-            true,
-        )?;
+        let mut out = self.restore(&sess.journal)?;
         if out.ok {
             out.message = if sess.journal.was_local_proxy_running {
                 format!("{}，原本地 53 端口代理已无缝保持运行", reason)
@@ -241,14 +259,9 @@ impl SafeApplyManager {
         target_ip: Option<String>,
         doh_url: Option<String>,
         was_local_proxy_running: bool,
-    ) -> SafeApplyStateEvent {
-        // Cancel any previous superseded session without rolling it back
-        if let Ok(mut guard) = self.active.lock() {
-            if let Some(prev) = guard.take() {
-                let _ = prev.decision_tx.send(SafeApplyDecision::Keep);
-            }
-        }
-
+        previous_proxy: Option<crate::models::LocalProxyConfig>,
+        hot_swap: bool,
+    ) -> Result<SafeApplyStateEvent, String> {
         let session_id = format!("sa-{}", Utc::now().timestamp_millis());
         let journal = PendingSafeApplyJournal {
             session_id: session_id.clone(),
@@ -256,9 +269,14 @@ impl SafeApplyManager {
             label: label.clone(),
             snapshot_id: snapshot_id.clone(),
             was_local_proxy_running,
+            previous_proxy,
+            hot_swap,
             created_at: Utc::now().to_rfc3339(),
         };
-        self.write_journal(&journal);
+        if let Err(e) = self.write_journal(&journal) {
+            let out = self.restore(&journal)?;
+            return Err(format!("无法保存恢复记录 · {e} · {}", out.message));
+        }
 
         let initial = SafeApplyStateEvent {
             session_id: session_id.clone(),
@@ -327,7 +345,9 @@ impl SafeApplyManager {
                 .ok()
                 .and_then(|r| r.ok());
 
-                let final_msg = rb_res.map(|o| o.message).unwrap_or(fail_msg);
+                let final_msg = rb_res
+                    .map(|o| o.message)
+                    .unwrap_or_else(|| "回滚未完成，请检查网卡与恢复记录".into());
                 let done = SafeApplyStateEvent {
                     session_id: session_id.clone(),
                     phase: "rolled_back".to_string(),
@@ -341,6 +361,7 @@ impl SafeApplyManager {
                     was_local_proxy_running,
                 };
                 let _ = app.emit("safe-apply-state", &done);
+                crate::refresh_tray_menu_async(app.clone());
                 let _ = app.emit(
                     "adapter-updated",
                     serde_json::json!({ "ok": false, "message": final_msg }),
@@ -370,6 +391,9 @@ impl SafeApplyManager {
                     }
                 }
                 let _ = app.emit("safe-apply-state", &evt);
+                if let Some(tray) = app.tray_by_id(crate::TRAY_ID) {
+                    let _ = tray.set_tooltip(Some(format!("{} · {} 秒后回滚", label, left)));
+                }
 
                 tokio::select! {
                     _ = decision_rx.changed() => {
@@ -413,7 +437,9 @@ impl SafeApplyManager {
             .ok()
             .and_then(|r| r.ok());
 
-            let final_msg = rb_res.map(|o| o.message).unwrap_or(timeout_msg);
+            let final_msg = rb_res
+                .map(|o| o.message)
+                .unwrap_or_else(|| "回滚未完成，请检查网卡与恢复记录".into());
             let done = SafeApplyStateEvent {
                 session_id,
                 phase: "rolled_back".to_string(),
@@ -427,12 +453,47 @@ impl SafeApplyManager {
                 was_local_proxy_running,
             };
             let _ = app.emit("safe-apply-state", &done);
+            crate::refresh_tray_menu_async(app.clone());
             let _ = app.emit(
                 "adapter-updated",
                 serde_json::json!({ "ok": true, "message": final_msg }),
             );
         });
 
-        initial
+        Ok(initial)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hot_swap_recovery_preserves_previous_upstream() {
+        let dir = std::env::temp_dir().join(format!("rustdns-safe-{}", std::process::id()));
+        let store = AppStore::new(dir.clone());
+        let proxy = Arc::new(LocalProxyManager::new(store.clone()));
+        let manager = SafeApplyManager::new(store.clone(), proxy);
+        let mut old = rustdns_proxy::load_proxy_config(&store);
+        old.primary_preset_id = "original".into();
+        manager
+            .write_journal(&PendingSafeApplyJournal {
+                session_id: "test".into(),
+                snapshot_id: String::new(),
+                adapter_name: "test".into(),
+                label: "test".into(),
+                hot_swap: true,
+                previous_proxy: Some(old),
+                created_at: String::new(),
+                was_local_proxy_running: false,
+            })
+            .unwrap();
+        assert!(manager.pending());
+        assert!(manager.recover_pending_on_startup().unwrap().ok);
+        assert!(!manager.pending());
+        assert_eq!(
+            rustdns_proxy::load_proxy_config(&store).primary_preset_id,
+            "original"
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 }

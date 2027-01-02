@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Local DNS Proxy, SpeedPick &amp; Acrylic Rules (本地代理、优选与 Acrylic 本地覆写) — RustDNS v4.3.0 Docs</title>
-  <meta name="description" content="Dual-stack 127.0.0.1:53 local DNS proxy, Acrylic wildcard/regex/CNAME/NX overrides &amp; AcrylicHosts.txt import, ArcSwap cache &amp; SmartDNS StrictRace. 双栈本地代理、Acrylic 泛域名/正则/CNAME 覆写与一键导入、无锁缓存、SmartDNS 最速优选与慢域名追踪。" />
-  <meta name="keywords" content="RustDNS, Windows DNS benchmark, Acrylic DNS wildcard Windows, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Game Focus Mode DNS, Bufferbloat Windows, Clash Verge DNS coexist, RustDNS v4.3" />
+  <title>Local Proxy, Cache Manager &amp; Acrylic Rules (本地代理、精细化缓存与 Acrylic 覆写) — RustDNS v4.7.0 Docs</title>
+  <meta name="description" content="Dual-stack 127.0.0.1:53 proxy, concurrent DoH bootstrap, Granular Cache Manager &amp; selective invalidation, right-click temp allowlist, Acrylic wildcard/regex/CNAME overrides &amp; SpeedPick. 双栈本地代理、并发 DoH 引导、精细化缓存管理与选择性失效、日志右键临时放行、Acrylic 泛域名覆写与最速优选。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
   <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="RustDNS" />
-  <meta property="og:title" content="Local DNS Proxy, SpeedPick &amp; Acrylic Rules (本地代理、优选与 Acrylic 本地覆写) — RustDNS v4.3.0 Docs" />
-  <meta property="og:description" content="Dual-stack 127.0.0.1:53 local DNS proxy, Acrylic wildcard/regex/CNAME/NX overrides &amp; AcrylicHosts.txt import, ArcSwap cache &amp; SmartDNS StrictRace. 双栈本地代理、Acrylic 泛域名/正则/CNAME 覆写与一键导入、无锁缓存、SmartDNS 最速优选与慢域名追踪。" />
+  <meta property="og:title" content="Local Proxy, Cache Manager &amp; Acrylic Rules (本地代理、精细化缓存与 Acrylic 覆写) — RustDNS v4.7.0 Docs" />
+  <meta property="og:description" content="Dual-stack 127.0.0.1:53 proxy, concurrent DoH bootstrap, Granular Cache Manager &amp; selective invalidation, right-click temp allowlist, Acrylic wildcard/regex/CNAME overrides &amp; SpeedPick. 双栈本地代理、并发 DoH 引导、精细化缓存管理与选择性失效、日志右键临时放行、Acrylic 泛域名覆写与最速优选。" />
   <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/" />
-  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/local-rules.png" />
+  <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/cache-manager.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Local DNS Proxy, SpeedPick &amp; Acrylic Rules (本地代理、优选与 Acrylic 本地覆写) — RustDNS v4.3.0 Docs" />
-  <meta name="twitter:description" content="Dual-stack 127.0.0.1:53 local DNS proxy, Acrylic wildcard/regex/CNAME/NX overrides &amp; AcrylicHosts.txt import, ArcSwap cache &amp; SmartDNS StrictRace. 双栈本地代理、Acrylic 泛域名/正则/CNAME 覆写与一键导入、无锁缓存、SmartDNS 最速优选与慢域名追踪。" />
-  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/local-rules.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Local DNS Proxy, SpeedPick & Acrylic Rules — RustDNS v4.3.0","description":"Dual-stack 127.0.0.1:53 local DNS proxy, Acrylic wildcard/regex/CNAME/NX overrides & AcrylicHosts.txt import, ArcSwap cache & SmartDNS StrictRace.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/","image":"https://4kaforever11.github.io/rust-dns-tool/images/local-rules.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"Core DNS & Acceleration","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Local DNS Proxy, SpeedPick & Acrylic Rules","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/"}]}]}</script>
+  <meta name="twitter:title" content="Local Proxy, Cache Manager &amp; Acrylic Rules (本地代理、精细化缓存与 Acrylic 覆写) — RustDNS v4.7.0 Docs" />
+  <meta name="twitter:description" content="Dual-stack 127.0.0.1:53 proxy, concurrent DoH bootstrap, Granular Cache Manager &amp; selective invalidation, right-click temp allowlist, Acrylic wildcard/regex/CNAME overrides &amp; SpeedPick. 双栈本地代理、并发 DoH 引导、精细化缓存管理与选择性失效、日志右键临时放行、Acrylic 泛域名覆写与最速优选。" />
+  <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/cache-manager.png" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"Local Proxy, Cache Manager & Acrylic Rules — RustDNS v4.7.0","description":"Dual-stack 127.0.0.1:53 proxy, concurrent DoH bootstrap, Granular Cache Manager & selective invalidation, right-click temp allowlist, Acrylic wildcard/regex/CNAME overrides & SpeedPick.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/","image":"https://4kaforever11.github.io/rust-dns-tool/images/cache-manager.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"3. Local Proxy, Cache & Filtering","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"Local Proxy, Cache Manager & Acrylic Rules","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Local-Proxy-and-SpeedPick/"}]}]}</script>
   <link rel="icon" type="image/png" href="../../images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,12 +46,12 @@
         <a class="brand" href="../../">
           <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
-          <span class="version-pill" id="version-pill">v4.3.0</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
           <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
           <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.3 Hub</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -92,12 +92,12 @@
             Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.3.0 Portable</a>
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
             <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">WFP · WinMTR · Focus →</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
-            Windows 10 / 11 x64 · 7 Rust Crates · GUI &amp; Headless CLI + Local MCP · Synced 1:1 with GitHub Wiki
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
           </div>
         </div>
 
@@ -105,10 +105,10 @@
           <div class="window-frame">
             <div class="window-chrome">
               <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
-              <span class="win-caption" id="showcase-caption">RustDNS v4.3.0 — Network Home</span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
             </div>
             <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
-              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.3.0 Screenshot" />
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
             </button>
           </div>
           <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
@@ -133,19 +133,20 @@
           <noscript>
             <ul>
               <li><a href="../../docs/Home/">Documentation Home</a></li>
-              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
-              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
-              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
-              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
-              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
               <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
-              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
-              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
-              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
               <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
               <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
               <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
-              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
             </ul>
           </noscript>
         </div>
@@ -157,7 +158,7 @@
         <div class="trust-copy">
           <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
           <p id="trust-desc">
-            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
             <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
@@ -166,17 +167,17 @@
         </div>
         <div class="code-card">
           <div class="code-card-head">
-            <span>PowerShell · Verify v4.3.0 Release</span>
+            <span>PowerShell · Verify v4.7.0 Release</span>
             <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
           </div>
           <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
-Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
 
 # 2. Verify GitHub Actions Build Provenance attestation
-gh attestation verify .\RustDNS-v4.3.0-windows-x64-portable.exe --owner 4KAForever11
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
 
 # 3. Connect headless CLI as local stdio MCP Server
-rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
     </section>
@@ -188,7 +189,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
         <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
-        <span class="sidebar-meta">14 Guides</span>
+        <span class="sidebar-meta">15 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
     </aside>
@@ -206,44 +207,37 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
 
-      <div id="article-content" class="markdown-body"><h1>Local DNS Proxy, SmartDNS SpeedPick &amp; Acrylic Local Rules / 本地 DNS 代理、优选与 Acrylic 本地覆写</h1>
+      <div id="article-content" class="markdown-body"><h1>Local DNS Proxy, Cache Manager &amp; Acrylic Local Rules / 本地代理、精细化缓存与 Acrylic 本地覆写</h1>
 <hr />
 <h2>🌐 English</h2>
-<ul><li><strong>Dual-Stack Local Proxy (<code>127.0.0.1:53</code> + <code>[::1]:53</code>)</strong>: Opt-in (off by default, 0 RAM/port usage when stopped). Unlocks system-wide DoT/DoQ encryption, hedged dual-upstream racing, Singleflight query coalescing, and EWMA circuit breakers.</li><li><strong>Acrylic-Grade Local DNS Overrides (New in v4.3.0)</strong>: Solves Windows Hosts' lack of wildcard support without legacy Acrylic service restarts:</li><li>Supports <strong>wildcards</strong> (<code>127.0.0.1 *.local</code>, <code>127.0.0.1 *.test</code>, <code>::1 *.dev.local</code>), <strong>regular expressions</strong> (<code>127.0.0.1 /^api-\d+\.dev\.test$/</code>), <strong><code>CNAME</code> rewrites</strong> (<code>CNAME api.test app.test</code>), and <strong><code>NX</code> blocks</strong> (<code>NX /^ads?\.example\.org$/</code>).</li><li>Strict deterministic precedence: <strong>Exact Rule &gt; Wildcard Rule &gt; Regex Rule &gt; System Hosts &gt; Upstream Forward</strong>.</li><li>Lock-free <code>ArcSwap</code> hot reload (instant apply, zero restart), built-in draft query preview tester, and one-click drag-and-drop <strong><code>AcrylicHosts.txt</code> importer</strong>.</li><li><strong>SmartDNS Fastest-IP Selection (<code>SpeedPick</code>)</strong>: Probes candidate A/AAAA IPs concurrently (bounded by global <code>Semaphore(24)</code>) in <strong>FastFirst</strong> or <strong>StrictRace</strong> mode, plus dynamic IPv4-over-slow-IPv6 preference and RFC 9460 Type 65 <code>ipv6hint</code> stripping.</li><li><strong>One-Click Slow-Domain WinMTR (New in v4.3.0)</strong>: Right-click any query (or click the inline <strong>Trace</strong> button on slow <code>&gt;100ms</code> queries) in the live log to launch driverless <code>IcmpSendEcho2</code> route tracing for the domain or any resolved IPv4 address.</li><li><strong>Pre/Post Rhai Script Hooks</strong>: Optional sandboxed hooks run directly inside the proxy pipeline with zero overhead when disabled — see <a href="../../docs/Platform-Firewall-Links-and-Risk/">Platform Extensions</a>.</li></ul>
-<figure class="md-figure"><img src="../../images/local-rules.png" alt="Acrylic Local DNS Overrides — Wildcard, Regex, CNAME, NX &amp; AcrylicHosts.txt Import" /></figure>
+<ul><li><strong>Dual-Stack Local Proxy (<code>127.0.0.1:53</code> + <code>[::1]:53</code>)</strong>: Opt-in (off by default, 0 RAM/port usage when stopped). Unlocks system-wide DoT/DoQ encryption, hedged dual-upstream racing, Singleflight query coalescing, and EWMA circuit breakers.</li><li><strong>v4.7.0 Hardened Startup &amp; Hot-Swap Reliability</strong>:</li><li><strong>Concurrent DoH Bootstrap &amp; Loop Prevention</strong>: Pre-resolves configured DoH hostnames concurrently (IPv4-first with direct UDP fallback via <code>223.5.5.5</code> / <code>119.29.29.29</code> / <code>1.1.1.1</code>) before switching NIC DNS to <code>127.0.0.1</code>, and atomically swaps <code>ArcSwap&lt;reqwest::Client&gt;</code> on live upstream changes without ever looping back onto <code>127.0.0.1</code>.</li><li><strong>Wildcard <code>0.0.0.0:53</code> Port Guard &amp; <code>4500ms</code> Concurrent Self-Test</strong>: Detects Windows wildcard <code>0.0.0.0:53</code> port stealers (ICS <code>svchost</code>, Clash, AdGuard) before touching NIC DNS, runs a <code>4500ms</code> concurrent multi-domain self-test (<code>www.baidu.com</code>, <code>www.qq.com</code>, <code>example.com</code>), and surfaces exact upstream errors + protocol hints instead of generic timeouts.</li><li><strong>Granular Cache Manager &amp; Selective Invalidation (v4.5.0)</strong>: Inspect fresh hits vs. stale grace hits vs. background refreshes vs. upstream queries; filter &amp; purge negative cache (<code>NXDOMAIN</code>/empty); refresh or delete individual entries; batch-purge by domain suffix + qtype; warm up up to 30 domains; tune entry count (<code>256–32768</code>) &amp; memory budget (<code>1–64 MB</code>); save unrelated settings with <strong>zero healthy-cache flush</strong>.</li><li><strong>Log Right-Click Temporary Domain Allowlist (v4.5.0)</strong>: Right-click any entry in live logs to temporarily allow a domain for <code>5 / 30 / 60 min</code> globally (or <code>30 min</code> scoped strictly to that app process), with a live countdown bar, early revoke, and 1-click re-test in Path Trace.</li><li><strong>Acrylic-Grade Local DNS Overrides</strong>: Wildcards (<code>127.0.0.1 *.test</code>, <code>::1 *.dev.local</code>), regex (<code>NX /^ads?\.example\.org$/</code>), <code>CNAME</code> rewrites, deterministic precedence (<strong>Exact &gt; Wildcard &gt; Regex &gt; System Hosts &gt; Upstream</strong>), lock-free <code>ArcSwap</code> hot reload, draft tester, and drag-and-drop <strong><code>AcrylicHosts.txt</code> importer</strong>.</li><li><strong>SmartDNS Fastest-IP Selection (<code>SpeedPick</code>) &amp; 1-Click Slow-Domain WinMTR</strong>: Concurrent TCP:443/80 probing (<code>FastFirst</code> or <code>StrictRace</code>), dynamic dual-stack preference, RFC 9460 Type 65 <code>ipv6hint</code> stripping, and 1-click slow-row MTR launch.</li></ul>
+<figure class="md-figure"><img src="../../images/cache-manager.png" alt="Local Proxy Cache Manager v4.7.0 — Fresh/stale/negative cache telemetry, 30-domain warm-up, suffix purge &amp; memory budget" /></figure>
 <hr />
 <h2>🇨🇳 简体中文</h2>
-<p>Windows 原生网卡只支持明文 UDP/53 与部分 Windows 11 DoH，无法原生使用 <strong>DoT (TLS:853)</strong>、<strong>DoQ (QUIC:853)</strong>、泛域名本地覆写、最速 IP 优选或广告域名拦截。</p>
-<p>RustDNS 内置了轻量高性能的 <strong>本地 DNS 代理 (<code>127.0.0.1:53</code>)</strong>（<strong>默认关闭、按需一键开启</strong>），开启后自动把当前选中网卡指向 <code>127.0.0.1</code>，解锁全系统加密协议桥接、Acrylic 级本地覆写、SmartDNS 级加速、进程级归因与本地安防。</p>
-<figure class="md-figure"><img src="../../images/proxy.png" alt="本地 DNS 代理工作台：127.0.0.1:53 实时查询日志、国内外分流徽章与 SmartDNS 优选统计" /></figure>
+<p>Windows 原生网卡只支持明文 UDP/53 与部分 Windows 11 DoH，无法原生使用 <strong>DoT (TLS:853)</strong>、<strong>DoQ (QUIC:853)</strong>、泛域名本地覆写、精细化缓存管理、最速 IP 优选或广告域名拦截。</p>
+<p>RustDNS 内置了轻量高性能的 <strong>本地 DNS 代理 (<code>127.0.0.1:53</code>)</strong>（<strong>默认关闭、按需一键开启</strong>），开启后自动把当前选中网卡指向 <code>127.0.0.1</code>，解锁全系统加密协议桥接、精细化缓存治理、Acrylic 本地覆写、SmartDNS 优选与进程归因。</p>
+<figure class="md-figure"><img src="../../images/proxy.png" alt="本地 DNS 代理工作台 v4.7.0：127.0.0.1:53 实时查询日志、国内外分流徽章与 SmartDNS 优选统计" /></figure>
 <hr />
-<h2>1. Acrylic 级本地 DNS 覆写与 <code>AcrylicHosts.txt</code> 迁移（v4.3.0 新增）</h2>
-<p>Windows 原生 <code>hosts</code> 文件不支持泛域名（如 <code>*.local</code>、<code>*.test</code>），传统 Acrylic DNS Proxy 较为老旧且修改配置后常需手动重启服务。RustDNS 在 <strong>「本地代理 → 本地覆写」</strong> 中完整实现了现代化的无锁热加载本地覆写层：</p>
-<figure class="md-figure"><img src="../../images/local-rules.png" alt="Acrylic 级本地 DNS 覆写：通配符、正则、CNAME、NX 拦截、草稿试测与 AcrylicHosts.txt 导入" /></figure>
-<h3>支持的规则语法</h3>
-<p>| 规则类型 | 示例写法 | 说明 | | --- | --- | --- | | <strong>精确 / 泛域名 IPv4</strong> | <code>127.0.0.1 *.test</code> | 将所有 <code>*.test</code> 解析到 <code>127.0.0.1</code> | | <strong>精确 / 泛域名 IPv6</strong> | <code>::1 *.dev.local</code> | 将所有 <code>*.dev.local</code> 的 AAAA 解析到 <code>::1</code> | | <strong>正则表达式匹配</strong> | <code>127.0.0.1 /^svc-[0-9]+\.local$/</code> | 使用 <code>/</code> 包裹正则，灵活匹配微服务命名规则 | | <strong><code>CNAME</code> 别名重写</strong> | <code>CNAME api.test app.test</code> | 返回 CNAME 指向目标域名，并可联动本地 Hosts/规则继续解析 | | <strong><code>NX</code> 直接拦截</strong> | <code>NX /^ads?\.example\.org$/</code> | 直接返回 <code>NXDOMAIN</code> 拦截（日志中标为 <code>block</code> 并注明命中规则） |</p>
-<h3>严格匹配优先级与热加载</h3>
-<ol><li><strong>确定性优先级</strong>：<strong>精确规则 &gt; 泛域名通配符 &gt; 正则规则 &gt; 标准系统 Hosts &gt; 上游转发</strong>（安全威胁检查仍优先于本地覆写执行，防止恶意劫持）。</li><li><strong>零重启 <code>ArcSwap</code> 热更新</strong>：点击 <strong>「保存并应用」</strong> 后通过无锁 <code>ArcSwap</code> 指针原子替换，毫秒级生效，无需重启本地代理服务，也不改动系统 <code>C:\Windows\System32\drivers\etc\hosts</code>。</li><li><strong>草稿即时预览测试</strong>：在底部输入框填入域名与记录类型（如 <code>api.test</code> / <code>A</code>）点击 <strong>「测试草稿」</strong>，保存前即可直观看到最终命中的规则类型、来源行号与解析结果。</li><li><strong>老用户无缝迁移（导入 <code>AcrylicHosts.txt</code>）</strong>：直接点击 <strong>「导入 AcrylicHosts.txt」</strong> 或把旧的 <code>.txt</code> 规则文件拖入编辑框，RustDNS 会自动转换兼容语法并报告无法识别的注释或保留行。</li></ol>
+<h2>1. 精细化缓存管理与选择性失效（v4.5.0 新增）</h2>
+<p>切换到 <strong>「本地代理 → 缓存管理」</strong>，不再把缓存当成黑盒，所有状态一目了然且可控：</p>
+<figure class="md-figure"><img src="../../images/cache-manager.png" alt="本地代理缓存管理 v4.7.0 实机 — 命中细分、负缓存管理、热门域名预热、按后缀批量清理与内存预算" /></figure>
+<ul><li><strong>四维度命中率细分</strong>：清晰拆分 <strong>新鲜命中</strong>、<strong>过期宽限应答（Stale-While-Revalidate）</strong>、<strong>后台主动刷新</strong> 与 <strong>实际穿透上游查询</strong>，轻松评估本地代理提速效果。</li><li><strong>明细表与负缓存治理</strong>：展示域名、记录类型、解析结果、剩余 TTL、命中次数与来源上游；支持一键筛选 <strong>「仅看负缓存（<code>NXDOMAIN</code> / 空应答）」</strong> 与 <strong>「清理全部负缓存」</strong>，瞬间解除域名刚上线时的误缓存打不开问题。</li><li><strong>单条刷新 / 删除 &amp; 按条件批量清理</strong>：每条记录均支持 <strong>单条立即刷新</strong>（向上游重新解析覆盖）与 <strong>单条删除</strong>；也可输入域名后缀（如 <code>github.com</code>）+ 记录类型（如 <code>AAAA</code>）精准批量清理。</li><li><strong>热门域名 Top 12 &amp; 一键缓存预热</strong>：高频域名自动汇聚展示；支持填入最多 <strong>30 个常用域名</strong>（每行或逗号分隔，并发限流 6）一键预热写入缓存。</li><li><strong>自定义容量与内存预算 + 选择性缓存失效</strong>：</li><li>自由设定 <strong>最大缓存条数（<code>256–32768</code>）</strong> 与 <strong>内存预算上限（<code>1–64 MB</code>）</strong>。</li><li><strong>选择性缓存失效</strong>：修改缓存预算、告警、隐私等无关设置点击 <strong>「保存预算（不清空缓存）」</strong> 时，<strong>100% 保留健康缓存</strong>；仅修改屏蔽/分流/<code>drop_aaaa</code> 规则时只精准失效受影响的域名或 IPv6/HTTPS 条目，并递增 <code>epoch</code> 防止切换前在途旧响应回写污染。</li></ul>
 <hr />
-<h2>2. 快速启动与三重防断网护栏</h2>
-<ol><li>以管理员身份运行 RustDNS，进入左侧 <strong>「本地代理」</strong> 页面。</li><li>在配置区选择主上游（默认 <strong>阿里 AliDNS DoQ</strong>）与备选上游（默认 <strong>阿里 AliDNS DoT</strong>）。</li><li>点击 <strong>「检测 53 端口」</strong> 确认无冲突后，点击 <strong>「启动本地代理」</strong>。</li></ol>
-<h3>内置三重防断网保护</h3>
-<ol><li><strong>端口冲突精确诊断</strong>：启动前通过 Win32 <code>GetExtendedUdpTable</code> / <code>GetExtendedTcpTable</code> 扫描 <code>53</code> 端口，若被 Clash、Mihomo、Sing-box、AdGuard 或 Windows ICS (<code>svchost.exe</code>) 占用，直接报出进程名与 PID，拒绝盲目接管。</li><li><strong>先自检、后切网卡</strong>：<code>127.0.0.1:53</code> 监听成功后，会先向自身发起真实解析探测，<strong>确认代理通路完全健康后</strong>才切换网卡 DNS。</li><li><strong>退出 / 关机 / 崩溃自动自愈</strong>：</li><li>启动时写入快照与锁文件 <code>%APPDATA%\RustDNS\proxy_active.lock</code>。</li><li>手动停止代理、托盘退出、甚至 Windows 关机/注销（捕获 <code>WM_QUERYENDSESSION</code> / <code>WM_ENDSESSION</code>）均会同步自动还原原网卡 DNS 并清理防泄漏防火墙规则。</li><li>若遭遇强杀进程或意外断电，下次打开 RustDNS 顶部会自动弹出 <strong>「一键恢复原网卡 DNS」</strong> 红色提示条（或在 CLI 执行 <code>rustdns proxy recover</code>）。</li></ol>
+<h2>2. 实时查询日志、右键临时放行与慢域名追踪（v4.5.0 升级）</h2>
+<p>本地代理实时日志采用虚拟滚动渲染最近 <strong>2,000 条</strong>解析记录，支持按关键字、处理动作（<code>proxy</code> / <code>cache</code> / <code>stale_cache</code> / <code>block</code> / <code>hosts</code> / <code>error</code>）及 <strong>「慢查询 &gt;100ms」</strong> 一键筛选：</p>
+<ul><li><strong>右键单域名临时放行（v4.5.0 新增）</strong>：排障遇到某网站疑似被广告规则误拦时，无需手动改订阅，直接右键该日志即可选择：</li><li><strong>临时放行 <code>5 分钟 / 30 分钟 / 60 分钟</code>（全局生效）</strong></li><li>当记录包含进程归因时，还可选择 <strong>「仅对该应用临时放行 30 分钟」</strong>（只放行当前软件，其他程序继续拦截）</li><li>日志顶部实时展示生效中的临时放行倒计时条，支持 <strong>提前撤销</strong> 或点击 <strong>「复测」</strong> 一键跳至 <a href="../../docs/Health-Doctor-and-Insights/">解析追踪</a> 验证放行效果；规则模拟器与真实转发实时同步。</li><li><strong>慢查询一键 WinMTR 路由追踪</strong>：延迟 <code>&gt; 100ms</code> 的慢查询在操作列直接出现 <strong>「追踪」</strong> 按钮（右键任意日志同样支持），一键跳入 <a href="../../docs/Platform-Firewall-Links-and-Risk/">无驱动 WinMTR Pro</a> 追踪该域名或解析出的 IPv4 地址。</li></ul>
 <hr />
-<h2>3. 六阶段高性能转发流水线</h2>
-<p>每一条进入 <code>127.0.0.1:53</code> 的 DNS 请求都会依次经过低延迟 Rust 异步流水线：</p>
-<ol><li><strong>ETW / Socket 进程溯源、专注模式叠加层 &amp; 威胁限流</strong>：识别发起进程，执行按进程 QPS 洪泛保护与进程专属策略；若游戏/会议专注模式已激活，瞬时压制后台更新器/遥测域名（游戏白名单与内网永久豁免）。</li><li><strong>规则拦截、Acrylic 本地覆写 &amp; Hosts 覆写</strong>：微秒级匹配十万级反转前缀树、Acrylic 泛域名/正则/CNAME 覆写以及 Hosts 工作台启用分组的本机映射。</li><li><strong>乐观内存缓存（Stale-While-Revalidate）</strong>：未过期命中直接返回（<code>&lt; 0.2ms</code>）并动态扣减剩余 TTL；已过期但在宽限期（默认 <code>3600s</code>）内先秒回旧缓存并后台异步刷新。</li><li><strong>Singleflight 并发合并</strong>：同一毫秒内浏览器/多进程并发查询相同域名时合并为单次上游请求并共享结果。</li><li><strong>智能分流 + Hedged Request 竞速 + 自适应熔断</strong>：支持内网后缀回落原 DHCP 上游、40ms 并发竞速以及 EWMA 上游熔断自愈（<code>15s → 60s → 300s</code>）。</li><li><strong>SmartDNS 最速 IP 优选 + 智能双栈 &amp; Type 65 改写</strong>：返回经过真实握手测速排序的最快 IP，并异步批量写入实时日志与 SQLite。</li></ol>
+<h2>3. Acrylic 级本地 DNS 覆写与 <code>AcrylicHosts.txt</code> 导入</h2>
+<p>Windows 原生 <code>hosts</code> 不支持泛域名，RustDNS 在 <strong>「本地代理 → 本地覆写」</strong> 提供了现代化的无锁热加载本地覆写层：</p>
+<figure class="md-figure"><img src="../../images/local-rules.png" alt="Acrylic 级本地 DNS 覆写 v4.7.0：通配符、正则、CNAME、NX 拦截、草稿试测与 AcrylicHosts.txt 导入" /></figure>
+<p>| 规则类型 | 示例写法 | 说明 | | --- | --- | --- | | <strong>精确 / 泛域名 IPv4</strong> | <code>127.0.0.1 *.test</code> | 将所有 <code>*.test</code> 解析到 <code>127.0.0.1</code> | | <strong>精确 / 泛域名 IPv6</strong> | <code>::1 *.dev.local</code> | 将所有 <code>*.dev.local</code> 的 AAAA 解析到 <code>::1</code> | | <strong>正则表达式匹配</strong> | <code>127.0.0.1 /^svc-[0-9]+\.local$/</code> | 使用 <code>/</code> 包裹正则，灵活匹配微服务命名 | | <strong><code>CNAME</code> 别名重写</strong> | <code>CNAME api.test app.test</code> | 返回 CNAME 指向目标域名，并联动本地规则继续解析 | | <strong><code>NX</code> 直接拦截</strong> | <code>NX /^ads?\.example\.org$/</code> | 直接返回 <code>NXDOMAIN</code> 拦截并在日志注明命中规则 |</p>
+<ul><li><strong>确定性优先级</strong>：<strong>精确规则 &gt; 泛域名通配符 &gt; 正则规则 &gt; 标准系统 Hosts &gt; 上游转发</strong>（安全威胁检测仍优先执行）。</li><li><strong>零重启 <code>ArcSwap</code> 热更新 &amp; 草稿试测 &amp; <code>AcrylicHosts.txt</code> 一键拖入</strong>：毫秒级生效、不改动系统 <code>hosts</code> 文件，支持保存前试测与老用户一键迁移。</li></ul>
 <hr />
-<h2>4. SmartDNS 级最速 IP 优选（Speed-Pick）</h2>
-<p>当上游针对某个 CDN 域名返回多个 IP 时，RustDNS 按 IPv4 <code>/24</code> 与 IPv6 <code>/48</code> 去重选取代表节点（默认最多 <code>6</code> 个候选），并发执行零载荷 <code>TCP:443 / 80</code> 握手探活（可选回退 Win32 ICMP）：</p>
-<p>| 模式 | 工作方式 | 适用场景 | | --- | --- | --- | | <strong><code>FastFirst</code>（默认推荐）</strong> | 首次请求<strong>零额外等待</strong>直接返回上游结果，后台并发测速后将最快 IP 顺序写入优选缓存（默认 TTL <code>300s</code>） | 日常网页浏览、综合桌面使用 | | <strong><code>StrictRace</code>（严格竞速）</strong> | 首次请求即在预算时间（默认 <code>150ms</code>）内并发竞速，<strong>当场只返回实测最快的 Top 1~2 个 IP</strong> | Steam、GitHub、竞技游戏服务器（或通过游戏专注模式自动激活） |</p>
+<h2>4. 启动自检、DoH 预引导与四重防断网护栏（v4.7.0 加固）</h2>
+<ol><li><strong>53 端口通配符冲突精准检测（v4.7.0 修复）</strong>：通过 Win32 <code>GetExtendedUdpTable</code> / <code>GetExtendedTcpTable</code> 始终扫描 53 端口占用，即使 <code>127.0.0.1:53</code> 可绑定也能抓出监听在 <code>0.0.0.0:53</code> 上的冲突程序（Clash / Mihomo / AdGuard / Windows ICS <code>svchost.exe</code>），拒绝静默丢包。</li><li><strong>DoH 并发预引导与热切换防回环（v4.7.0 新增）</strong>：切换网卡至 <code>127.0.0.1</code> 前并发预解析主/备/海外 DoH 域名 IP（IPv4 优先，系统 DNS 失效时直连 UDP 引导）；代理运行中热切换上游时后台通过直接 UDP 引导刷新 <code>ArcSwap&lt;reqwest::Client&gt;</code>，彻底消除 <code>127.0.0.1</code> 自环死锁；海外 DoH 主上游在开启系统代理共存时自动走系统代理回退。</li><li><strong>先自检、后切网卡（v4.7.0 加固）</strong>：监听 <code>127.0.0.1:53</code> 后发起 <code>4500ms</code> 并发多域名自检（<code>www.baidu.com</code> / <code>www.qq.com</code> / <code>example.com</code>，严格大于 <code>3000ms</code> 上游超时，并跳过本进程同步签名校验阻塞）；若失败则<strong>绝不修改网卡</strong>，直接展示真实上游报错与协议排障建议。</li><li><strong>退出 / 关机 / 崩溃自动自愈</strong>：写入 <code>%APPDATA%\RustDNS\proxy_active.lock</code>；停止代理、托盘退出、Windows 关机（<code>WM_QUERYENDSESSION</code>/<code>WM_ENDSESSION</code>）自动还原原网卡 DNS；遭遇断电或强杀后下次启动顶部弹出红色 <strong>「一键恢复原网卡 DNS」</strong> 条（或执行 <code>rustdns proxy recover</code>）。</li></ol>
 <hr />
-<h2>5. 智能双栈与 RFC 9460 Type 65 (<code>HTTPS</code>) 改写</h2>
-<ul><li><strong>动态双栈 RTT 优选</strong>：IPv6 探测失败或比 IPv4 慢超过阈值（默认 <code>30ms</code>）时，自动对 AAAA 返回干净的 <code>NOERROR + NODATA</code>，引导应用秒切 IPv4。</li><li><strong>RFC 9460 Type 65 (<code>HTTPS</code>) 报文改写</strong>：在二进制层面精准剥离 <code>ipv6hint</code>（可选 <code>ech</code>），同时保留 <code>alpn</code> 与 <code>ipv4hint</code>，彻底解决 Chrome / Edge 绕过普通 AAAA 屏蔽导致的 IPv6 卡顿。</li></ul>
-<hr />
-<h2>6. 实时查询日志与右键慢域名一键路由追踪</h2>
-<p>本地代理页使用虚拟滚动渲染最近 <strong>2,000 条</strong>实时解析记录，支持按关键字、处理动作（<code>proxy</code> / <code>cache</code> / <code>stale_cache</code> / <code>block</code> / <code>hosts</code> / <code>error</code>）以及 <strong>「慢查询 &gt;100ms」</strong> 一键筛选。</p>
-<ul><li><strong>慢查询行内快捷追踪</strong>：延迟超过 <code>100ms</code> 的慢查询会在操作列直接出现 <strong>「追踪」</strong> 快捷按钮，一键跳入 <a href="../../docs/Platform-Firewall-Links-and-Risk/">无驱动 WinMTR</a> 分析逐跳丢包与延迟瓶颈。</li><li><strong>右键任意一条日志</strong>可执行：</li><li><strong>一键路由追踪 (MTR)</strong>（支持追踪查询域名，或直接追踪解析出的任意 IPv4 地址）</li><li>屏蔽 / 放行该域名（即时热生效）</li><li>仅对该域名禁用 IPv6 (<code>drop_aaaa</code>) 或指定上游分流</li><li>查看发起进程画像 / 添加到本地 Hosts / 在 VirusTotal 查信誉</li></ul></div>
+<h2>5. SmartDNS 最速 IP 优选与智能双栈（Type 65 改写）</h2>
+<ul><li><strong>最速 IP 优选（<code>SpeedPick</code>）</strong>：按 IPv4 <code>/24</code> 与 IPv6 <code>/48</code> 去重取代表节点（并发受全局 <code>Semaphore(24)</code> 限流），支持 <strong><code>FastFirst</code>（日常零等待后台优选）</strong> 与 <strong><code>StrictRace</code>（游戏/专注模式当场竞速只返回最快 IP）</strong>。</li><li><strong>动态双栈与 RFC 9460 Type 65 (<code>HTTPS</code>) 改写</strong>：IPv6 不通或显著慢于 IPv4 时返回干净 <code>NOERROR + NODATA</code>，并在二进制层精准剥离 Type 65 中的 <code>ipv6hint</code>（保留 <code>alpn</code> 与 <code>ipv4hint</code>），根治 Chrome / Edge IPv6 卡顿。</li></ul></div>
 
       <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
     </article>
@@ -258,7 +252,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>RustDNS</strong> <span id="footer-copy">v4.3.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
         <a href="../../" id="ft-overview">Overview</a>
@@ -277,7 +271,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <div class="search-dialog">
       <div class="search-input-row">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
         <button id="search-close" class="kbd-btn" type="button">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>

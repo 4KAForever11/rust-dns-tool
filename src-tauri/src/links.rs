@@ -10,10 +10,13 @@ use rustdns_netdiag::{
     arp_guard::{probe_gateway_mac_sendarp, ArpBaselineTracker, ArpProbeResult},
     bufferbloat::{run_bufferbloat_test, BufferbloatReport},
     focus_mode::{
-        builtin_presets, find_matching_process, list_running_process_names, FocusPreset,
-        FocusSceneConfig, FocusStatus,
+        builtin_presets, find_matching_process, list_running_process_names, preset_display_name,
+        FocusPreset, FocusSceneConfig, FocusSessionReport, FocusStatus,
     },
-    mtr::{probe_hop_batch, probe_pmtu, resolve_ipv4, EchoReply, PmtuReport},
+    mtr::{
+        analyze_mtr_hops, probe_hop_batch, probe_hop_batch_v6, probe_pmtu, resolve_ipv4,
+        resolve_ipv6, DualEchoReply, EchoReply, MtrAnalysis, MtrHopSnapshot, PmtuReport,
+    },
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,6 +29,9 @@ use std::{
     time::Duration,
 };
 
+const FOCUS_HONEST_NOTE: &str =
+    "以上延迟变化仅统计本机 DNS 解析耗时；游戏服务器或语音服务器的真实网络延迟需通过 WinMTR 或游戏内延迟单独测量。";
+
 #[derive(Default)]
 struct FocusRuntime {
     generation: u64,
@@ -36,6 +42,10 @@ struct FocusRuntime {
     proxy_running: bool,
     active_upstream: Option<String>,
     activated_at: Option<String>,
+    activated_at_ts: Option<i64>,
+    baseline_dns_avg_ms: Option<f64>,
+    last_report: Option<FocusSessionReport>,
+    store: Option<rustdns_core::presets::AppStore>,
     summary: String,
 }
 
@@ -48,8 +58,82 @@ static FOCUS: Mutex<FocusRuntime> = Mutex::new(FocusRuntime {
     proxy_running: false,
     active_upstream: None,
     activated_at: None,
+    activated_at_ts: None,
+    baseline_dns_avg_ms: None,
+    last_report: None,
+    store: None,
     summary: String::new(),
 });
+
+pub fn load_focus_reports(store: &rustdns_core::presets::AppStore) -> Vec<FocusSessionReport> {
+    let path = store.base_dir.join("focus_reports.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+pub fn save_focus_report(
+    store: &rustdns_core::presets::AppStore,
+    report: FocusSessionReport,
+) -> Result<(), String> {
+    let mut list = load_focus_reports(store);
+    list.insert(0, report);
+    list.truncate(30);
+    std::fs::create_dir_all(&store.base_dir).map_err(|e| e.to_string())?;
+    let path = store.base_dir.join("focus_reports.json");
+    let tmp = store.base_dir.join("focus_reports.json.tmp");
+    let json = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn finalize_active_session_report(
+    guard: &mut FocusRuntime,
+    end_reason: &str,
+) -> Option<FocusSessionReport> {
+    let started_at = guard.activated_at.clone()?;
+    let started_ts = guard.activated_at_ts.unwrap_or_else(|| Utc::now().timestamp());
+    let now = Utc::now();
+    let duration_secs = (now.timestamp() - started_ts).max(0) as u64;
+    let counters = rustdns_proxy::boost_counters_detailed();
+    let matched_process = guard
+        .matched_process
+        .clone()
+        .unwrap_or_else(|| "unknown.exe".to_string());
+    let preset_id = if guard.preset_id.is_empty() {
+        "custom".to_string()
+    } else {
+        guard.preset_id.clone()
+    };
+    let report = FocusSessionReport {
+        id: format!("focus-{}-{}", now.timestamp(), rand::random::<u16>()),
+        preset_name: preset_display_name(&preset_id),
+        preset_id,
+        matched_process,
+        started_at,
+        ended_at: now.to_rfc3339(),
+        duration_secs,
+        matched_hits: counters.matched_hits,
+        probe_started_hits: counters.probe_started_hits,
+        pick_succeeded_hits: counters.pick_succeeded_hits,
+        order_changed_hits: counters.order_changed_hits,
+        suppressed_hits: counters.suppressed_hits,
+        deferred_hits: counters.deferred_hits,
+        baseline_dns_avg_ms: guard.baseline_dns_avg_ms,
+        focus_dns_avg_ms: counters.focus_dns_avg_ms,
+        dns_latency_samples: counters.dns_latency_samples,
+        active_upstream: guard.active_upstream.clone(),
+        end_reason: end_reason.to_string(),
+        honest_note: FOCUS_HONEST_NOTE.to_string(),
+    };
+    if let Some(ref st) = guard.store {
+        let _ = save_focus_report(st, report.clone());
+    }
+    guard.last_report = Some(report.clone());
+    Some(report)
+}
 
 static MTR_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
 static ARP_WATCHING: AtomicBool = AtomicBool::new(false);
@@ -104,12 +188,16 @@ pub fn netdiag_runtime_state() -> (bool, bool, String) {
 /// Invoked on application exit so ephemeral Focus Mode overlays and listeners clean up immediately.
 pub fn shutdown_on_exit() {
     if let Ok(mut guard) = FOCUS.lock() {
+        let _ = finalize_active_session_report(&mut guard, "shutdown");
         guard.generation = guard.generation.wrapping_add(1);
         guard.listening = false;
         guard.scene = None;
         guard.matched_process = None;
         guard.active_upstream = None;
         guard.activated_at = None;
+        guard.activated_at_ts = None;
+        guard.baseline_dns_avg_ms = None;
+        guard.store = None;
         guard.summary.clear();
     }
     rustdns_proxy::set_boost(None);
@@ -122,7 +210,7 @@ pub fn shutdown_on_exit() {
 }
 
 fn snapshot_focus_status() -> FocusStatus {
-    let (accel, suppressed, deferred) = rustdns_proxy::boost_counters();
+    let counters = rustdns_proxy::boost_counters_detailed();
     let boost_active = rustdns_proxy::is_boost_active();
     let Ok(guard) = FOCUS.lock() else {
         return FocusStatus::default();
@@ -132,19 +220,33 @@ fn snapshot_focus_status() -> FocusStatus {
         .as_ref()
         .map(|s| s.suppressed_domains.len())
         .unwrap_or(0);
+    let duration_secs = guard
+        .activated_at_ts
+        .map(|ts| (Utc::now().timestamp() - ts).max(0) as u64)
+        .unwrap_or(0);
     FocusStatus {
         listening: guard.listening,
         active: boost_active,
+        preset_name: preset_display_name(&guard.preset_id),
         preset_id: guard.preset_id.clone(),
         matched_process: guard.matched_process.clone(),
         proxy_running: guard.proxy_running,
         active_upstream: guard.active_upstream.clone(),
         strict_race_active: boost_active,
         suppressed_domain_count,
-        accelerated_hits: accel,
-        suppressed_hits: suppressed,
-        deferred_hits: deferred,
+        accelerated_hits: counters.matched_hits,
+        matched_hits: counters.matched_hits,
+        probe_started_hits: counters.probe_started_hits,
+        pick_succeeded_hits: counters.pick_succeeded_hits,
+        order_changed_hits: counters.order_changed_hits,
+        suppressed_hits: counters.suppressed_hits,
+        deferred_hits: counters.deferred_hits,
+        baseline_dns_avg_ms: guard.baseline_dns_avg_ms,
+        focus_dns_avg_ms: counters.focus_dns_avg_ms,
+        dns_latency_samples: counters.dns_latency_samples,
+        duration_secs,
         activated_at: guard.activated_at.clone(),
+        last_report: guard.last_report.clone(),
         summary: guard.summary.clone(),
     }
 }
@@ -190,12 +292,16 @@ impl From<LegacyScene> for FocusSceneConfig {
 
 fn stop_focus_internal() -> Result<FocusStatus, String> {
     let mut slot = FOCUS.lock().map_err(|e| e.to_string())?;
+    let _ = finalize_active_session_report(&mut slot, "manual_stop");
     slot.generation = slot.generation.wrapping_add(1);
     slot.listening = false;
     slot.scene = None;
     slot.matched_process = None;
     slot.active_upstream = None;
     slot.activated_at = None;
+    slot.activated_at_ts = None;
+    slot.baseline_dns_avg_ms = None;
+    slot.store = None;
     slot.summary.clear();
     rustdns_proxy::set_boost(None);
     drop(slot);
@@ -208,6 +314,7 @@ fn start_focus_internal(
 ) -> Result<FocusStatus, String> {
     let cfg = raw_cfg.validate()?;
     let mut slot = FOCUS.lock().map_err(|e| e.to_string())?;
+    let _ = finalize_active_session_report(&mut slot, "manual_stop");
     slot.generation = slot.generation.wrapping_add(1);
     let generation = slot.generation;
     rustdns_proxy::set_boost(None);
@@ -219,11 +326,15 @@ fn start_focus_internal(
     slot.proxy_running = state.local_proxy.is_running();
     slot.active_upstream = None;
     slot.activated_at = None;
+    slot.activated_at_ts = None;
+    slot.baseline_dns_avg_ms = None;
+    slot.store = Some(state.store.clone());
     slot.summary = "等待白名单进程启动…".into();
     drop(slot);
 
     let proxy = state.local_proxy.clone();
     let store = state.store.clone();
+    let selected_adapter = state.selected_adapter.clone();
     tauri::async_runtime::spawn(async move {
         let mut previous: Option<(bool, Option<String>)> = None;
         loop {
@@ -243,22 +354,31 @@ fn start_focus_internal(
                     summary = format!("{app} 已运行 · 等待本地代理开启");
                     if running {
                         let presets = store.list_all_presets();
-                        let cache = store.load_cache();
+                        let preferred_adapter = selected_adapter.lock().ok().and_then(|g| g.clone());
+                        let active_meta =
+                            crate::resolve_active_network_profile_meta(preferred_adapter.as_deref());
+                        // Only consult the CURRENT network's fresh (<24h) profile — never adopt
+                        // another network's cache or unscoped legacy cache.
+                        let fresh_profile = store
+                            .load_network_profile(&active_meta.profile_id)
+                            .filter(|p| !p.stale && !p.is_legacy);
                         let chosen = if cfg.upstream == "auto" {
-                            presets
-                                .iter()
-                                .filter_map(|p| {
-                                    let b = cache.get(&p.id)?;
-                                    if b.success_count < 2
-                                        || b.loss_percent > 0.0
-                                        || b.suspected_pollution
-                                    {
-                                        return None;
-                                    }
-                                    Some((p, b.jitter_ms? * 2.0 + b.avg_ms?))
-                                })
-                                .min_by(|a, b| a.1.total_cmp(&b.1))
-                                .map(|v| v.0)
+                            fresh_profile.as_ref().and_then(|prof| {
+                                presets
+                                    .iter()
+                                    .filter_map(|p| {
+                                        let b = prof.results.get(&p.id)?;
+                                        if b.success_count < 2
+                                            || b.loss_percent > 0.0
+                                            || b.suspected_pollution
+                                        {
+                                            return None;
+                                        }
+                                        Some((p, b.jitter_ms? * 2.0 + b.avg_ms?))
+                                    })
+                                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                                    .map(|v| v.0)
+                            })
                         } else if cfg.upstream == "default" {
                             None
                         } else {
@@ -289,16 +409,29 @@ fn start_focus_internal(
                 if guard.generation != generation {
                     break;
                 }
+                let was_active = guard.activated_at.is_some();
+                if was_active && overlay.is_none() {
+                    let _ = finalize_active_session_report(&mut guard, "process_exited");
+                }
                 rustdns_proxy::set_boost(overlay);
                 guard.matched_process = found;
                 guard.proxy_running = running;
                 guard.active_upstream = active_upstream;
                 if activated_at.is_some() {
                     if guard.activated_at.is_none() {
+                        let base_avg = proxy.get_status().stats.avg_latency_ms;
                         guard.activated_at = activated_at;
+                        guard.activated_at_ts = Some(Utc::now().timestamp());
+                        guard.baseline_dns_avg_ms = if base_avg > 0.0 {
+                            Some((base_avg * 10.0).round() / 10.0)
+                        } else {
+                            None
+                        };
                     }
                 } else {
                     guard.activated_at = None;
+                    guard.activated_at_ts = None;
+                    guard.baseline_dns_avg_ms = None;
                 }
                 guard.summary = summary;
                 previous = Some(current);
@@ -335,6 +468,27 @@ pub async fn netdiag_focus_start(
 #[tauri::command]
 pub async fn netdiag_focus_stop() -> Result<FocusStatus, String> {
     stop_focus_internal()
+}
+
+#[tauri::command]
+pub fn netdiag_focus_reports(
+    state: tauri::State<'_, crate::AppState>,
+) -> Vec<FocusSessionReport> {
+    load_focus_reports(&state.store)
+}
+
+#[tauri::command]
+pub fn netdiag_focus_reports_clear(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<(), String> {
+    let path = state.store.base_dir.join("focus_reports.json");
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    if let Ok(mut guard) = FOCUS.lock() {
+        guard.last_report = None;
+    }
+    Ok(())
 }
 
 /// Backward-compatible command delegating into the upgraded Focus Mode engine.
@@ -374,6 +528,32 @@ pub async fn hop_batch(
     result
 }
 
+/// Driverless Win32 `Icmp6SendEcho2` IPv6 MTR hop-batch probe sharing Firewall's lazy GeoIP/ASN.
+#[tauri::command]
+pub async fn hop_batch_v6(
+    fw: tauri::State<'_, Arc<crate::firewall::Firewall>>,
+    host: String,
+    start: u8,
+) -> Result<(String, Vec<DualEchoReply>), String> {
+    let fw = fw.inner().clone();
+    MTR_INFLIGHT.fetch_add(1, Ordering::Relaxed);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let dst = resolve_ipv6(&host)?;
+        let replies = probe_hop_batch_v6(dst, start, 4, |ip| fw.lookup_asn_info_ip(ip))?;
+        Ok::<(String, Vec<DualEchoReply>), String>((dst.to_string(), replies))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    MTR_INFLIGHT.fetch_sub(1, Ordering::Relaxed);
+    result
+}
+
+/// Analyzes MTR hop statistics for intermediate ICMP rate-limiting, real loss, and latency jumps.
+#[tauri::command]
+pub fn analyze_mtr(hops: Vec<MtrHopSnapshot>) -> MtrAnalysis {
+    analyze_mtr_hops(&hops)
+}
+
 /// Path MTU & PMTU blackhole probe via DF-bit Win32 ICMP.
 #[tauri::command]
 pub async fn link_check(host: String) -> Result<PmtuReport, String> {
@@ -382,9 +562,10 @@ pub async fn link_check(host: String) -> Result<PmtuReport, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Lightweight gateway info & native Win32 `SendARP` probe with MAC jump tracking.
-#[tauri::command]
-pub async fn arp_check(index: u32) -> Result<ArpProbeResult, String> {
+async fn arp_check_inner(
+    index: u32,
+    store: Option<rustdns_core::presets::AppStore>,
+) -> Result<ArpProbeResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let adapter = crate::windows_net::list_adapters()?
             .into_iter()
@@ -407,10 +588,40 @@ pub async fn arp_check(index: u32) -> Result<ArpProbeResult, String> {
         };
 
         let mut tracker = arp_tracker().lock().map_err(|e| e.to_string())?;
-        Ok(tracker.evaluate(&adapter.guid, &ssid, &gw_str, observed_mac))
+        let res = tracker.evaluate(&adapter.guid, &ssid, &gw_str, observed_mac);
+        if res.changed {
+            if let Some(st) = store {
+                crate::fault_center::record_event_async(
+                    st,
+                    crate::fault_center::NewFaultEvent {
+                        category: "gateway".into(),
+                        severity: "error".into(),
+                        title: format!("检测到网关 MAC 跳变 ({})", res.gateway_ip),
+                        detail: res
+                            .alert_message
+                            .clone()
+                            .unwrap_or_else(|| "网关 MAC 与基线不一致".to_string()),
+                        adapter_name: Some(adapter.name.clone()),
+                        ip: Some(res.gateway_ip.clone()),
+                        ssid: (!res.ssid.is_empty()).then_some(res.ssid.clone()),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Lightweight gateway info & native Win32 `SendARP` probe with MAC jump tracking.
+#[tauri::command]
+pub async fn arp_check(
+    state: tauri::State<'_, crate::AppState>,
+    index: u32,
+) -> Result<ArpProbeResult, String> {
+    arp_check_inner(index, Some(state.store.clone())).await
 }
 
 #[tauri::command]
@@ -436,7 +647,7 @@ pub fn arp_set_watching(watching: bool) {
 /// Backward-compatible gateway readout command.
 #[tauri::command]
 pub async fn gateway(index: u32) -> Result<Value, String> {
-    let probe = arp_check(index).await?;
+    let probe = arp_check_inner(index, None).await?;
     Ok(json!({
         "guid": probe.adapter_guid,
         "ssid": probe.ssid,

@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.3.0 Docs</title>
-  <meta name="description" content="Fix Windows Port 53 conflicts, crash lock recovery, WFP session cleanup, SmartScreen verification &amp; language switching. 53 端口占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
-  <meta name="keywords" content="RustDNS, Windows DNS benchmark, Acrylic DNS wildcard Windows, SmartDNS Windows, DoH DoT DoQ Windows, driverless WFP firewall, WinMTR without Npcap, Game Focus Mode DNS, Bufferbloat Windows, Clash Verge DNS coexist, RustDNS v4.3" />
+  <title>FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.7.0 Docs</title>
+  <meta name="description" content="Fix local proxy self-test timeouts, 0.0.0.0:53 wildcard conflicts, DoH bootstrap, crash lock recovery, WFP session cleanup &amp; SmartScreen verification. 本地代理自检超时、53 端口通配符占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
+  <meta name="keywords" content="RustDNS, Windows DNS benchmark, isolated network profiles DNS, Site Doctor 2.0, Network Fault Timeline Windows, WFP App Firewall 2.0, Focus Mode 2.0 DNS, WinMTR IPv6 without Npcap, Acrylic DNS wildcard Windows, SmartDNS Windows, RustDNS v4.7" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="google-site-verification" content="tt60h_j3UhKJvyeX_HnVVWFRxnnQLqNkj2a9a-2g1sw" />
   <link rel="canonical" href="https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="RustDNS" />
-  <meta property="og:title" content="FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.3.0 Docs" />
-  <meta property="og:description" content="Fix Windows Port 53 conflicts, crash lock recovery, WFP session cleanup, SmartScreen verification &amp; language switching. 53 端口占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
+  <meta property="og:title" content="FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.7.0 Docs" />
+  <meta property="og:description" content="Fix local proxy self-test timeouts, 0.0.0.0:53 wildcard conflicts, DoH bootstrap, crash lock recovery, WFP session cleanup &amp; SmartScreen verification. 本地代理自检超时、53 端口通配符占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
   <meta property="og:url" content="https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/" />
   <meta property="og:image" content="https://4kaforever11.github.io/rust-dns-tool/images/about.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.3.0 Docs" />
-  <meta name="twitter:description" content="Fix Windows Port 53 conflicts, crash lock recovery, WFP session cleanup, SmartScreen verification &amp; language switching. 53 端口占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
+  <meta name="twitter:title" content="FAQ &amp; Troubleshooting (常见问题与排障手册) — RustDNS v4.7.0 Docs" />
+  <meta name="twitter:description" content="Fix local proxy self-test timeouts, 0.0.0.0:53 wildcard conflicts, DoH bootstrap, crash lock recovery, WFP session cleanup &amp; SmartScreen verification. 本地代理自检超时、53 端口通配符占用、断网与异常锁恢复、WFP 规则清理、SmartScreen 校验。" />
   <meta name="twitter:image" content="https://4kaforever11.github.io/rust-dns-tool/images/about.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"FAQ & Troubleshooting — RustDNS v4.3.0","description":"Fix Windows Port 53 conflicts, crash lock recovery, WFP session cleanup, SmartScreen verification & language switching.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/","image":"https://4kaforever11.github.io/rust-dns-tool/images/about.png","dateModified":"2026-12-31","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"CLI, FAQ & Architecture","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"FAQ & Troubleshooting","item":"https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","headline":"FAQ & Troubleshooting — RustDNS v4.7.0","description":"Fix local proxy self-test timeouts, 0.0.0.0:53 wildcard conflicts, DoH bootstrap, crash lock recovery, WFP session cleanup & SmartScreen verification.","url":"https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/","image":"https://4kaforever11.github.io/rust-dns-tool/images/about.png","dateModified":"2027-01-02","inLanguage":["en","zh-CN"],"author":{"@type":"Person","name":"4KAForever11","url":"https://github.com/4KAForever11"},"isPartOf":{"@type":"WebSite","name":"RustDNS Documentation","url":"https://4kaforever11.github.io/rust-dns-tool/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RustDNS","item":"https://4kaforever11.github.io/rust-dns-tool/"},{"@type":"ListItem","position":2,"name":"5. CLI, FAQ & Architecture","item":"https://4kaforever11.github.io/rust-dns-tool/docs/Home/"},{"@type":"ListItem","position":3,"name":"FAQ & Troubleshooting","item":"https://4kaforever11.github.io/rust-dns-tool/docs/FAQ-and-Troubleshooting/"}]}]}</script>
   <link rel="icon" type="image/png" href="../../images/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,12 +46,12 @@
         <a class="brand" href="../../">
           <img src="../../images/icon.png" alt="RustDNS" width="26" height="26" />
           <span class="brand-name">RustDNS</span>
-          <span class="version-pill" id="version-pill">v4.3.0</span>
+          <span class="version-pill" id="version-pill">v4.7.0</span>
         </a>
         <nav class="top-nav" aria-label="Primary">
           <a href="../../" class="top-nav-link" data-route="overview" id="nav-overview">Overview</a>
           <a href="../../docs/Home/" class="top-nav-link" data-route="doc" id="nav-docs">Docs</a>
-          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.3 Hub</a>
+          <a href="../../docs/Platform-Firewall-Links-and-Risk/" class="top-nav-link" data-route="v4" id="nav-v4">v4.7 Hub</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/wiki" class="top-nav-link external" target="_blank" rel="noopener" id="nav-wiki">Wiki ↗</a>
           <a href="https://github.com/4KAForever11/rust-dns-tool/releases" class="top-nav-link external" target="_blank" rel="noopener" id="nav-releases">Releases ↗</a>
         </nav>
@@ -92,12 +92,12 @@
             Real multi-protocol DNS benchmarking, SmartDNS fastest-IP proxy, user-mode WFP app firewall, built-in WinMTR, sandboxed Rhai hooks, and zero-knowledge E2EE config sync — engineered to stay under 30 MB idle.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.3.0 Portable</a>
+            <a class="btn btn-primary" href="https://github.com/4KAForever11/rust-dns-tool/releases/latest" target="_blank" rel="noopener" id="cta-download">Download v4.7.0 Portable</a>
             <a class="btn btn-secondary" href="../../docs/Quick-Start/" id="cta-docs">Read Documentation</a>
-            <a class="btn btn-ghost" href="../../docs/Platform-Firewall-Links-and-Risk/" id="cta-templates">WFP · WinMTR · Focus →</a>
+            <a class="btn btn-ghost" href="../../docs/Fault-Center-and-Monitoring/" id="cta-templates">Fault Center · WFP 2.0 →</a>
           </div>
           <div class="hero-footnote" id="hero-footnote">
-            Windows 10 / 11 x64 · 7 Rust Crates · GUI &amp; Headless CLI + Local MCP · Synced 1:1 with GitHub Wiki
+            Windows 10 / 11 x64 · 7 Rust Crates · 7 On-Demand Modules · 160 Automated Tests · Synced 1:1 with GitHub Wiki
           </div>
         </div>
 
@@ -105,10 +105,10 @@
           <div class="window-frame">
             <div class="window-chrome">
               <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
-              <span class="win-caption" id="showcase-caption">RustDNS v4.3.0 — Network Home</span>
+              <span class="win-caption" id="showcase-caption">RustDNS v4.7.0 — Network Home</span>
             </div>
             <button type="button" class="shot-zoom-btn" id="hero-shot-trigger" aria-label="Zoom screenshot">
-              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.3.0 Screenshot" />
+              <img id="hero-shot" src="../../images/home-simple-en.png" alt="RustDNS v4.7.0 Screenshot" />
             </button>
           </div>
           <div class="shot-tabs" id="hero-shot-tabs" role="tablist"></div>
@@ -133,19 +133,20 @@
           <noscript>
             <ul>
               <li><a href="../../docs/Home/">Documentation Home</a></li>
-              <li><a href="../../docs/Quick-Start/">Quick Start &amp; Dual Modes</a></li>
-              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Site Doctor &amp; Trace</a></li>
-              <li><a href="../../docs/Benchmark-and-Switching/">Benchmark, Safe Apply &amp; Rollback</a></li>
-              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local DNS Proxy &amp; SpeedPick</a></li>
-              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN)</a></li>
+              <li><a href="../../docs/Quick-Start/">Quick Start, Dual Modes &amp; Auto-Update</a></li>
+              <li><a href="../../docs/Benchmark-and-Switching/">Precision Benchmark, Network Profiles &amp; Rollback</a></li>
+              <li><a href="../../docs/Health-Doctor-and-Insights/">Health Check, Path Trace &amp; Smart Quality 2.0</a></li>
+              <li><a href="../../docs/Fault-Center-and-Monitoring/">Fault Analysis Center, Site Doctor 2.0 &amp; Reports</a></li>
+              <li><a href="../../docs/Local-Proxy-and-SpeedPick/">Local Proxy, Cache Manager &amp; Acrylic Rules</a></li>
+              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Filter Audit 2.0 &amp; Anti-Leak Lock</a></li>
+              <li><a href="../../docs/Proxy-Coexistence-and-Split/">Proxy Coexistence (Clash / v2rayN / TUN)</a></li>
               <li><a href="../../docs/Hosts-and-AutoProfile/">Hosts Workbench &amp; Auto-Profile</a></li>
-              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall, WinMTR, Risk &amp; Platform</a></li>
-              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; Apps</a></li>
-              <li><a href="../../docs/Security-and-Rule-Engine/">100k+ Rule Engine &amp; Anti-Leak</a></li>
+              <li><a href="../../docs/Platform-Firewall-Links-and-Risk/">WFP Firewall 2.0, Focus Mode 2.0, WinMTR Pro &amp; Platform</a></li>
+              <li><a href="../../docs/Process-Attribution-and-Apps/">ETW Process Attribution &amp; GeoIP/ASN</a></li>
               <li><a href="../../docs/Diagnostics-and-Telemetry/">Diagnostics, SQLite &amp; Alerts</a></li>
               <li><a href="../../docs/CLI-Reference/">CLI &amp; Local MCP Server</a></li>
               <li><a href="../../docs/FAQ-and-Troubleshooting/">FAQ &amp; Troubleshooting</a></li>
-              <li><a href="../../docs/Architecture-and-Development/">Architecture, Budget &amp; Regression</a></li>
+              <li><a href="../../docs/Architecture-and-Development/">7-Crate Architecture, Budget &amp; Regression</a></li>
             </ul>
           </noscript>
         </div>
@@ -157,7 +158,7 @@
         <div class="trust-copy">
           <h2 id="trust-title">Verifiable Builds &amp; Community Templates</h2>
           <p id="trust-desc">
-            Every release includes SHA-256 checksums, automated 110-test regression checks, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
+            Every release includes SHA-256 checksums, 160 automated unit &amp; self-healing regression tests, weekly <code>cargo-fuzz</code> DNS fuzzing CI, and GitHub Actions Build Provenance. Export sanitized <code>rustdns-share-v1</code> configurations with zero intranet/token leaks to share with the community.
           </p>
           <div class="hero-actions">
             <a class="btn btn-secondary" href="../../docs/Architecture-and-Development/" id="trust-arch-btn">Architecture &amp; Resource Budget</a>
@@ -166,17 +167,17 @@
         </div>
         <div class="code-card">
           <div class="code-card-head">
-            <span>PowerShell · Verify v4.3.0 Release</span>
+            <span>PowerShell · Verify v4.7.0 Release</span>
             <button type="button" class="copy-mini-btn" id="copy-verify-btn">Copy</button>
           </div>
           <pre><code id="verify-snippet"># 1. Verify portable binary SHA-256 against SHA256SUMS.txt
-Get-FileHash .\RustDNS-v4.3.0-windows-x64-portable.exe -Algorithm SHA256
+Get-FileHash .\RustDNS-v4.7.0-windows-x64-portable.exe -Algorithm SHA256
 
 # 2. Verify GitHub Actions Build Provenance attestation
-gh attestation verify .\RustDNS-v4.3.0-windows-x64-portable.exe --owner 4KAForever11
+gh attestation verify .\RustDNS-v4.7.0-windows-x64-portable.exe --owner 4KAForever11
 
 # 3. Connect headless CLI as local stdio MCP Server
-rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
+rustdns-v4.7.0-windows-x64.exe mcp</code></pre>
         </div>
       </div>
     </section>
@@ -188,7 +189,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
       <div class="sidebar-top-row">
         <a href="../../" class="back-overview-link" id="back-overview-link">← Overview</a>
-        <span class="sidebar-meta">14 Guides</span>
+        <span class="sidebar-meta">15 Guides</span>
       </div>
       <div id="sidebar-groups" class="sidebar-groups"></div>
     </aside>
@@ -210,53 +211,51 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
 <hr />
 <h2>🌐 English</h2>
 <h3>Quick Fixes for the Most Common Issues</h3>
-<ol><li><strong>Port 53 Occupied</strong>: Check the conflicting PID/process shown by RustDNS (often Clash/Mihomo DNS listener, AdGuard, or Windows ICS <code>SharedAccess</code>), stop the conflicting DNS listener, or let RustDNS auto-yield in TUN mode.</li><li><strong>No Internet After Switching DNS / Crash</strong>: Click <strong>Home → One-Click Restore</strong> (or the crash-recovery banner at the top of the app) to roll back the pre-switch snapshot; Safe Apply also auto-rolls back after 15 seconds if connectivity probes fail.</li><li><strong>WFP Firewall Rules After Exit/Crash</strong>: Every WFP rule uses <code>FWPM_SESSION_FLAG_DYNAMIC</code>; Windows automatically removes all temporary filters the moment RustDNS exits or crashes.</li><li><strong>Windows SmartScreen Warning</strong>: Official releases include SHA-256 checksums (<code>SHA256SUMS.txt</code>) and verifiable GitHub Actions SLSA Build Provenance (<code>gh attestation verify</code>). See <a href="https://github.com/4KAForever11/rust-dns-tool/blob/main/docs/CODE_SIGNING_AND_TRUST.md">Code Signing &amp; Trust</a>.</li><li><strong>Switching Language</strong>: Click <strong><code>中 | EN</code></strong> at the bottom-left of the sidebar or change <strong>Settings → Appearance &amp; Language</strong>.</li></ol>
+<ol><li><strong>Local Proxy Self-Test Failed on Apply (<code>网络超时</code> / Timeout)</strong>: Fixed systematically in <strong>v4.7.0</strong> (4500ms concurrent multi-domain probe, concurrent DoH bootstrap with hot-swap loop prevention, System Proxy fallback for overseas DoH primaries, and Windows <code>0.0.0.0:53</code> wildcard port-stealer detection). If it still fails, read the exact upstream error shown — check whether your ISP/campus network blocks UDP/TCP <code>853</code> (DoQ/DoT) or overseas DoH, or whether Clash/AdGuard/Windows Mobile Hotspot is occupying port <code>53</code>.</li><li><strong>Port 53 Occupied</strong>: Check the conflicting PID/process reported by RustDNS (including wildcard <code>0.0.0.0:53</code> listeners like Clash/Mihomo DNS, AdGuard, or Windows ICS <code>SharedAccess</code>), stop the conflicting DNS listener, or let RustDNS auto-yield in TUN mode.</li><li><strong>No Internet After Switching DNS / Crash</strong>: Click <strong>Home → One-Click Restore</strong> (or the crash-recovery banner at the top of the app) to roll back the pre-switch snapshot; Safe Apply also auto-rolls back after 15 seconds if 3-tier probes fail.</li><li><strong>WFP Firewall Rules After Exit/Crash</strong>: Every WFP rule uses <code>FWPM_SESSION_FLAG_DYNAMIC</code>; Windows automatically removes all temporary filters the moment RustDNS exits or crashes.</li><li><strong>Windows SmartScreen Warning</strong>: Official releases include SHA-256 checksums (<code>SHA256SUMS.txt</code>) and verifiable GitHub Actions SLSA Build Provenance (<code>gh attestation verify</code>).</li><li><strong>Need to Report a Bug?</strong> Use our structured bilingual <strong><a href="https://github.com/4KAForever11/rust-dns-tool/issues/new?template=bug_report.yml">Bug Report Issue Form</a></strong> (and attach a redacted report exported from <strong>Fault Timeline → Redacted Export</strong>).</li></ol>
 <hr />
 <h2>🇨🇳 简体中文</h2>
-<p>以下整理了在真实 Windows 环境下使用 RustDNS 时最常遇到的问题与一步到位的解决方案。</p>
+<p>以下整理了在真实 Windows 环境下使用 RustDNS 时最常遇到的问题与一步到位的解决方案。如果仍未解决，欢迎使用仓库内置的结构化 <strong><a href="https://github.com/4KAForever11/rust-dns-tool/issues/new?template=bug_report.yml">软件使用 Bug 反馈模板</a></strong> 提交详情。</p>
 <hr />
-<h2>1. 启动本地代理时提示「53 端口被占用」怎么办？</h2>
-<p>本地 DNS 代理必须监听 <code>127.0.0.1:53</code>（UDP/TCP）。在「本地代理」页点击 <strong>「检测 53 端口」</strong>（或运行 <code>rustdns proxy check</code>）可精确看到占用进程与 PID，按进程类型处理：</p>
-<ul><li><strong>Clash / Mihomo / Clash Verge / Sing-box / NekoBox / v2rayN</strong></li><li>这些代理软件开启了 TUN 模式或 <code>dns.listen: 0.0.0.0:53</code>。</li><li><strong>解决方法（v3.4.0+ 已自动适配）</strong>：</li><li><strong>TUN 模式</strong>：RustDNS v3.4.0 默认开启 <strong>「TUN 模式自动退让」</strong>，检测到 TUN 虚拟网卡开启时会自动安全暂停 53 端口代理并暂停受管 Hosts，关闭 TUN 后自动恢复，详见 <a href="../../docs/Proxy-Coexistence-and-Split/">代理共存与国内外分流指南</a>。</li><li><strong>系统代理模式</strong>：只需关闭代理软件自身的 53 端口 DNS 监听，即可与 RustDNS <code>127.0.0.1:53</code> 本地代理共存——RustDNS 会自动启用国内外 DNS 分流（国内直连低延迟 + 海外 DoH 经由你的系统代理防污染转发）并自动暂停受管 Hosts！</li><li><strong>AdGuard for Windows / SmartDNS / MosDNS / Acrylic</strong></li><li>关闭对应软件的本地 DNS 监听服务后再启动 RustDNS 代理。</li><li><strong><code>svchost.exe</code>（Windows Internet 连接共享 ICS / <code>SharedAccess</code>）</strong></li><li>开启 Windows 移动热点或网卡共享时，系统 <code>SharedAccess</code> 服务会占用 53 端口。</li><li><strong>解决方法</strong>：关闭 Windows 移动热点，或在管理员 PowerShell 中运行 <code>Stop-Service SharedAccess</code> 后重新检测。</li></ul>
+<h2>1. 点「应用 DNS」提示「本地代理自检失败（未修改网卡）：网络超时」怎么办？</h2>
+<p>当你在测速页应用 <strong>DoQ / DoT / TCP</strong> 或在 Windows 10 上应用 <strong>DoH</strong> 时，RustDNS 会自动启动本地 <code>127.0.0.1:53</code> 代理并在切换网卡前执行自检以防断网。</p>
+<blockquote><p><strong>v4.7.0 已彻底修复旧版多项诱因</strong>：将自检客户端超时由 <code>2500ms</code> 提升至 <code>4500ms</code>（严格大于 <code>3000ms</code> 上游超时）、改为并发多域名探活（不再被 <code>cloudflare.com</code> 单点覆盖真实报错）、新增 DoH 并发预引导与热切换防 <code>127.0.0.1</code> 自环、为海外 DoH 主上游自动接入系统代理回退、补齐 Windows <code>0.0.0.0:53</code> 通配符端口占用检测，并跳过本进程同步 <code>WinVerifyTrust</code> 签名阻塞。</p></blockquote>
+<p>若在 <strong>v4.7.0+</strong> 中依然触发自检中止，报错文本已直接给出<strong>真实上游名称与具体原因</strong>，请按提示对症处理：</p>
+<p>| 报错特征 / 选择的协议 | 常见原因 | 一步解决 | | --- | --- | --- | | <strong>选择了 DoQ (<code>UDP 853</code>) 或 DoT (<code>TCP 853</code>)</strong> | 部分运营商、校园网或企业防火墙会拦截 853 端口的 UDP/TCP 流量 | 改选国内 <strong>DoH（<code>HTTPS 443</code>）</strong> 或 <strong>UDP/53</strong>（如阿里 <code>223.5.5.5</code> / 腾讯 <code>119.29.29.29</code>） | | <strong>选择了海外 DoH（如 Cloudflare / Google / Quad9）</strong> | 国内直连海外 DoH 易被限速或阻断 | 开启 Clash Verge / v2rayN 系统代理让 RustDNS 自动走代理回退，或改选国内 DoH（阿里 / 腾讯 / 360） | | <strong>提示 <code>53 端口被占用</code>（含 <code>0.0.0.0:53</code>）</strong> | Clash/Mihomo DNS、AdGuard、Windows 移动热点（<code>SharedAccess</code>）静默占用了通配符 53 端口 | 关闭冲突软件的 53 端口 DNS 监听，或开启「TUN 模式自动退让」 | | <strong>任何协议均提示回环超时</strong> | 本机第三方安全软件（火绒 / 360 / 卡巴斯基等）拦截了 <code>127.0.0.1:53</code> 回环通信 | 将 <code>RustDNS.exe</code> 加入安全软件防火墙信任白名单 |</p>
 <hr />
-<h2>2. 切换 DoH 后断网或网页打不开怎么办？</h2>
-<p>常见原因：部分校园网、公司内网防火墙会拦截外部 <code>443</code> 端口的非 HTTP 流量或特定海外 DoH 域名（如 <code>1.1.1.1</code> / <code>dns.google</code>），且开启了 <strong>DoH 严格加密（禁止回退明文）</strong>。</p>
-<ul><li><strong>预防方案</strong>：</li><li>在「偏好设置」中保持开启 <strong>「Safe Apply 安全切换（15 秒探活自动回滚）」</strong>；切换后如果探活失败，系统会自动回滚到切换前配置。</li><li>保持开启 <strong>「DoH 允许回退明文 (<code>udpfallback=yes</code>)」</strong>，网络环境受限时可自动平滑降级。</li><li><strong>应急恢复</strong>：</li><li>按 <code>Ctrl + R</code> 一键恢复 DHCP，或在 <strong>「预设与快照」</strong> 中点击最近一次快照的 <strong>「一键回滚」</strong>。</li><li>若软件无法打开，在管理员 PowerShell 中执行：</li></ul>
-<pre><code>    rustdns reset</code></pre>
-<p>或使用 Windows 原生命令：</p>
+<h2>2. 启动本地代理时提示「53 端口被占用」怎么办？</h2>
+<p>本地 DNS 代理必须监听 <code>127.0.0.1:53</code>（UDP/TCP）。在「本地代理」页点击 <strong>「检测 53 端口」</strong>（或运行 <code>rustdns proxy check</code>）可精确看到占用进程与 PID（v4.7.0 起同时覆盖 <code>0.0.0.0:53</code> 通配符监听）：</p>
+<ul><li><strong>Clash / Mihomo / Clash Verge / Sing-box / NekoBox / v2rayN</strong></li><li><strong>TUN 模式</strong>：保持开启 <strong>「TUN 模式自动退让」</strong>，检测到 TUN 虚拟网卡开启时 RustDNS 会自动安全暂停 53 端口代理与受管 Hosts，关闭 TUN 后自动恢复，详见 <a href="../../docs/Proxy-Coexistence-and-Split/">代理共存与国内外分流指南</a>。</li><li><strong>系统代理模式</strong>：只需关闭代理软件自身的 53 端口 DNS 监听，即可与 RustDNS <code>127.0.0.1:53</code> 共存（国内直连 + 海外 DoH 经系统代理防污染分流）。</li><li><strong>AdGuard for Windows / SmartDNS / MosDNS / Acrylic</strong>：关闭对应软件的本地 53 端口监听服务后重试。</li><li><strong><code>svchost.exe</code>（Windows Internet 连接共享 ICS / <code>SharedAccess</code>）</strong>：关闭 Windows 移动热点，或在管理员 PowerShell 运行 <code>Stop-Service SharedAccess</code> 后重新检测。</li></ul>
+<hr />
+<h2>3. 切换 DoH 后断网或网页打不开怎么办？</h2>
+<p>常见原因：部分校园网、公司内网防火墙会拦截外部 <code>443</code> 端口的非 HTTP 流量或特定海外 DoH 域名，且开启了 <strong>DoH 严格加密（禁止回退明文）</strong>。</p>
+<ul><li><strong>预防方案</strong>：</li><li>保持开启 <strong>「Safe Apply 安全切换（15 秒三级探活自动回滚）」</strong>。</li><li>保持开启 <strong>「DoH 允许回退明文 (<code>udpfallback=yes</code>)」</strong>。</li><li><strong>应急恢复</strong>：</li><li>按 <code>Ctrl + R</code> 一键恢复 DHCP，或在 <strong>「预设与快照」</strong> 中点击最近一次快照的 <strong>「一键回滚」</strong>。</li><li>若软件无法打开，在管理员 PowerShell 中执行 <code>rustdns reset</code> 或：</li></ul>
 <pre><code>    netsh interface ipv4 set dnsservers name=&quot;以太网&quot; source=dhcp
     ipconfig /flushdns</code></pre>
 <hr />
-<h2>3. 本地代理运行期间断电或被强杀进程，重启电脑后无法上网怎么办？</h2>
-<p>本地代理运行时会将当前网卡 DNS 指向 <code>127.0.0.1</code> 并创建锁文件 <code>%APPDATA%\RustDNS\proxy_active.lock</code>。正常停止、托盘退出或 Windows 关机都会自动还原；但如果遭遇直接断电或任务管理器强杀：</p>
-<ul><li><strong>方法 1（推荐）</strong>：重新打开 RustDNS，主界面顶部会自动出现红色自愈横幅 <strong>「检测到上次本地代理异常退出」</strong>，点击 <strong>「一键恢复原网卡 DNS」</strong> 即可秒速恢复原配置。</li><li><strong>方法 2（命令行）</strong>：在管理员终端运行：</li></ul>
-<pre><code>  rustdns proxy recover</code></pre>
-<ul><li><strong>方法 3（手动）</strong>：按 <code>Ctrl + R</code> 或在 Windows 网络设置中将网卡 IPv4 DNS 改回「自动 (DHCP)」。</li></ul>
+<h2>4. 本地代理运行期间断电或被强杀进程，重启后无法上网怎么办？</h2>
+<p>本地代理运行时会将当前网卡 DNS 指向 <code>127.0.0.1</code> 并写入 <code>%APPDATA%\RustDNS\proxy_active.lock</code>。正常停止、托盘退出或 Windows 关机均会自动还原；若遭遇强杀或断电：</p>
+<ul><li><strong>方法 1（推荐）</strong>：重新打开 RustDNS，主界面顶部会自动出现红色自愈横幅 <strong>「检测到上次本地代理异常退出」</strong>，点击 <strong>「一键恢复原网卡 DNS」</strong> 秒速还原。</li><li><strong>方法 2（命令行）</strong>：管理员终端运行 <code>rustdns proxy recover</code>。</li><li><strong>方法 3（手动）</strong>：按 <code>Ctrl + R</code> 或在 Windows 网络设置中将网卡 IPv4 DNS 改回「自动 (DHCP)」。</li></ul>
 <hr />
-<h2>4. 开启防泄漏严格锁后，代理工具断网或防火墙规则残留怎么办？</h2>
-<ul><li><strong>问题 A：开启防泄漏严格锁后，Clash Verge / Mihomo / v2rayN / Sing-box / WSL 无法联网</strong></li><li>原因：防泄漏锁拦截了除白名单外所有进程对外部 <code>53</code> / <code>853</code> 端口的直连。</li><li><strong>解决</strong>：v3.4.0+ 已默认开启 <strong>「防泄漏严格锁自动放行代理客户端」</strong>，会自动为正在运行的 Clash Verge / Mihomo / v2rayN / Xray / Sing-box 加入 <code>RustDNS_AntiLeak_Allow_App_*</code> 白名单。若你在开启严格锁<strong>之后</strong>才启动代理客户端，或在用自定义冷门内核，可重新开关一次严格锁，或在「应用画像」中手动勾选该进程的 <strong>「允许防泄漏锁直连白名单 (<code>allowDirectBypass</code>)」</strong>。</li><li><strong>问题 B：异常退出导致怀疑防火墙规则残留</strong></li><li>所有防泄漏规则都带有唯一前缀 <code>RustDNS_AntiLeak_</code>，绝不会误伤你自己的其他防火墙策略。</li><li><strong>一键清理</strong>：在「安防引擎」关闭严格锁，或在管理员 PowerShell 中运行：</li></ul>
-<pre><code>    rustdns security lock off</code></pre>
-<p>或者使用 Windows 原生 PowerShell 彻底清除：</p>
-<pre><code>    Get-NetFirewallRule -DisplayName &quot;RustDNS_AntiLeak_*&quot; -ErrorAction SilentlyContinue | Remove-NetFirewallRule</code></pre>
+<h2>5. 开启防泄漏严格锁或 WFP 防火墙后断网/规则残留怎么办？</h2>
+<ul><li><strong>WFP 进程防火墙 2.0 规则</strong>：全部基于 <code>FWPM_SESSION_FLAG_DYNAMIC</code> 动态会话，关闭 RustDNS 或强制结束进程后 Windows 内核自动秒清所有规则，<strong>零残留</strong>；误拦应用可在「进程防火墙」点击 <strong>「撤销最近修改」</strong> 或使用「临时禁网 5/30/60 分钟」先行试探。</li><li><strong>防泄漏严格锁（Windows Defender 防火墙）</strong>：已默认自动放行 Clash Verge / Mihomo / v2rayN / Xray / Sing-box；若需应急手动清理全部防泄漏规则，管理员 PowerShell 运行：</li></ul>
+<pre><code>  rustdns security lock off
+  # 或原生命令：
+  Get-NetFirewallRule -DisplayName &quot;RustDNS_AntiLeak_*&quot; -ErrorAction SilentlyContinue | Remove-NetFirewallRule</code></pre>
 <hr />
-<h2>5. ETW 进程归因没数据、只显示 <code>svchost.exe</code>，或浏览器请求未出现在代理日志里？</h2>
-<ol><li><strong>ETW 未激活（需管理员权限）</strong>：Windows 订阅 <code>Microsoft-Windows-DNS-Client</code> ETW 会话必须拥有管理员权限。请确认顶部标题栏显示绿色 <strong>「管理员」</strong> 徽章后再启动本地代理。</li><li><strong>浏览器内置“安全 DNS (DoH)”绕过了系统 53 端口</strong>：</li><li>Chrome / Edge / Firefox 默认可能开启了自带的“使用安全 DNS”，会直接向 <code>8.8.8.8:443</code> 或 <code>1.1.1.1:443</code> 发请求，不走 <code>127.0.0.1:53</code>（你可以在「安防引擎 → 绕过审计」里看到类似 <code>chrome.exe -&gt; DoH:443</code> 的提示）。</li><li><strong>解决</strong>：在浏览器设置中搜索 <strong>「安全 DNS」</strong>，将其改为 <strong>「使用当前服务提供商 / 系统默认」</strong>（或关闭内置自定义 DoH），浏览器流量就会全部进入 RustDNS 本地代理并统一享受 DoQ/DoT、最速优选与广告过滤。</li><li><strong>少量请求仍显示为 <code>svchost.exe</code> 或 <code>Socket</code> 归因</strong>：部分系统服务本身由 <code>svchost.exe</code> 发起（如 Windows Update / 时间同步），属于正常现象。</li></ol>
+<h2>6. ETW 进程归因没数据，或浏览器请求未出现在代理日志里？</h2>
+<ol><li><strong>ETW 需要管理员权限</strong>：确认顶部标题栏显示绿色 <strong>「管理员」</strong> 徽章后再启动本地代理。</li><li><strong>浏览器内置“安全 DNS (DoH)”绕过了本地 53 端口</strong>：在 Chrome / Edge / Firefox 设置中搜索 <strong>「安全 DNS」</strong>，改为 <strong>「使用当前服务提供商 / 系统默认」</strong>，浏览器请求就会全部进入 RustDNS 本地代理。</li><li><strong>WFP 防火墙里看到「缺少 DNS 证据」</strong>：这仅表示当前活动 TCP 连接未匹配到最近本地代理 DNS 记录（例如本地代理未启动、浏览器直连 DoH 或连接建立早于代理启动），<strong>并不等同于确认绕过</strong>。</li></ol>
 <hr />
-<h2>6. 为什么修改网卡或 Hosts 会提示「需要管理员权限」？</h2>
-<p>修改 Windows 网卡 DNS（<code>SetInterfaceDnsSettings</code>）、写入 <code>C:\Windows\System32\drivers\etc\hosts</code>、监听特权端口 <code>53</code>、开启系统 ETW 追踪以及添加 Windows Defender 防火墙规则均属于 Windows 内核/系统级受保护操作。</p>
-<p>为了减少日常打扰，RustDNS 默认以普通权限启动（测速、诊断、查历史、刷缓存均可免费自由使用），仅在你点击写入/启动类操作或点击顶部 <strong>「只读 · 提权」</strong> 徽章时通过标准 UAC 提权。</p>
-<hr />
-<h2>7. Windows Defender SmartScreen 蓝屏拦截，或写入 Hosts 提示文件被占用？</h2>
-<ul><li><strong>SmartScreen「Windows 已保护你的电脑」</strong>：开源个人便携版 EXE 目前未购买昂贵的商业 EV 代码签名证书，首次运行可能出现 SmartScreen 提示。可在确认 <a href="https://github.com/4KAForever11/rust-dns-tool/releases">Releases</a> 页面的 <code>SHA256SUMS.txt</code> 哈希完全一致后，点击 <strong>「更多信息 → 仍要运行」</strong>，或选择自行从源码编译。</li><li><strong>写入 Hosts 提示拒绝访问 / 文件占用</strong>：</li><li>360 安全卫士、火绒、腾讯电脑管家等安全软件常会开启 <strong>「Hosts 文件防篡改保护」</strong>。</li><li>RustDNS 已内置自动解除只读属性与重试机制；若仍报错，请在安全软件的“系统防护 / 文件保护”中将 <code>RustDNS.exe</code> 加入信任白名单或临时放行 <code>hosts</code> 修改。</li></ul>
+<h2>7. Windows Defender SmartScreen 拦截，或写入 Hosts 提示文件被占用？</h2>
+<ul><li><strong>SmartScreen 蓝屏提示</strong>：开源便携版正在申请 SignPath Foundation 免费代码签名；首次运行前请先核对 GitHub Releases 页面的 <code>SHA256SUMS.txt</code> 或 SLSA Build Provenance，确认无误后点击 <strong>「更多信息 → 仍要运行」</strong>。</li><li><strong>Hosts 写入被安全软件拦截</strong>：360 / 火绒 / 腾讯电脑管家常开启 Hosts 防篡改，请将 <code>RustDNS.exe</code> 加入信任白名单或临时放行。</li></ul>
 <hr />
 <h2>8. 软件内自动更新慢、连不上 GitHub，或想更换加速站怎么办？</h2>
 <p>打开左侧 <strong>「关于与更新」</strong> 页面：</p>
-<ul><li><strong>自动检测弹窗（v4.3.0 新增）</strong>：打开软件 <strong>6 秒后</strong>自动静默检查新版本；有更新时直接弹窗展示更新日志、智能线路与一键 <strong>「下载更新并重启」</strong> 按钮（可在「关于与更新」随时开关或跳过特定版本）。</li><li><strong>Stable / Beta 双通道</strong>：默认订阅 <strong>Stable 正式版</strong>；核心用户可在「关于与更新」切换为 <strong>Beta 预览通道</strong> 提前体验测试版。</li><li><strong>自动选择模式（默认推荐）</strong>：</li><li>检测到系统代理（如 <code>127.0.0.1:7897</code>）或 TUN 虚拟网卡时，自动走代理直连 GitHub 下载。</li><li>无代理且出口 IP 识别为中国大陆（<code>CN</code>）时，自动经由内置加速站 <a href="https://gh-proxy.gdpicp.top/">gh-proxy-next</a> 拉取更新包。</li><li>无论走哪条线路，下载完成后与原位替换重启前<strong>均会核对 GitHub 官方发布的 SHA-256</strong>，防止镜像篡改。</li><li><strong>自定义加速站</strong>：你也可以在「关于与更新」中手动填入任意兼容 <code>gh-proxy</code> 协议的 HTTPS 加速站地址并切换为 <strong>「指定加速站」</strong> 模式。</li></ul>
-<figure class="md-figure"><img src="../../images/about.png" alt="关于与智能在线更新中心 v4.3.0：6 秒自动弹窗开关、Stable/Beta 双通道与智能代理/加速站识别" /></figure>
+<ul><li><strong>启动 6 秒自动弹窗</strong>：打开软件 6 秒后自动静默检测（Stable 通道直读静态 <code>latest.json</code>，零 API 配额消耗）；发现新版弹窗提供一键 <strong>「下载更新并重启」</strong>，并支持随时开关或跳过该版本。</li><li><strong>Stable / Beta 双通道</strong>：默认订阅正式版，可在「关于与更新」自由切换预览通道。</li><li><strong>自动智能选路</strong>：有系统代理/TUN 时自动经代理直连 GitHub；无代理且识别为中国大陆 IP 时自动走 <a href="https://gh-proxy.gdpicp.top/">gh-proxy-next</a> 加速站，下载后强制核对 GitHub 官方 SHA-256 防篡改；也支持手动填入自定义加速站地址。</li></ul>
+<figure class="md-figure"><img src="../../images/about.png" alt="关于与智能在线更新中心 v4.7.0：6 秒自动弹窗开关、Stable/Beta 双通道与智能代理/加速站识别" /></figure>
 <hr />
 <h2>9. 如何彻底卸载并清理全部数据？</h2>
-<p>RustDNS 为绿色便携版，未写入安装目录或开机注册表：</p>
-<ol><li>若本地代理正在运行，先点击 <strong>「停止代理」</strong>（或恢复网卡为 DHCP，关闭防泄漏严格锁）。</li><li>如需还原系统原始 Hosts，在「Hosts 管理」中点击 <strong>「还原原始 Hosts」</strong>（或运行 <code>rustdns hosts restore</code>）。</li><li>退出 RustDNS，删除 <code>RustDNS-*.exe</code> / <code>rustdns-*.exe</code>。</li><li>删除配置与观测数据目录 <code>%APPDATA%\RustDNS\</code> 即可完全清除，无任何残留。</li></ol></div>
+<p>RustDNS 为绿色便携版，不写入安装目录或开机注册表：</p>
+<ol><li>若本地代理或防泄漏锁正在运行，先停止代理并关闭防泄漏锁；如需还原原始系统 Hosts，在「Hosts 管理」点击 <strong>「还原原始 Hosts」</strong>（或运行 <code>rustdns hosts restore</code>）。</li><li>退出 RustDNS，删除 <code>RustDNS-*.exe</code> / <code>rustdns-*.exe</code>。</li><li>删除数据目录 <code>%APPDATA%\RustDNS\</code> 即可完全清除，无任何残留。</li></ol></div>
 
       <nav class="article-pager" id="article-pager" aria-label="Page pagination"></nav>
     </article>
@@ -271,7 +270,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>RustDNS</strong> <span id="footer-copy">v4.3.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
+        <strong>RustDNS</strong> <span id="footer-copy">v4.7.0 · MIT License · Mirrored in sync with GitHub Wiki</span>
       </div>
       <div class="footer-links">
         <a href="../../" id="ft-overview">Overview</a>
@@ -290,7 +289,7 @@ rustdns-v4.3.0-windows-x64.exe mcp</code></pre>
     <div class="search-dialog">
       <div class="search-input-row">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 14 bilingual guides (e.g. WFP, WinMTR, Rhai, Clash, DoH, MCP)…" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="Search all 15 bilingual guides (Fault Center, Cache, WFP 2.0, Focus 2.0, WinMTR IPv6, Clash, MCP)…" />
         <button id="search-close" class="kbd-btn" type="button">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>
